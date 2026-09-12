@@ -117,7 +117,6 @@ export function Sidebar() {
     { to: '/reports', label: 'Hisobotlar', icon: BarChart3 },
 
     { label: 'Tizim', isGroup: true },
-    { to: '/ai', label: 'AI Assistent', icon: Bot },
     { to: '/import', label: 'Import', icon: Upload },
     { to: '/backup', label: 'Backup', icon: Database },
     { to: '/update', label: 'Yangilanish', icon: DownloadCloud },

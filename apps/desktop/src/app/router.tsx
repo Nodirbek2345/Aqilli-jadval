@@ -13,7 +13,6 @@ import { SpecialLessonsPage } from '../features/lessons/SpecialLessonsPage';
 import { WorkloadPage } from '../features/lessons/LessonSubPages';
 import { TeacherConstraintsPage, GroupConstraintsPage, RoomConstraintsPage, SubjectConstraintsPage, AutoConstraintsPage } from '../features/constraints/ConstraintSubPages';
 import { ConflictsPage } from '../features/conflicts/ConflictsPage';
-import { AIAssistantPage } from '../features/ai-assistant/AIAssistantPage';
 import { ReportsPage } from '../features/reports/ReportsPage';
 import { ImportPage } from '../features/import/ImportPage';
 import { BackupPage } from '../features/backup/BackupPage';
@@ -58,7 +57,6 @@ export function AppRouter() {
         {/* AI Audit / Conflicts */}
         <Route path="/conflicts" element={<ConflictsPage />} />
 
-        <Route path="/ai" element={<AIAssistantPage />} />
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/import" element={<ImportPage />} />
         <Route path="/backup" element={<BackupPage />} />
