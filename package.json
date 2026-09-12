@@ -1,0 +1,22 @@
+{
+  "name": "jadval",
+  "version": "1.0.0",
+  "description": "> **Professional AI-powered education scheduling platform** > *\"Ma'lumotni bering. Jadvalni AI o'zi tuzadi.\"*",
+  "main": "release.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "release": "node release.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nodirbek2345/Aqilli-jadval.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/Nodirbek2345/Aqilli-jadval/issues"
+  },
+  "homepage": "https://github.com/Nodirbek2345/Aqilli-jadval#readme"
+}
