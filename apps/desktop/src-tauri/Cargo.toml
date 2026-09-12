@@ -1,0 +1,43 @@
+[package]
+name = "eduflow-desktop"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[lib]
+name = "eduflow_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { workspace = true }
+
+[dependencies]
+tauri = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+sqlx = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+thiserror = { workspace = true }
+
+eduflow-common = { workspace = true }
+eduflow-domain = { workspace = true }
+eduflow-database = { workspace = true }
+eduflow-scheduler = { workspace = true }
+eduflow-optimizer = { workspace = true }
+eduflow-constraints = { workspace = true }
+eduflow-conflict = { workspace = true }
+eduflow-ai = { workspace = true }
+eduflow-import = { workspace = true }
+eduflow-export = { workspace = true }
+eduflow-auth = { workspace = true }
+eduflow-backup = { workspace = true }
+eduflow-audit = { workspace = true }
+eduflow-notifications = { workspace = true }
+tauri-plugin-dialog = "2.7.3"
+dotenvy.workspace = true
+tauri-plugin-updater = "2.11.0"
+tauri-plugin-process = "2.3.1"

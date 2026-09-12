@@ -1,0 +1,18 @@
+[package]
+name = "eduflow-database"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eduflow-common = { path = "../eduflow-common" }
+eduflow-domain = { path = "../eduflow-domain" }
+sqlx = { workspace = true, features = ["sqlite", "runtime-tokio-rustls", "chrono", "uuid"] }
+tokio = { workspace = true, features = ["full"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+libsqlite3-sys = { version = "0.30.1", features = ["bundled"] }

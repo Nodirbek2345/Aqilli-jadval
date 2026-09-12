@@ -1,0 +1,15 @@
+[package]
+name = "eduflow-optimizer"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eduflow-common = { path = "../eduflow-common" }
+eduflow-domain = { path = "../eduflow-domain" }
+eduflow-constraints = { path = "../eduflow-constraints" }
+eduflow-scheduler = { path = "../eduflow-scheduler" }
+rand = { workspace = true }
+rand_chacha = { workspace = true }
+tracing = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }

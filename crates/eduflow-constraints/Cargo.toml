@@ -1,0 +1,14 @@
+[package]
+name = "eduflow-constraints"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eduflow-common = { path = "../eduflow-common" }
+eduflow-domain = { path = "../eduflow-domain" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true

@@ -1,0 +1,27 @@
+pub mod audit_repo;
+pub mod backup_repo;
+pub mod conflict_repo;
+pub mod constraint_repo;
+pub mod group_repo;
+pub mod institution_repo;
+pub mod lesson_repo;
+pub mod room_repo;
+pub mod settings_repo;
+pub mod subject_repo;
+pub mod teacher_repo;
+pub mod time_slot_repo;
+pub mod timetable_repo;
+
+pub use audit_repo::*;
+pub use backup_repo::*;
+pub use conflict_repo::*;
+pub use constraint_repo::*;
+pub use group_repo::*;
+pub use institution_repo::*;
+pub use lesson_repo::*;
+pub use room_repo::*;
+pub use settings_repo::*;
+pub use subject_repo::*;
+pub use teacher_repo::*;
+pub use time_slot_repo::*;
+pub use timetable_repo::*;

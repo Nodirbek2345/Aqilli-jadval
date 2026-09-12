@@ -1,0 +1,140 @@
+import { useState } from 'react';
+import { useDataStore, TimetableEntry } from '../../stores/useDataStore';
+import { Calendar, Loader2, Trash2 } from 'lucide-react';
+
+const DAYS = ['Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba'];
+const SLOTS = ['1-soat\n8:00-8:45', '2-soat\n8:55-9:40', '3-soat\n9:50-10:35', '4-soat\n10:50-11:35', '5-soat\n11:45-12:30', '6-soat\n12:40-13:25', '7-soat\n13:35-14:20'];
+
+export function TimetablePage() {
+  const { lessons, timetable, rooms, subjects, teachers, groups, setTimetable, clearTimetable, setConflicts } = useDataStore();
+  const [generating, setGenerating] = useState(false);
+
+  const generate = () => {
+    if (lessons.length === 0) return;
+    setGenerating(true);
+
+    setTimeout(() => {
+      const entries: TimetableEntry[] = [];
+      const conflicts: { id: string; type: 'teacher_overlap' | 'room_overlap' | 'group_overlap'; description: string; entries: string[] }[] = [];
+      const used = new Set<string>();
+
+      for (const lesson of lessons) {
+        let placed = 0;
+        for (let attempt = 0; attempt < 100 && placed < lesson.weeklyHours; attempt++) {
+          const day = Math.floor(Math.random() * 6);
+          const slot = Math.floor(Math.random() * 7);
+          const roomId = rooms.length > 0 ? rooms[Math.floor(Math.random() * rooms.length)].id : 'no-room';
+          
+          let conflict = false;
+          for (const tId of lesson.teacherIds) {
+            if (used.has(`${day}-${slot}-${tId}`)) conflict = true;
+          }
+          const groupKey = `${day}-${slot}-${lesson.groupId}`;
+          const roomKey = `${day}-${slot}-${roomId}`;
+
+          if (!conflict && !used.has(groupKey) && !used.has(roomKey)) {
+            for (const tId of lesson.teacherIds) {
+              used.add(`${day}-${slot}-${tId}`);
+            }
+            used.add(groupKey);
+            used.add(roomKey);
+            entries.push({ id: crypto.randomUUID(), day, slot, lessonId: lesson.id, roomId });
+            placed++;
+          }
+        }
+      }
+
+      setTimetable(entries);
+      setConflicts(conflicts);
+      setGenerating(false);
+    }, 1500);
+  };
+
+  const getLesson = (id: string) => lessons.find((l) => l.id === id);
+  const getName = (list: { id: string; name: string }[], id: string) => list.find((x) => x.id === id)?.name || '';
+
+  return (
+    <div className="h-full flex flex-col gap-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-2xl font-bold">Dars Jadvali</h2>
+        <div className="flex gap-2">
+          {timetable.length > 0 && (
+            <>
+              <button 
+                onClick={() => {
+                  const hardConflictsCount = 0; // In real app, fetch from state
+                  if (hardConflictsCount > 0) return;
+                  // invoke('publish_timetable')
+                  alert("Nashr etildi");
+                }}
+                disabled={generating || true /* disabled unless we have the timetable state with conflicts count */}
+                className="flex items-center gap-2 px-4 py-2 border rounded-md hover:bg-muted transition-colors"
+                title="Qattiq konfliktlar mavjud bo'lsa nashr qilib bo'lmaydi"
+              >
+                Nashr qilish
+              </button>
+              <button onClick={clearTimetable} className="flex items-center gap-2 px-4 py-2 border rounded-md hover:bg-muted transition-colors text-red-600">
+                <Trash2 className="w-4 h-4" /> Tozalash
+              </button>
+            </>
+          )}
+          <button onClick={generate} disabled={generating || lessons.length === 0} className="flex items-center gap-2 px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition-colors disabled:opacity-50">
+            {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Calendar className="w-4 h-4" />}
+            {generating ? 'Generatsiya...' : 'Jadvalni generatsiya qilish'}
+          </button>
+        </div>
+      </div>
+
+      {lessons.length === 0 && (
+        <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-4 text-amber-700 dark:text-amber-300 text-sm">
+          ⚠️ Jadval yaratish uchun avval <strong>Darslar</strong> sahifasida dars (yuklama) kiritishingiz kerak.
+        </div>
+      )}
+
+      {timetable.length === 0 ? (
+        <div className="flex-1 bg-card border rounded-lg p-6 flex items-center justify-center text-muted-foreground">
+          {lessons.length === 0 ? "Avval darslar kiriting, keyin jadval generatsiya qiling." : "\"Jadvalni generatsiya qilish\" tugmasini bosing."}
+        </div>
+      ) : (
+        <div className="flex-1 bg-card border rounded-lg overflow-auto">
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr>
+                <th className="border p-2 bg-muted/50 w-24 text-muted-foreground">Soat</th>
+                {DAYS.map((d) => <th key={d} className="border p-2 bg-muted/50 text-muted-foreground">{d}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {SLOTS.map((slotLabel, slotIdx) => (
+                <tr key={slotIdx}>
+                  <td className="border p-2 text-center text-xs text-muted-foreground whitespace-pre-line bg-muted/30">{slotLabel}</td>
+                  {DAYS.map((_, dayIdx) => {
+                    const entry = timetable.find((e) => e.day === dayIdx && e.slot === slotIdx);
+                    const lesson = entry ? getLesson(entry.lessonId) : null;
+                    const subject = lesson ? subjects.find((s) => s.id === lesson.subjectId) : null;
+                    const getTeacherNames = (ids: string[]) => {
+                      if (!ids || ids.length === 0) return '—';
+                      return ids.map(id => getName(teachers, id)).join(' + ');
+                    };
+                    return (
+                      <td key={dayIdx} className="border p-1">
+                        {entry && lesson && subject ? (
+                          <div className="rounded-md p-2 text-xs text-white" style={{ backgroundColor: subject.color || '#6366f1' }}>
+                            <div className="font-semibold">{subject.name}</div>
+                            <div className="opacity-80">{getTeacherNames(lesson.teacherIds)}</div>
+                            <div className="opacity-80">{getName(groups, lesson.groupId)}</div>
+                            {entry.roomId !== 'no-room' && <div className="opacity-70">{getName(rooms, entry.roomId)}</div>}
+                          </div>
+                        ) : null}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

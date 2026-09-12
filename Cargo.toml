@@ -1,0 +1,78 @@
+[workspace]
+resolver = "2"
+members = [
+    "apps/desktop/src-tauri",
+    "crates/eduflow-common",
+    "crates/eduflow-domain",
+    "crates/eduflow-database",
+    "crates/eduflow-scheduler",
+    "crates/eduflow-optimizer",
+    "crates/eduflow-constraints",
+    "crates/eduflow-conflict",
+    "crates/eduflow-ai",
+    "crates/eduflow-import",
+    "crates/eduflow-export",
+    "crates/eduflow-auth",
+    "crates/eduflow-notifications",
+    "crates/eduflow-backup",
+    "crates/eduflow-audit",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["EduFlow AI Team"]
+license = "MIT"
+rust-version = "1.77"
+
+[workspace.dependencies]
+# Tauri 2.x
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2" }
+
+# Internal workspace crates
+eduflow-common = { path = "crates/eduflow-common" }
+eduflow-domain = { path = "crates/eduflow-domain" }
+eduflow-database = { path = "crates/eduflow-database" }
+eduflow-scheduler = { path = "crates/eduflow-scheduler" }
+eduflow-optimizer = { path = "crates/eduflow-optimizer" }
+eduflow-constraints = { path = "crates/eduflow-constraints" }
+eduflow-conflict = { path = "crates/eduflow-conflict" }
+eduflow-ai = { path = "crates/eduflow-ai" }
+eduflow-import = { path = "crates/eduflow-import" }
+eduflow-export = { path = "crates/eduflow-export" }
+eduflow-auth = { path = "crates/eduflow-auth" }
+eduflow-notifications = { path = "crates/eduflow-notifications" }
+eduflow-backup = { path = "crates/eduflow-backup" }
+eduflow-audit = { path = "crates/eduflow-audit" }
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# Database
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"] }
+
+# Error handling
+thiserror = "2.0"
+anyhow = "1.0"
+
+# UUID
+uuid = { version = "1.0", features = ["v4", "serde"] }
+
+# DateTime
+chrono = { version = "0.4", features = ["serde"] }
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Random (for scheduler determinism)
+rand = "0.8"
+rand_chacha = "0.3"
+
+# Environment Variables
+dotenvy = "0.15"

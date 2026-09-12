@@ -1,0 +1,9 @@
+[package]
+name = "eduflow-auth"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eduflow-common = { path = "../eduflow-common" }
+eduflow-domain = { path = "../eduflow-domain" }
+thiserror = { workspace = true }
