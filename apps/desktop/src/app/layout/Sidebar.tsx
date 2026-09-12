@@ -11,7 +11,7 @@ import {
   BookOpenCheck,
   ShieldCheck,
   AlertTriangle,
-  Bot,
+
   BarChart3,
   Upload,
   Database,
