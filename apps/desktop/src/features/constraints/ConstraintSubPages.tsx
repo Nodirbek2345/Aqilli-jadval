@@ -109,7 +109,7 @@ export function TeacherConstraintsPage() {
       <div className="flex-1 bg-card border rounded-xl shadow-sm overflow-hidden flex flex-col">
         <div className="overflow-auto flex-1 p-0">
           <table className="w-full text-left text-sm whitespace-nowrap">
-            <thead className="bg-muted/50 sticky top-0 z-10 backdrop-blur-sm">
+            <thead className="bg-muted sticky top-0 z-10">
               <tr>
                 <th className="px-6 py-4 font-medium text-muted-foreground w-12">Status</th>
                 <th className="px-6 py-4 font-medium text-muted-foreground">Qoida nomi</th>
@@ -263,7 +263,7 @@ export function GroupConstraintsPage() {
       <div className="flex-1 bg-card border rounded-xl shadow-sm overflow-hidden flex flex-col">
         <div className="overflow-auto flex-1 p-0">
           <table className="w-full text-left text-sm whitespace-nowrap">
-            <thead className="bg-muted/50 sticky top-0 z-10 backdrop-blur-sm">
+            <thead className="bg-muted sticky top-0 z-10">
               <tr>
                 <th className="px-6 py-4 font-medium text-muted-foreground w-12">Status</th>
                 <th className="px-6 py-4 font-medium text-muted-foreground">Qoida nomi</th>
@@ -406,7 +406,7 @@ export function RoomConstraintsPage() {
       <div className="flex-1 bg-card border rounded-xl shadow-sm overflow-hidden flex flex-col">
         <div className="overflow-auto flex-1 p-0">
           <table className="w-full text-left text-sm whitespace-nowrap">
-            <thead className="bg-muted/50 sticky top-0 z-10 backdrop-blur-sm">
+            <thead className="bg-muted sticky top-0 z-10">
               <tr>
                 <th className="px-6 py-4 font-medium text-muted-foreground w-12">Status</th>
                 <th className="px-6 py-4 font-medium text-muted-foreground">Qoida nomi</th>
@@ -543,7 +543,7 @@ export function SubjectConstraintsPage() {
       <div className="flex-1 bg-card border rounded-xl shadow-sm overflow-hidden flex flex-col">
         <div className="overflow-auto flex-1 p-0">
           <table className="w-full text-left text-sm whitespace-nowrap">
-            <thead className="bg-muted/50 sticky top-0 z-10 backdrop-blur-sm">
+            <thead className="bg-muted sticky top-0 z-10">
               <tr>
                 <th className="px-6 py-4 font-medium text-muted-foreground w-12">Status</th>
                 <th className="px-6 py-4 font-medium text-muted-foreground">Qoida nomi</th>

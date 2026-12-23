@@ -41,3 +41,4 @@ tauri-plugin-dialog = "2.7.3"
 dotenvy.workspace = true
 tauri-plugin-updater = "2.11.0"
 tauri-plugin-process = "2.3.1"
+tauri-plugin-fs = "2.6.0"

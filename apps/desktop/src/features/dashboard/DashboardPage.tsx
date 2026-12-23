@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Users, GraduationCap, BookOpen, DoorOpen, Sparkles, Upload, Calendar, ArrowRight, ShieldCheck, Activity, BrainCircuit } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useDataStore } from '../../stores/useDataStore';
@@ -5,34 +7,44 @@ import { useTerminology } from '../../hooks/useTerminology';
 
 export function DashboardPage() {
   const navigate = useNavigate();
-  const { teachers, groups, subjects, rooms, lessons, timetable, institutionName } = useDataStore();
+  const { teachersCount, groupsCount, subjectsCount, roomsCount, lessons, timetableCount, institutionName } = useDataStore(
+    useShallow((s) => ({
+      teachersCount: s.teachers.length,
+      groupsCount: s.groups.length,
+      subjectsCount: s.subjects.length,
+      roomsCount: s.rooms.length,
+      lessons: s.lessons,
+      timetableCount: s.timetable.length,
+      institutionName: s.institutionName,
+    }))
+  );
   const { t } = useTerminology();
 
-  const stats = [
-    { label: t('teachers'), count: teachers.length, icon: Users, color: 'text-blue-500', bg: 'bg-blue-500/10 dark:bg-blue-500/20', to: '/teachers', border: 'border-blue-200 dark:border-blue-900/50' },
-    { label: t('groups'), count: groups.length, icon: GraduationCap, color: 'text-emerald-500', bg: 'bg-emerald-500/10 dark:bg-emerald-500/20', to: '/groups', border: 'border-emerald-200 dark:border-emerald-900/50' },
-    { label: t('subjects'), count: subjects.length, icon: BookOpen, color: 'text-amber-500', bg: 'bg-amber-500/10 dark:bg-amber-500/20', to: '/subjects', border: 'border-amber-200 dark:border-amber-900/50' },
-    { label: 'Xonalar', count: rooms.length, icon: DoorOpen, color: 'text-purple-500', bg: 'bg-purple-500/10 dark:bg-purple-500/20', to: '/rooms', border: 'border-purple-200 dark:border-purple-900/50' },
-  ];
+  const stats = useMemo(
+    () => [
+      { label: t('teachers'), count: teachersCount, icon: Users, color: 'text-blue-500', bg: 'bg-blue-500/10 dark:bg-blue-500/20', to: '/teachers', border: 'border-blue-200 dark:border-blue-900/50' },
+      { label: t('groups'), count: groupsCount, icon: GraduationCap, color: 'text-emerald-500', bg: 'bg-emerald-500/10 dark:bg-emerald-500/20', to: '/groups', border: 'border-emerald-200 dark:border-emerald-900/50' },
+      { label: t('subjects'), count: subjectsCount, icon: BookOpen, color: 'text-amber-500', bg: 'bg-amber-500/10 dark:bg-amber-500/20', to: '/subjects', border: 'border-amber-200 dark:border-amber-900/50' },
+      { label: 'Xonalar', count: roomsCount, icon: DoorOpen, color: 'text-purple-500', bg: 'bg-purple-500/10 dark:bg-purple-500/20', to: '/rooms', border: 'border-purple-200 dark:border-purple-900/50' },
+    ],
+    [t, teachersCount, groupsCount, subjectsCount, roomsCount]
+  );
 
   const totalLessons = lessons.length;
-  const totalHours = lessons.reduce((sum, l) => sum + l.weeklyHours, 0);
-  const progress = timetable.length > 0 ? Math.min(100, Math.round((timetable.length / Math.max(1, totalHours)) * 100)) : 0;
+  const totalHours = useMemo(() => lessons.reduce((sum, l) => sum + l.weeklyHours, 0), [lessons]);
+  const progress = timetableCount > 0 ? Math.min(100, Math.round((timetableCount / Math.max(1, totalHours)) * 100)) : 0;
 
   return (
-    <div className="space-y-8 max-w-7xl mx-auto h-full flex flex-col animate-in fade-in zoom-in-95 duration-500">
-      {/* Premium Header */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-brand-600 via-indigo-700 to-purple-800 p-8 text-white shadow-lg shadow-brand-500/20 border border-brand-500/30">
-        <div className="absolute top-0 right-0 -mt-16 -mr-16 w-64 h-64 bg-white opacity-10 rounded-full blur-3xl pointer-events-none"></div>
-        <div className="absolute bottom-0 left-0 -mb-16 -ml-16 w-64 h-64 bg-brand-400 opacity-20 rounded-full blur-3xl pointer-events-none"></div>
-        
+    <div className="space-y-6 max-w-7xl mx-auto h-full flex flex-col">
+      {/* Header */}
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-brand-600 via-indigo-700 to-purple-800 p-6 sm:p-8 text-white shadow-md border border-brand-500/30">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-xs font-medium text-brand-100 mb-4">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 border border-white/25 text-xs font-medium text-brand-100 mb-3">
               <Sparkles className="w-3.5 h-3.5" /> EduFlow AI Version 2.0
             </div>
-            <h2 className="text-3xl md:text-4xl font-bold tracking-tight mb-2">Aqlli jadvalga xush kelibsiz!</h2>
-            <p className="text-brand-100 max-w-xl text-lg font-medium opacity-90">
+            <h2 className="text-2xl md:text-3xl font-bold tracking-tight mb-2">Aqlli jadvalga xush kelibsiz!</h2>
+            <p className="text-brand-100 max-w-xl text-base font-medium opacity-95">
               {institutionName ? `${institutionName}ning ` : `${t('institution')}ingiz `} 
               dars jadvalini AI yordamida tez, qulay va xatosiz tuzing.
             </p>
@@ -40,35 +52,34 @@ export function DashboardPage() {
           <div className="flex-shrink-0">
             <button 
               onClick={() => navigate('/timetable/generate')}
-              className="group relative flex items-center gap-3 bg-white text-brand-900 px-6 py-3.5 rounded-xl font-bold transition-all shadow-[0_0_20px_rgba(255,255,255,0.3)] hover:shadow-[0_0_30px_rgba(255,255,255,0.5)] hover:-translate-y-1"
+              className="group flex items-center gap-2.5 bg-white text-brand-900 px-5 py-3 rounded-xl font-bold transition-transform duration-150 shadow-md hover:bg-brand-50 active:scale-95"
             >
-              <BrainCircuit className="w-5 h-5 text-brand-600 group-hover:animate-pulse" />
+              <BrainCircuit className="w-5 h-5 text-brand-600" />
               <span>AI Yaratish</span>
-              <ArrowRight className="w-4 h-4 ml-1 transition-transform group-hover:translate-x-1" />
+              <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
             </button>
           </div>
         </div>
       </div>
 
       {/* Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {stats.map((stat) => (
           <div 
             key={stat.label} 
             onClick={() => navigate(stat.to)} 
-            className={`group relative bg-card/60 backdrop-blur-xl border rounded-2xl p-6 flex flex-col gap-3 cursor-pointer hover:shadow-xl hover:shadow-${stat.color.split('-')[1]}-500/10 transition-all duration-300 hover:-translate-y-1 overflow-hidden ${stat.border}`}
+            className={`group relative bg-card border rounded-2xl p-5 flex flex-col gap-2.5 cursor-pointer hover:shadow-md transition-shadow duration-150 overflow-hidden ${stat.border}`}
           >
-            <div className={`absolute -right-4 -top-4 w-24 h-24 rounded-full opacity-10 transition-transform duration-500 group-hover:scale-150 ${stat.bg.split(' ')[0]}`}></div>
             <div className="flex items-center justify-between relative z-10">
-              <span className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">{stat.label}</span>
-              <div className={`p-2.5 rounded-xl ${stat.bg} shadow-sm`}>
+              <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{stat.label}</span>
+              <div className={`p-2 rounded-xl ${stat.bg}`}>
                 <stat.icon className={`w-5 h-5 ${stat.color}`} />
               </div>
             </div>
-            <div className="text-4xl font-extrabold tracking-tight relative z-10 text-slate-800 dark:text-white">
+            <div className="text-3xl font-extrabold tracking-tight relative z-10 text-slate-800 dark:text-white tabular-nums">
               {stat.count}
             </div>
-            <div className="flex items-center gap-1 text-xs font-medium text-muted-foreground mt-1 opacity-0 transform translate-y-2 transition-all duration-300 group-hover:opacity-100 group-hover:translate-y-0">
+            <div className="flex items-center gap-1 text-xs font-medium text-muted-foreground mt-0.5 group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
               Boshqarish <ArrowRight className="w-3 h-3" />
             </div>
           </div>
@@ -89,32 +100,32 @@ export function DashboardPage() {
               </div>
             </div>
 
-            {timetable.length > 0 ? (
-              <div className="flex flex-col md:flex-row items-center justify-center gap-12 flex-1 z-10 relative">
-                <div className="relative w-40 h-40 flex-shrink-0">
-                  <div className="absolute inset-0 bg-brand-500/10 rounded-full blur-2xl animate-pulse"></div>
-                  <svg className="w-40 h-40 -rotate-90 relative z-10" viewBox="0 0 100 100">
+            {timetableCount > 0 ? (
+              <div className="flex flex-col md:flex-row items-center justify-center gap-10 flex-1 z-10 relative">
+                <div className="relative w-36 h-36 flex-shrink-0">
+                  <svg className="w-36 h-36 -rotate-90" viewBox="0 0 100 100">
                     <circle className="text-slate-100 dark:text-slate-800 stroke-current" strokeWidth="8" fill="none" r="42" cx="50" cy="50" />
                     <circle 
-                      className="text-brand-500 stroke-current transition-all duration-1000 ease-out drop-shadow-md" 
+                      className="text-brand-500 stroke-current" 
                       strokeWidth="8" fill="none" r="42" cx="50" cy="50" 
                       strokeDasharray={`${progress * 2.64} 264`} strokeLinecap="round" 
                     />
                   </svg>
-                  <div className="absolute inset-0 flex flex-col items-center justify-center z-20">
-                    <span className="text-3xl font-extrabold text-slate-800 dark:text-white">{progress}%</span>
-                    <span className="text-[10px] uppercase font-bold tracking-wider text-brand-600 dark:text-brand-400 mt-1">Tayyor</span>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center">
+                    <span className="text-3xl font-extrabold text-slate-800 dark:text-white tabular-nums">{progress}%</span>
+                    <span className="text-[10px] uppercase font-bold tracking-wider text-brand-600 dark:text-brand-400 mt-0.5">Tayyor</span>
                   </div>
                 </div>
                 
                 <div className="text-center md:text-left space-y-4">
                   <div>
                     <h4 className="text-2xl font-bold text-slate-800 dark:text-white flex items-center justify-center md:justify-start gap-2">
-                      Jadval Yaratildi! <ShieldCheck className="w-6 h-6 text-green-500" />
+                      {progress === 100 ? 'Jadval Tayyor!' : 'Jadval tuzilmoqda...'} 
+                      {progress === 100 && <ShieldCheck className="w-6 h-6 text-green-500" />}
                     </h4>
                     <p className="text-muted-foreground mt-2 max-w-sm">
-                      <span className="font-semibold text-foreground">{timetable.length}</span> ta dars soati muvaffaqiyatli joylashtirildi. 
-                      Konfliktlarsiz, barcha qoidalarga javob beradigan mukammal jadval.
+                      <span className="font-semibold text-foreground">{timetableCount}</span> ta dars soati joylashtirildi. 
+                      {progress === 100 ? ' Konfliktlarsiz, barcha qoidalarga javob beradigan mukammal jadval.' : ' Hali to\'liq emas, darslarni joylashtirishni davom eting.'}
                     </p>
                   </div>
                   <div className="flex items-center justify-center md:justify-start gap-3 pt-2">

@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { useDataStore } from '../stores/useDataStore';
 
 type TermKey = 
@@ -64,19 +65,22 @@ const universityTerms: Record<TermKey, string> = {
 };
 
 export function useTerminology() {
-  const { institutionType } = useDataStore();
+  const institutionType = useDataStore((s) => s.institutionType);
 
-  const getTerm = (key: TermKey): string => {
-    switch (institutionType) {
-      case 'college':
-        return collegeTerms[key];
-      case 'university':
-        return universityTerms[key];
-      case 'school':
-      default:
-        return schoolTerms[key];
-    }
-  };
+  const getTerm = useCallback(
+    (key: TermKey): string => {
+      switch (institutionType) {
+        case 'college':
+          return collegeTerms[key];
+        case 'university':
+          return universityTerms[key];
+        case 'school':
+        default:
+          return schoolTerms[key];
+      }
+    },
+    [institutionType]
+  );
 
   return { t: getTerm, institutionType };
 }

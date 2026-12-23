@@ -6,7 +6,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useTerminology } from '../../hooks/useTerminology';
 
 export function SubjectsPage() {
-  const { subjects, addSubject, updateSubject, deleteSubject } = useDataStore();
+  const { subjects, addSubject, updateSubject, deleteSubject, clearSubjects } = useDataStore();
   const { t } = useTerminology();
   const [showModal, setShowModal] = useState(false);
   const [editItem, setEditItem] = useState<Subject | null>(null);
@@ -50,9 +50,16 @@ export function SubjectsPage() {
     <div className="h-full flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold">{t('subjects')}</h2>
-        <button onClick={openAdd} className="flex items-center gap-2 px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition-colors">
-          <Plus className="w-4 h-4" /> Qo'shish
-        </button>
+        <div className="flex items-center gap-2">
+          {subjects.length > 0 && (
+            <button onClick={() => setDeleteId('ALL')} className="flex items-center gap-2 px-4 py-2 bg-red-50 text-red-600 rounded-md hover:bg-red-100 transition-colors dark:bg-red-900/20 dark:hover:bg-red-900/40">
+              <Trash2 className="w-4 h-4" /> Barchasini o'chirish
+            </button>
+          )}
+          <button onClick={openAdd} className="flex items-center gap-2 px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition-colors">
+            <Plus className="w-4 h-4" /> Qo'shish
+          </button>
+        </div>
       </div>
 
       {subjects.length === 0 ? (
@@ -126,7 +133,16 @@ export function SubjectsPage() {
         </form>
       </Modal>
 
-      <ConfirmDialog isOpen={!!deleteId} onCancel={() => setDeleteId(null)} onConfirm={() => { if (deleteId) deleteSubject(deleteId); setDeleteId(null); }} message={`Bu ${t('subject').toLowerCase()} va unga tegishli darslar o'chiriladi.`} />
+      <ConfirmDialog 
+        isOpen={!!deleteId} 
+        onCancel={() => setDeleteId(null)} 
+        onConfirm={() => { 
+          if (deleteId === 'ALL') { clearSubjects(); } 
+          else if (deleteId) { deleteSubject(deleteId); } 
+          setDeleteId(null); 
+        }} 
+        message={deleteId === 'ALL' ? "Barcha ma'lumotlar va ularga tegishli darslar o'chiriladi. Tasdiqlaysizmi?" : `Bu ${t('subject').toLowerCase()} va unga tegishli darslar o'chiriladi.`} 
+      />
     </div>
   );
 }

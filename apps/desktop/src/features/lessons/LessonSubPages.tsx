@@ -44,7 +44,7 @@ export function WorkloadPage() {
       <div className="flex-1 bg-card border rounded-xl shadow-sm overflow-hidden flex flex-col">
         <div className="overflow-auto flex-1 p-0">
           <table className="w-full text-left text-sm whitespace-nowrap">
-            <thead className="bg-muted/50 sticky top-0 z-10 backdrop-blur-sm">
+            <thead className="bg-muted sticky top-0 z-10">
               <tr>
                 <th className="px-6 py-4 font-medium text-muted-foreground w-1/3">O'qituvchi</th>
                 <th className="px-6 py-4 font-medium text-muted-foreground">Biriktirilgan darslar</th>

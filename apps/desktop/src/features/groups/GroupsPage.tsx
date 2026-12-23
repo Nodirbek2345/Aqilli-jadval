@@ -6,7 +6,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useTerminology } from '../../hooks/useTerminology';
 
 export function GroupsPage() {
-  const { groups, addGroup, updateGroup, deleteGroup } = useDataStore();
+  const { groups, addGroup, updateGroup, deleteGroup, clearGroups } = useDataStore();
   const { t, institutionType } = useTerminology();
   const [showModal, setShowModal] = useState(false);
   const [editItem, setEditItem] = useState<Group | null>(null);
@@ -41,9 +41,16 @@ export function GroupsPage() {
     <div className="h-full flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold">{t('groups')}</h2>
-        <button onClick={openAdd} className="flex items-center gap-2 px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition-colors">
-          <Plus className="w-4 h-4" /> Qo'shish
-        </button>
+        <div className="flex items-center gap-2">
+          {groups.length > 0 && (
+            <button onClick={() => setDeleteId('ALL')} className="flex items-center gap-2 px-4 py-2 bg-red-50 text-red-600 rounded-md hover:bg-red-100 transition-colors dark:bg-red-900/20 dark:hover:bg-red-900/40">
+              <Trash2 className="w-4 h-4" /> Barchasini o'chirish
+            </button>
+          )}
+          <button onClick={openAdd} className="flex items-center gap-2 px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition-colors">
+            <Plus className="w-4 h-4" /> Qo'shish
+          </button>
+        </div>
       </div>
 
       {groups.length === 0 ? (
@@ -98,7 +105,7 @@ export function GroupsPage() {
             <div>
               <label className="block text-sm font-medium mb-1">{t('grade')}</label>
               <select value={form.grade} onChange={(e) => setForm({ ...form, grade: Number(e.target.value) })} className="w-full px-3 py-2 border rounded-md bg-background focus:outline-none focus:ring-2 focus:ring-brand-500">
-                {(institutionType === 'school' ? [1,2,3,4,5,6,7,8,9,10,11] : [1,2,3,4]).map((g) => (
+                {(institutionType === 'school' ? [1,2,3,4,5,6,7,8,9,10,11] : [1,2]).map((g) => (
                   <option key={g} value={g}>{g}-{institutionType === 'school' ? 'sinf' : 'kurs'}</option>
                 ))}
               </select>
@@ -118,7 +125,16 @@ export function GroupsPage() {
         </form>
       </Modal>
 
-      <ConfirmDialog isOpen={!!deleteId} onCancel={() => setDeleteId(null)} onConfirm={() => { if (deleteId) deleteGroup(deleteId); setDeleteId(null); }} message={`Bu ${t('group').toLowerCase()} va unga tegishli darslar o'chiriladi.`} />
+      <ConfirmDialog 
+        isOpen={!!deleteId} 
+        onCancel={() => setDeleteId(null)} 
+        onConfirm={() => { 
+          if (deleteId === 'ALL') { clearGroups(); } 
+          else if (deleteId) { deleteGroup(deleteId); } 
+          setDeleteId(null); 
+        }} 
+        message={deleteId === 'ALL' ? "Barcha ma'lumotlar va ularga tegishli darslar o'chiriladi. Tasdiqlaysizmi?" : `Bu ${t('group').toLowerCase()} va unga tegishli darslar o'chiriladi.`} 
+      />
     </div>
   );
 }

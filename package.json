@@ -5,7 +5,10 @@
   "main": "release.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "release": "node release.js"
+    "release": "node release.js",
+    "dev": "npm run dev --prefix apps/desktop",
+    "build": "npm run build --prefix apps/desktop",
+    "tauri": "npm run tauri --prefix apps/desktop"
   },
   "repository": {
     "type": "git",

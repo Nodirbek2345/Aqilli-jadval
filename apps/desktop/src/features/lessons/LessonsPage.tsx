@@ -5,11 +5,11 @@ import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 
 export function LessonsPage() {
-  const { lessons, teachers, groups, subjects, addLesson, deleteLesson } = useDataStore();
+  const { lessons, teachers, groups, subjects, addLesson, deleteLesson, clearLessons } = useDataStore();
   const [showModal, setShowModal] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
 
-  const [form, setForm] = useState<{ subjectId: string; teacherIds: string[]; groupId: string; weeklyHours: number }>({ subjectId: '', teacherIds: [], groupId: '', weeklyHours: 2 });
+  const [form, setForm] = useState<{ subjectId: string; teacherIds: string[]; groupId: string; weeklyHours: number; teachingMode?: 'TeamTeaching' | 'SplitTeaching' }>({ subjectId: '', teacherIds: [], groupId: '', weeklyHours: 2, teachingMode: 'TeamTeaching' });
 
   const openAdd = () => {
     setForm({
@@ -17,6 +17,7 @@ export function LessonsPage() {
       teacherIds: teachers.length > 0 ? [teachers[0].id] : [],
       groupId: groups[0]?.id || '',
       weeklyHours: 2,
+      teachingMode: 'TeamTeaching',
     });
     setShowModal(true);
   };
@@ -52,9 +53,19 @@ export function LessonsPage() {
     <div className="h-full flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold">Darslar (Yuklamalar)</h2>
-        <button onClick={openAdd} disabled={noData} className="flex items-center gap-2 px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-          <Plus className="w-4 h-4" /> Qo'shish
-        </button>
+        <div className="flex items-center gap-2">
+          {lessons.length > 0 && (
+            <button
+              onClick={() => setDeleteId('ALL')}
+              className="flex items-center gap-2 px-4 py-2 bg-red-50 text-red-600 rounded-md hover:bg-red-100 transition-colors dark:bg-red-900/20 dark:hover:bg-red-900/40"
+            >
+              <Trash2 className="w-4 h-4" /> Barchasini o'chirish
+            </button>
+          )}
+          <button onClick={openAdd} disabled={noData} className="flex items-center gap-2 px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+            <Plus className="w-4 h-4" /> Qo'shish
+          </button>
+        </div>
       </div>
 
       {noData && (
@@ -85,7 +96,14 @@ export function LessonsPage() {
                 <tr key={l.id} className="hover:bg-muted/30 transition-colors">
                   <td className="px-4 py-3 text-sm">{i + 1}</td>
                   <td className="px-4 py-3 font-medium">{getName(subjects, l.subjectId)}</td>
-                  <td className="px-4 py-3 text-sm max-w-[200px] truncate" title={getTeacherNames(l.teacherIds)}>{getTeacherNames(l.teacherIds)}</td>
+                  <td className="px-4 py-3 text-sm max-w-[200px] truncate" title={getTeacherNames(l.teacherIds)}>
+                    {getTeacherNames(l.teacherIds)}
+                    {l.teachingMode === 'SplitTeaching' && (
+                      <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-brand-100 text-brand-800 dark:bg-brand-900/30 dark:text-brand-300">
+                        BO'LINGAN
+                      </span>
+                    )}
+                  </td>
                   <td className="px-4 py-3 text-sm">{getName(groups, l.groupId)}</td>
                   <td className="px-4 py-3 text-sm">{l.weeklyHours}</td>
                   <td className="px-4 py-3 text-right">
@@ -124,6 +142,17 @@ export function LessonsPage() {
             {form.teacherIds.length === 0 && (
               <span className="text-xs text-red-500 mt-1">Kamida 1 ta o'qituvchi tanlanishi kerak</span>
             )}
+            {form.teacherIds.length > 1 && (
+              <label className="flex items-center gap-2 mt-2 text-sm text-brand-700 bg-brand-50 p-2 rounded-md">
+                <input
+                  type="checkbox"
+                  checked={form.teachingMode === 'SplitTeaching'}
+                  onChange={(e) => setForm({ ...form, teachingMode: e.target.checked ? 'SplitTeaching' : 'TeamTeaching' })}
+                  className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+                />
+                Guruhni ikkiga bo'lib o'tish (Har bir o'qituvchiga alohida xona)
+              </label>
+            )}
           </div>
           <div>
             <label className="block text-sm font-medium mb-1">Guruh *</label>
@@ -142,7 +171,16 @@ export function LessonsPage() {
         </form>
       </Modal>
 
-      <ConfirmDialog isOpen={!!deleteId} onCancel={() => setDeleteId(null)} onConfirm={() => { if (deleteId) deleteLesson(deleteId); setDeleteId(null); }} message="Bu dars o'chiriladi." />
+      <ConfirmDialog 
+        isOpen={!!deleteId} 
+        onCancel={() => setDeleteId(null)} 
+        onConfirm={() => { 
+          if (deleteId === 'ALL') { clearLessons(); }
+          else if (deleteId) { deleteLesson(deleteId); } 
+          setDeleteId(null); 
+        }} 
+        message={deleteId === 'ALL' ? "Barcha darslarni o'chirishni tasdiqlaysizmi?" : "Bu dars o'chiriladi."} 
+      />
     </div>
   );
 }

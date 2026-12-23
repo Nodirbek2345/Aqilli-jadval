@@ -15,12 +15,25 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
-    host: host || false,
+    host: '127.0.0.1',
     hmr: host
-      ? { protocol: 'ws', host, port: 1421 }
+      ? { protocol: 'ws', host: '127.0.0.1', port: 1421 }
       : undefined,
     watch: {
       ignored: ['**/src-tauri/**'],
+    },
+  },
+  build: {
+    target: 'es2021',
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'vendor-react': ['react', 'react-dom', 'react-router-dom', 'zustand'],
+          'vendor-icons': ['lucide-react'],
+          'vendor-export': ['html2canvas', 'jspdf'],
+          'vendor-xml': ['fast-xml-parser'],
+        },
+      },
     },
   },
 });

@@ -24,8 +24,8 @@
     --input: 214.3 31.8% 91.4%;
     --ring: 221.2 83.2% 53.3%;
     --radius: 0.5rem;
-    --sidebar-width: 260px;
-    --topbar-height: 56px;
+    --sidebar-width: 248px;
+    --topbar-height: 52px;
   }
 
   .dark {
@@ -57,7 +57,17 @@
   }
   body {
     @apply bg-background text-foreground;
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-family: system-ui, -apple-system, 'Segoe UI', 'Inter', sans-serif;
+  }
+}
+
+/* Respect low-motion / older hardware preferences */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

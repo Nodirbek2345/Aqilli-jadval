@@ -1,9 +1,29 @@
 use eduflow_domain::entities::timetable::TimetableEntry;
 use eduflow_domain::entities::optimization::OptimizationResult;
+use eduflow_domain::value_objects::day_of_week::DayOfWeek;
 use eduflow_scheduler::SchedulerContext;
-use eduflow_constraints::evaluator::{ConstraintRule, EvaluationResult};
 use rand::{SeedableRng, Rng};
 use rand_chacha::ChaCha8Rng;
+
+const SCHEDULE_DAYS: [DayOfWeek; 6] = [
+    DayOfWeek::Monday,
+    DayOfWeek::Tuesday,
+    DayOfWeek::Wednesday,
+    DayOfWeek::Thursday,
+    DayOfWeek::Friday,
+    DayOfWeek::Saturday,
+];
+
+#[inline]
+fn is_strictly_better(candidate: &OptimizationResult, current: &OptimizationResult) -> bool {
+    if candidate.hard_conflicts_count != current.hard_conflicts_count {
+        return candidate.hard_conflicts_count < current.hard_conflicts_count;
+    }
+    if candidate.soft_violations_count != current.soft_violations_count {
+        return candidate.soft_violations_count < current.soft_violations_count;
+    }
+    candidate.overall_quality > current.overall_quality
+}
 
 pub struct Optimizer {
     seed: u64,
@@ -23,88 +43,124 @@ impl Optimizer {
     }
 
     pub fn optimize(&self, initial: Vec<TimetableEntry>, ctx: &SchedulerContext, iterations: usize) -> (Vec<TimetableEntry>, OptimizationResult) {
+        if initial.is_empty() || iterations == 0 || (ctx.rooms.is_empty() && ctx.time_slots.is_empty()) {
+            let score = self.calculate_score(&initial, ctx);
+            return (initial, score);
+        }
+
         let mut rng = ChaCha8Rng::seed_from_u64(self.seed);
-        let mut current = initial.clone();
+        let mut current = initial;
         let mut current_score = self.calculate_score(&current, ctx);
         let mut best = current.clone();
         let mut best_score = current_score.clone();
 
-        // Simulated Annealing stub
-        let mut temperature = 100.0;
+        let initial_temp = 100.0_f64;
+        let final_temp = 0.5_f64;
+        let cooling = (final_temp / initial_temp).powf(1.0 / iterations as f64);
+        let mut temperature = initial_temp;
+
+        let len = current.len();
+        let has_rooms = !ctx.rooms.is_empty();
+        let has_slots = !ctx.time_slots.is_empty();
 
         for _ in 0..iterations {
-            if current.is_empty() { break; }
-
-            // 1. Pick a random entry
-            let idx = rng.gen_range(0..current.len());
-            let mut neighbor = current.clone();
-
-            // 2. Mutate (swap room or slot)
-            if !ctx.rooms.is_empty() && !ctx.time_slots.is_empty() {
-                let random_room = &ctx.rooms[rng.gen_range(0..ctx.rooms.len())];
-                let random_slot = &ctx.time_slots[rng.gen_range(0..ctx.time_slots.len())];
-                neighbor[idx].room_id = random_room.id;
-                neighbor[idx].slot_id = random_slot.id;
-            }
-
-            // 3. Evaluate
-            let neighbor_score = self.calculate_score(&neighbor, ctx);
-
-            // Lexicographic comparison: true if neighbor is STRICTLY BETTER
-            let is_better = if neighbor_score.hard_conflicts_count < current_score.hard_conflicts_count {
-                true
-            } else if neighbor_score.hard_conflicts_count == current_score.hard_conflicts_count {
-                if neighbor_score.soft_violations_count < current_score.soft_violations_count {
-                    true
-                } else if neighbor_score.soft_violations_count == current_score.soft_violations_count {
-                    neighbor_score.overall_quality > current_score.overall_quality
-                } else {
-                    false
-                }
+            // 1. Mutate `current` in-place and record rollback info (avoids cloning the whole Vec per step)
+            let move_kind = if len >= 2 && has_slots {
+                rng.gen_range(0..4)
             } else {
-                false
+                rng.gen_range(0..3)
             };
 
-            // 4. Accept or reject
-            if is_better {
-                current = neighbor.clone();
-                current_score = neighbor_score.clone();
-                
-                // check if better than best
-                let is_new_best = if current_score.hard_conflicts_count < best_score.hard_conflicts_count {
-                    true
-                } else if current_score.hard_conflicts_count == best_score.hard_conflicts_count {
-                    if current_score.soft_violations_count < best_score.soft_violations_count {
-                        true
-                    } else if current_score.soft_violations_count == best_score.soft_violations_count {
-                        current_score.overall_quality > best_score.overall_quality
-                    } else {
-                        false
+            let (idx_a, idx_b, old_a, old_b) = match move_kind {
+                // Swap day+slot between two entries (preserves feasibility better on dense schedules)
+                3 => {
+                    let a = rng.gen_range(0..len);
+                    let mut b = rng.gen_range(0..len - 1);
+                    if b >= a {
+                        b += 1;
                     }
-                } else {
-                    false
-                };
+                    let saved_a = (current[a].room_id, current[a].day_of_week, current[a].slot_id);
+                    let saved_b = (current[b].room_id, current[b].day_of_week, current[b].slot_id);
+                    let tmp_day = current[a].day_of_week;
+                    let tmp_slot = current[a].slot_id;
+                    current[a].day_of_week = current[b].day_of_week;
+                    current[a].slot_id = current[b].slot_id;
+                    current[b].day_of_week = tmp_day;
+                    current[b].slot_id = tmp_slot;
+                    (a, Some(b), saved_a, Some(saved_b))
+                }
+                // Mutate room only
+                0 if has_rooms => {
+                    let idx = rng.gen_range(0..len);
+                    let saved = (current[idx].room_id, current[idx].day_of_week, current[idx].slot_id);
+                    current[idx].room_id = ctx.rooms[rng.gen_range(0..ctx.rooms.len())].id;
+                    (idx, None, saved, None)
+                }
+                // Mutate day + slot only
+                1 if has_slots => {
+                    let idx = rng.gen_range(0..len);
+                    let saved = (current[idx].room_id, current[idx].day_of_week, current[idx].slot_id);
+                    current[idx].day_of_week = SCHEDULE_DAYS[rng.gen_range(0..SCHEDULE_DAYS.len())];
+                    current[idx].slot_id = ctx.time_slots[rng.gen_range(0..ctx.time_slots.len())].id;
+                    (idx, None, saved, None)
+                }
+                // Mutate room + day + slot
+                _ => {
+                    let idx = rng.gen_range(0..len);
+                    let saved = (current[idx].room_id, current[idx].day_of_week, current[idx].slot_id);
+                    if has_rooms {
+                        current[idx].room_id = ctx.rooms[rng.gen_range(0..ctx.rooms.len())].id;
+                    }
+                    if has_slots {
+                        current[idx].day_of_week = SCHEDULE_DAYS[rng.gen_range(0..SCHEDULE_DAYS.len())];
+                        current[idx].slot_id = ctx.time_slots[rng.gen_range(0..ctx.time_slots.len())].id;
+                    }
+                    (idx, None, saved, None)
+                }
+            };
 
-                if is_new_best {
+            // 2. Evaluate candidate
+            let neighbor_score = self.calculate_score(&current, ctx);
+
+            // 3. Accept or revert in-place
+            if is_strictly_better(&neighbor_score, &current_score) {
+                current_score = neighbor_score;
+                if is_strictly_better(&current_score, &best_score) {
                     best = current.clone();
                     best_score = current_score.clone();
                 }
             } else {
-                // Annealing acceptance for WORSE candidates. 
+                // Annealing acceptance for worse soft-only candidates.
                 // CRITICAL: NEVER accept if hard conflicts increase.
-                if neighbor_score.hard_conflicts_count <= current_score.hard_conflicts_count {
-                    let acceptance_prob = ((neighbor_score.overall_quality - current_score.overall_quality) / temperature).exp();
-                    if rng.gen::<f64>() < acceptance_prob {
-                        current = neighbor;
-                        current_score = neighbor_score;
+                let accept = if neighbor_score.hard_conflicts_count <= current_score.hard_conflicts_count {
+                    let delta = neighbor_score.overall_quality - current_score.overall_quality;
+                    let prob = if temperature > 0.0 && delta.is_finite() {
+                        (delta / temperature).exp().min(1.0)
+                    } else {
+                        0.0
+                    };
+                    rng.gen::<f64>() < prob
+                } else {
+                    false
+                };
+
+                if accept {
+                    current_score = neighbor_score;
+                } else {
+                    current[idx_a].room_id = old_a.0;
+                    current[idx_a].day_of_week = old_a.1;
+                    current[idx_a].slot_id = old_a.2;
+                    if let (Some(b), Some(sb)) = (idx_b, old_b) {
+                        current[b].room_id = sb.0;
+                        current[b].day_of_week = sb.1;
+                        current[b].slot_id = sb.2;
                     }
                 }
             }
 
-            temperature *= 0.99;
+            temperature *= cooling;
         }
 
         (best, best_score)
-
     }
 }

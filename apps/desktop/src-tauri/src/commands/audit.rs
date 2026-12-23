@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tauri::State;
 use uuid::Uuid;
 use crate::state::AppState;
@@ -18,7 +18,7 @@ use eduflow_constraints::evaluator::ConstraintRule;
 use eduflow_scheduler::SchedulerContext;
 use eduflow_constraints::scoring::ScoringEngine;
 
-use eduflow_domain::entities::audit::{FactualAuditReport, SuggestedAction};
+use eduflow_domain::entities::audit::FactualAuditReport;
 use eduflow_ai::audit::generate_audit_explanation;
 
 #[derive(Debug, Serialize)]

@@ -5,7 +5,7 @@ import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 
 export function RoomsPage() {
-  const { rooms, addRoom, updateRoom, deleteRoom } = useDataStore();
+  const { rooms, addRoom, updateRoom, deleteRoom, clearRooms } = useDataStore();
   const [showModal, setShowModal] = useState(false);
   const [editItem, setEditItem] = useState<Room | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -28,7 +28,14 @@ export function RoomsPage() {
     <div className="h-full flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold">Xonalar</h2>
-        <button onClick={openAdd} className="flex items-center gap-2 px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition-colors"><Plus className="w-4 h-4" /> Qo'shish</button>
+        <div className="flex items-center gap-2">
+          {rooms.length > 0 && (
+            <button onClick={() => setDeleteId('ALL')} className="flex items-center gap-2 px-4 py-2 bg-red-50 text-red-600 rounded-md hover:bg-red-100 transition-colors dark:bg-red-900/20 dark:hover:bg-red-900/40">
+              <Trash2 className="w-4 h-4" /> Barchasini o'chirish
+            </button>
+          )}
+          <button onClick={openAdd} className="flex items-center gap-2 px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition-colors"><Plus className="w-4 h-4" /> Qo'shish</button>
+        </div>
       </div>
 
       {rooms.length === 0 ? (
@@ -100,7 +107,16 @@ export function RoomsPage() {
         </form>
       </Modal>
 
-      <ConfirmDialog isOpen={!!deleteId} onCancel={() => setDeleteId(null)} onConfirm={() => { if (deleteId) deleteRoom(deleteId); setDeleteId(null); }} />
+      <ConfirmDialog 
+        isOpen={!!deleteId} 
+        onCancel={() => setDeleteId(null)} 
+        onConfirm={() => { 
+          if (deleteId === 'ALL') { clearRooms(); } 
+          else if (deleteId) { deleteRoom(deleteId); } 
+          setDeleteId(null); 
+        }} 
+        message={deleteId === 'ALL' ? "Barcha xonalarni o'chirishni tasdiqlaysizmi?" : "Haqiqatan ham bu xonani o'chirmoqchimisiz?"} 
+      />
     </div>
   );
 }

@@ -25,46 +25,61 @@ impl ConstraintRule for MaxConsecutiveLessonsRule {
         let mut max_found_global = 0;
 
         for teacher_id in &entry_lesson.teacher_ids {
-            let mut teacher_slots = Vec::new();
-            
+            let mut mask = 0u64;
+            let mut overflow_slots: Option<Vec<i32>> = None;
+
             for existing in timetable {
                 if existing.day_of_week == entry.day_of_week {
                     if let Some(l) = self.lessons.get(&existing.lesson_id) {
                         if l.teacher_ids.contains(teacher_id) {
                             if let Some(slot) = self.time_slots.get(&existing.slot_id) {
                                 for i in 0..l.duration_slots {
-                                    teacher_slots.push(slot.slot_number + i);
+                                    let s = slot.slot_number + i;
+                                    if (0..64).contains(&s) && overflow_slots.is_none() {
+                                        mask |= 1u64 << s;
+                                    } else {
+                                        overflow_slots.get_or_insert_with(|| bitmask_to_vec(mask)).push(s);
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-            
+
             if let Some(slot) = self.time_slots.get(&entry.slot_id) {
                 for i in 0..entry_lesson.duration_slots {
-                    teacher_slots.push(slot.slot_number + i);
+                    let s = slot.slot_number + i;
+                    if (0..64).contains(&s) && overflow_slots.is_none() {
+                        mask |= 1u64 << s;
+                    } else {
+                        overflow_slots.get_or_insert_with(|| bitmask_to_vec(mask)).push(s);
+                    }
                 }
             }
 
-            teacher_slots.sort_unstable();
-            teacher_slots.dedup();
-
-            let mut current_consecutive = 0;
-            let mut max_found = 0;
-            let mut last_slot = -2;
-
-            for s in teacher_slots {
-                if s == last_slot + 1 {
-                    current_consecutive += 1;
-                } else {
-                    current_consecutive = 1;
+            let max_found = match overflow_slots {
+                None => max_consecutive_from_mask(mask),
+                Some(mut teacher_slots) => {
+                    teacher_slots.sort_unstable();
+                    teacher_slots.dedup();
+                    let mut current_consecutive = 0;
+                    let mut best = 0;
+                    let mut last_slot = -2;
+                    for s in teacher_slots {
+                        if s == last_slot + 1 {
+                            current_consecutive += 1;
+                        } else {
+                            current_consecutive = 1;
+                        }
+                        if current_consecutive > best {
+                            best = current_consecutive;
+                        }
+                        last_slot = s;
+                    }
+                    best
                 }
-                if current_consecutive > max_found {
-                    max_found = current_consecutive;
-                }
-                last_slot = s;
-            }
+            };
 
             if max_found > self.max_consecutive {
                 let excess = (max_found - self.max_consecutive) as f64;
@@ -122,37 +137,53 @@ impl ConstraintRule for TeacherGapRule {
         let mut max_gap_teacher = None;
 
         for teacher_id in &entry_lesson.teacher_ids {
-            let mut teacher_slots = Vec::new();
-            
+            let mut mask = 0u64;
+            let mut overflow_slots: Option<Vec<i32>> = None;
+
             for existing in timetable {
                 if existing.day_of_week == entry.day_of_week {
                     if let Some(l) = self.lessons.get(&existing.lesson_id) {
                         if l.teacher_ids.contains(teacher_id) {
                             if let Some(slot) = self.time_slots.get(&existing.slot_id) {
                                 for i in 0..l.duration_slots {
-                                    teacher_slots.push(slot.slot_number + i);
+                                    let s = slot.slot_number + i;
+                                    if (0..64).contains(&s) && overflow_slots.is_none() {
+                                        mask |= 1u64 << s;
+                                    } else {
+                                        overflow_slots.get_or_insert_with(|| bitmask_to_vec(mask)).push(s);
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-            
+
             if let Some(slot) = self.time_slots.get(&entry.slot_id) {
                 for i in 0..entry_lesson.duration_slots {
-                    teacher_slots.push(slot.slot_number + i);
+                    let s = slot.slot_number + i;
+                    if (0..64).contains(&s) && overflow_slots.is_none() {
+                        mask |= 1u64 << s;
+                    } else {
+                        overflow_slots.get_or_insert_with(|| bitmask_to_vec(mask)).push(s);
+                    }
                 }
             }
 
-            if teacher_slots.len() < 2 { continue; }
-
-            teacher_slots.sort_unstable();
-            teacher_slots.dedup();
-
-            let first = *teacher_slots.first().unwrap();
-            let last = *teacher_slots.last().unwrap();
-            let total_span = (last - first + 1) as usize;
-            let gaps = total_span - teacher_slots.len();
+            let gaps = match overflow_slots {
+                None => gaps_from_mask(mask),
+                Some(mut teacher_slots) => {
+                    teacher_slots.sort_unstable();
+                    teacher_slots.dedup();
+                    if teacher_slots.len() < 2 {
+                        0
+                    } else {
+                        let first = teacher_slots[0];
+                        let last = teacher_slots[teacher_slots.len() - 1];
+                        ((last - first + 1) as usize) - teacher_slots.len()
+                    }
+                }
+            };
 
             if gaps > 0 {
                 let penalty = (gaps as f64) * self.weight;
@@ -205,39 +236,53 @@ impl ConstraintRule for GroupGapRule {
         };
 
         let group_id = entry_lesson.group_id;
-        let mut group_slots = Vec::new();
-        
+        let mut mask = 0u64;
+        let mut overflow_slots: Option<Vec<i32>> = None;
+
         for existing in timetable {
             if existing.day_of_week == entry.day_of_week {
                 if let Some(l) = self.lessons.get(&existing.lesson_id) {
                     if l.group_id == group_id {
                         if let Some(slot) = self.time_slots.get(&existing.slot_id) {
                             for i in 0..l.duration_slots {
-                                group_slots.push(slot.slot_number + i);
+                                let s = slot.slot_number + i;
+                                if (0..64).contains(&s) && overflow_slots.is_none() {
+                                    mask |= 1u64 << s;
+                                } else {
+                                    overflow_slots.get_or_insert_with(|| bitmask_to_vec(mask)).push(s);
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        
+
         if let Some(slot) = self.time_slots.get(&entry.slot_id) {
             for i in 0..entry_lesson.duration_slots {
-                group_slots.push(slot.slot_number + i);
+                let s = slot.slot_number + i;
+                if (0..64).contains(&s) && overflow_slots.is_none() {
+                    mask |= 1u64 << s;
+                } else {
+                    overflow_slots.get_or_insert_with(|| bitmask_to_vec(mask)).push(s);
+                }
             }
         }
 
-        if group_slots.len() < 2 {
-            return EvaluationResult::Valid;
-        }
-
-        group_slots.sort_unstable();
-        group_slots.dedup();
-
-        let first = *group_slots.first().unwrap();
-        let last = *group_slots.last().unwrap();
-        let total_span = (last - first + 1) as usize;
-        let gaps = total_span - group_slots.len();
+        let gaps = match overflow_slots {
+            None => gaps_from_mask(mask),
+            Some(mut group_slots) => {
+                group_slots.sort_unstable();
+                group_slots.dedup();
+                if group_slots.len() < 2 {
+                    0
+                } else {
+                    let first = group_slots[0];
+                    let last = group_slots[group_slots.len() - 1];
+                    ((last - first + 1) as usize) - group_slots.len()
+                }
+            }
+        };
 
         if gaps > 0 {
             let penalty = (gaps as f64) * self.weight;
@@ -373,37 +418,32 @@ impl ConstraintRule for RoomDistributionBalanceRule {
             None => return EvaluationResult::Valid,
         };
 
-        // Find comparable rooms (same type, and roughly same capacity within +/- 10)
-        let comparable_rooms: Vec<&eduflow_domain::entities::room::Room> = self.rooms.values()
-            .filter(|r| r.room_type == target_room.room_type && (r.capacity as isize - target_room.capacity as isize).abs() <= 10)
-            .collect();
-            
-        if comparable_rooms.len() <= 1 {
+        // Count comparable rooms & usages with zero heap allocations
+        let target_type = target_room.room_type;
+        let target_cap = target_room.capacity as isize;
+        let comparable_count = self.rooms.values()
+            .filter(|r| r.room_type == target_type && (r.capacity as isize - target_cap).abs() <= 10)
+            .count();
+
+        if comparable_count <= 1 {
             return EvaluationResult::Valid;
         }
 
-        // Count usages for comparable rooms
-        let mut usages = HashMap::new();
-        for r in &comparable_rooms {
-            usages.insert(r.id, 0);
-        }
-        
+        let mut total_usage = 1usize; // candidate entry
+        let mut target_usage = 1usize; // candidate entry
         for existing in timetable {
-            if let Some(count) = usages.get_mut(&existing.room_id) {
-                *count += 1;
+            if let Some(r) = self.rooms.get(&existing.room_id) {
+                if r.room_type == target_type && (r.capacity as isize - target_cap).abs() <= 10 {
+                    total_usage += 1;
+                    if existing.room_id == entry.room_id {
+                        target_usage += 1;
+                    }
+                }
             }
         }
-        
-        // Add candidate
-        if let Some(count) = usages.get_mut(&entry.room_id) {
-            *count += 1;
-        }
-        
-        // Calculate mean usage
-        let total_usage: usize = usages.values().sum();
-        let mean = total_usage as f64 / comparable_rooms.len() as f64;
-        
-        let target_usage = *usages.get(&entry.room_id).unwrap() as f64;
+
+        let mean = total_usage as f64 / comparable_count as f64;
+        let target_usage = target_usage as f64;
         
         if target_usage > mean + 1.0 { // Allow some slack
             let deviation = target_usage - mean;
@@ -448,45 +488,53 @@ impl ConstraintRule for SubjectDistributionRule {
 
         let subject_id = entry_lesson.subject_id;
         let group_id = entry_lesson.group_id;
-        
-        let mut daily_counts_map: HashMap<eduflow_domain::value_objects::day_of_week::DayOfWeek, usize> = HashMap::new();
-        
+
+        let mut daily_counts = [0usize; 7];
         for existing in timetable {
             if let Some(l) = self.lessons.get(&existing.lesson_id) {
                 if l.subject_id == subject_id && l.group_id == group_id {
-                    *daily_counts_map.entry(existing.day_of_week).or_insert(0) += 1;
+                    let day_idx = existing.day_of_week.to_i32() as usize;
+                    if day_idx < 7 {
+                        daily_counts[day_idx] += 1;
+                    }
                 }
             }
         }
-        
-        *daily_counts_map.entry(entry.day_of_week).or_insert(0) += 1;
+        let entry_day_idx = entry.day_of_week.to_i32() as usize;
+        if entry_day_idx < 7 {
+            daily_counts[entry_day_idx] += 1;
+        }
 
-        if daily_counts_map.values().sum::<usize>() <= 1 {
+        let total_lessons: usize = daily_counts.iter().sum();
+        if total_lessons <= 1 {
             return EvaluationResult::Valid;
         }
 
         if let Some(pattern) = &self.pattern {
-            let mut actual_counts: Vec<usize> = daily_counts_map.values().cloned().collect();
+            let mut actual_counts = daily_counts;
             actual_counts.sort_unstable_by(|a, b| b.cmp(a)); // Descending
+            let actual_slice: Vec<usize> = actual_counts.into_iter().filter(|&c| c > 0).collect();
 
             let mut ideal_counts: Vec<usize> = pattern.daily_counts.iter().map(|&x| x as usize).collect();
             ideal_counts.sort_unstable_by(|a, b| b.cmp(a));
 
-            let max_len = std::cmp::max(actual_counts.len(), ideal_counts.len());
-            actual_counts.resize(max_len, 0);
-            ideal_counts.resize(max_len, 0);
-
-            let mut diff = 0;
+            let max_len = std::cmp::max(actual_slice.len(), ideal_counts.len());
+            let mut diff = 0isize;
             for i in 0..max_len {
-                diff += (actual_counts[i] as isize - ideal_counts[i] as isize).abs();
+                let a = *actual_slice.get(i).unwrap_or(&0) as isize;
+                let b = *ideal_counts.get(i).unwrap_or(&0) as isize;
+                diff += (a - b).abs();
             }
 
             // diff/2 is the number of "moved" lessons to fix the pattern
             if diff > 0 {
+                let mut padded_actual = actual_slice;
+                padded_actual.resize(max_len, 0);
+                ideal_counts.resize(max_len, 0);
                 let penalty = (diff as f64 / 2.0) * self.weight * pattern.penalty;
                 return EvaluationResult::SoftViolation(ConflictContext {
                     rule_id: "subject_distribution".into(),
-                    description: format!("Subject distribution {:?} deviates from ideal pattern {:?}", actual_counts, ideal_counts),
+                    description: format!("Subject distribution {:?} deviates from ideal pattern {:?}", padded_actual, ideal_counts),
                     lesson_ids: vec![entry.lesson_id],
                     teacher_ids: vec![],
                     group_id: Some(group_id),
@@ -508,5 +556,202 @@ impl ConstraintRule for SubjectDistributionRule {
         }
 
         EvaluationResult::Valid
+    }
+}
+
+#[inline]
+fn bitmask_to_vec(mut mask: u64) -> Vec<i32> {
+    let mut v = Vec::with_capacity(mask.count_ones() as usize);
+    while mask != 0 {
+        let tz = mask.trailing_zeros();
+        v.push(tz as i32);
+        mask &= mask - 1;
+    }
+    v
+}
+
+#[inline]
+fn max_consecutive_from_mask(mut mask: u64) -> i32 {
+    let mut max_found = 0;
+    while mask != 0 {
+        mask >>= mask.trailing_zeros();
+        let run = mask.trailing_ones() as i32;
+        if run > max_found {
+            max_found = run;
+        }
+        mask = mask.checked_shr(run as u32).unwrap_or(0);
+    }
+    max_found
+}
+
+#[inline]
+fn gaps_from_mask(mask: u64) -> usize {
+    let count = mask.count_ones() as usize;
+    if count < 2 {
+        return 0;
+    }
+    let first = mask.trailing_zeros() as usize;
+    let last = 63 - mask.leading_zeros() as usize;
+    (last - first + 1) - count
+}
+
+/// Zero-allocation soft rule that penalizes placing the same (subject, group)
+/// multiple times on the same day, unless that subject is explicitly allowed
+/// to appear consecutively ("para") in `allow_consecutive_subjects`.
+pub struct SubjectSpreadRule {
+    pub lessons: HashMap<Uuid, Lesson>,
+    pub allow_consecutive_subjects: std::collections::HashSet<Uuid>,
+    pub weight: f64,
+}
+
+impl ConstraintRule for SubjectSpreadRule {
+    fn evaluate(&self, entry: &TimetableEntry, timetable: &[TimetableEntry], _args: &serde_json::Value) -> EvaluationResult {
+        let entry_lesson = match self.lessons.get(&entry.lesson_id) {
+            Some(l) => l,
+            None => return EvaluationResult::Valid,
+        };
+
+        if self.allow_consecutive_subjects.contains(&entry_lesson.subject_id) {
+            return EvaluationResult::Valid;
+        }
+
+        let subject_id = entry_lesson.subject_id;
+        let group_id = entry_lesson.group_id;
+        let mut same_day_count = 0usize;
+
+        for existing in timetable {
+            if existing.day_of_week == entry.day_of_week {
+                if let Some(l) = self.lessons.get(&existing.lesson_id) {
+                    if l.subject_id == subject_id && l.group_id == group_id {
+                        same_day_count += 1;
+                    }
+                }
+            }
+        }
+
+        if same_day_count > 1 {
+            let extra = (same_day_count - 1) as f64;
+            let penalty = extra * extra * self.weight;
+            return EvaluationResult::SoftViolation(ConflictContext {
+                rule_id: "subject_same_day".into(),
+                description: format!("Same subject appears {} times on the same day for this group", same_day_count),
+                lesson_ids: vec![entry.lesson_id],
+                teacher_ids: vec![],
+                group_id: Some(group_id),
+                room_id: None,
+                day: Some(entry.day_of_week),
+                time_interval: None,
+                candidate_slot_id: Some(entry.slot_id),
+                conflicting_lesson_ids: vec![],
+                conflicting_teacher_ids: vec![],
+                conflicting_group_id: None,
+                conflicting_room_id: None,
+                severity: Severity::Info,
+                penalty: Some(penalty),
+                rejection_reason: None,
+                affected_resource: Some(ResourceType::Subject),
+                suggested_action: Some("Spread the subject across different days of the week.".into()),
+            });
+        }
+
+        EvaluationResult::Valid
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use eduflow_domain::entities::lesson::{TeachingMode, WorkloadMode};
+    use eduflow_domain::entities::subject::SubjectType;
+    use eduflow_domain::value_objects::day_of_week::DayOfWeek;
+
+    fn make_lesson(id: Uuid, subject_id: Uuid, group_id: Uuid) -> Lesson {
+        let now = Utc::now();
+        Lesson {
+            id,
+            institution_id: Uuid::nil(),
+            subject_id,
+            teacher_ids: vec![],
+            primary_teacher_id: None,
+            group_id,
+            preferred_room_id: None,
+            hours_per_week: 1,
+            duration_slots: 1,
+            lesson_type: SubjectType::Lecture,
+            workload_mode: WorkloadMode::EachTeacherFull,
+            teaching_mode: TeachingMode::TeamTeaching,
+            notes: None,
+            created_at: now,
+            updated_at: now,
+            is_deleted: false,
+        }
+    }
+
+    fn make_entry(lesson_id: Uuid, day: DayOfWeek) -> TimetableEntry {
+        let now = Utc::now();
+        TimetableEntry {
+            id: Uuid::new_v4(),
+            timetable_id: Uuid::nil(),
+            lesson_id,
+            room_id: Uuid::new_v4(),
+            day_of_week: day,
+            slot_id: Uuid::new_v4(),
+            is_locked: false,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    #[test]
+    fn test_subject_spread_penalizes_same_day_duplicate() {
+        let l1 = Uuid::new_v4();
+        let l2 = Uuid::new_v4();
+        let subj = Uuid::new_v4();
+        let grp = Uuid::new_v4();
+        let mut lessons = HashMap::new();
+        lessons.insert(l1, make_lesson(l1, subj, grp));
+        lessons.insert(l2, make_lesson(l2, subj, grp));
+
+        let rule = SubjectSpreadRule {
+            lessons,
+            allow_consecutive_subjects: std::collections::HashSet::new(),
+            weight: 3.0,
+        };
+        let e1 = make_entry(l1, DayOfWeek::Monday);
+        let e2 = make_entry(l2, DayOfWeek::Monday);
+        let tt = vec![e1.clone(), e2.clone()];
+
+        match rule.evaluate(&e1, &tt, &serde_json::Value::Null) {
+            EvaluationResult::SoftViolation(ctx) => {
+                assert_eq!(ctx.rule_id, "subject_same_day");
+                assert_eq!(ctx.penalty, Some(3.0));
+            }
+            _ => panic!("Expected soft violation for same-day duplicate subject"),
+        }
+    }
+
+    #[test]
+    fn test_subject_spread_allows_consecutive_override() {
+        let l1 = Uuid::new_v4();
+        let l2 = Uuid::new_v4();
+        let subj = Uuid::new_v4();
+        let grp = Uuid::new_v4();
+        let mut lessons = HashMap::new();
+        lessons.insert(l1, make_lesson(l1, subj, grp));
+        lessons.insert(l2, make_lesson(l2, subj, grp));
+        let mut allowed = std::collections::HashSet::new();
+        allowed.insert(subj);
+
+        let rule = SubjectSpreadRule {
+            lessons,
+            allow_consecutive_subjects: allowed,
+            weight: 3.0,
+        };
+        let e1 = make_entry(l1, DayOfWeek::Monday);
+        let e2 = make_entry(l2, DayOfWeek::Monday);
+        let tt = vec![e1.clone(), e2.clone()];
+
+        assert!(matches!(rule.evaluate(&e1, &tt, &serde_json::Value::Null), EvaluationResult::Valid));
     }
 }

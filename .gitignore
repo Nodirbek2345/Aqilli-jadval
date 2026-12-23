@@ -44,3 +44,15 @@ logs/
 
 # Backup
 backups/
+*.bak
+
+# Signing keys & secrets (never commit)
+updater_key
+**/updater_key
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Temp / debug archives
+logs.zip

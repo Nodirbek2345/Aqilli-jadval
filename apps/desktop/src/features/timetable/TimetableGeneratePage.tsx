@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Sparkles, CheckCircle2, Loader2, ArrowRight, BrainCircuit, ShieldCheck, Zap } from 'lucide-react';
 import { useDataStore } from '../../stores/useDataStore';
 import { useNavigate } from 'react-router-dom';
@@ -17,7 +18,18 @@ const STEPS = [
 import { useTerminology } from '../../hooks/useTerminology';
 
 export function TimetableGeneratePage() {
-  const { teachers, groups, subjects, rooms, lessons, setTimetable, setTimetableId } = useDataStore();
+  const { teachers, groups, subjects, rooms, lessons, constraints, setTimetable, setTimetableId } = useDataStore(
+    useShallow((s) => ({
+      teachers: s.teachers,
+      groups: s.groups,
+      subjects: s.subjects,
+      rooms: s.rooms,
+      lessons: s.lessons,
+      constraints: s.constraints,
+      setTimetable: s.setTimetable,
+      setTimetableId: s.setTimetableId,
+    }))
+  );
   const { t } = useTerminology();
   const navigate = useNavigate();
 
@@ -34,7 +46,7 @@ export function TimetableGeneratePage() {
     lessons: lessons.length,
   };
 
-  const isReady = stats.teachers > 0 && stats.groups > 0 && stats.subjects > 0 && stats.rooms > 0 && stats.lessons > 0;
+  const isReady = stats.teachers > 0 && stats.groups > 0 && stats.subjects > 0 && stats.lessons > 0;
 
   const startGeneration = async () => {
     if (!isReady) return;
@@ -61,7 +73,10 @@ export function TimetableGeneratePage() {
         else if (p === 'FINAL_VALIDATION') { setCurrentStep(6); setProgress(85); }
         else if (p === 'SAVING') { setCurrentStep(6); setProgress(95); }
         else if (p === 'COMPLETED') { setCurrentStep(7); setProgress(100); }
-        else if (p === 'UNFEASIBLE') { setErrorMsg('Jadval tuzish imkonsiz (Unfeasible). Qoidalarni biroz yumshatib ko\'ring.'); }
+        else if (p === 'UNFEASIBLE') { 
+          setErrorMsg("Jadval tuzish imkonsiz (Unfeasible). Qoidalarni biroz yumshatib ko'ring yoki xonalar sonini ko'paytiring.");
+          setGenerating(false);
+        }
       });
 
       // Send ALL frontend data to backend for generation
@@ -75,6 +90,7 @@ export function TimetableGeneratePage() {
             teacherIds: l.teacherIds,
             groupId: l.groupId,
             weeklyHours: l.weeklyHours,
+            isSplit: l.teachingMode === 'SplitTeaching',
           })),
           rooms: rooms.map(r => ({
             id: r.id,
@@ -94,6 +110,9 @@ export function TimetableGeneratePage() {
             weeklyHours: s.weeklyHours,
             type: s.type,
           })),
+          consecutiveSubjectIds: constraints
+            .filter(c => c.isActive && c.type === 'consecutive_lessons' && c.params?.subjectId)
+            .map(c => c.params.subjectId),
         } 
       });
       console.log("Timetable Generation Result:", result);
@@ -108,9 +127,16 @@ export function TimetableGeneratePage() {
       setTimeout(() => {
         navigate('/timetable/weekly');
       }, 1500);
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
-      setErrorMsg("Xatolik yuz berdi: " + JSON.stringify(e));
+      const errorStr = typeof e === 'string' ? e : (e?.message || JSON.stringify(e));
+      if (errorStr.includes('sabablar:') || errorStr.includes('bo\'sh joy topilmadi')) {
+        setErrorMsg(errorStr);
+      } else if (errorStr.includes('Unfeasible') || errorStr.includes('imkonsiz')) {
+        setErrorMsg("Jadval tuzish imkonsiz. Sabab: xonalar yetarli emas yoki qoidalar juda qattiq. Xonalar qo'shing yoki ba'zi qoidalarni o'chiring.");
+      } else {
+        setErrorMsg("Xatolik yuz berdi: " + errorStr);
+      }
       setGenerating(false);
     } finally {
       if (unlisten) unlisten();
@@ -118,18 +144,13 @@ export function TimetableGeneratePage() {
   };
 
   return (
-    <div className="h-full flex flex-col items-center justify-center p-6 bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-900/50 dark:to-slate-900 relative overflow-hidden">
-      {/* Background Decor */}
-      <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-brand-500/10 rounded-full blur-[100px] pointer-events-none"></div>
-      <div className="absolute bottom-0 left-0 w-[500px] h-[500px] bg-indigo-500/10 rounded-full blur-[100px] pointer-events-none"></div>
-      
-      <div className="max-w-3xl w-full flex flex-col items-center text-center space-y-10 relative z-10">
+    <div className="h-full flex flex-col items-center justify-center p-6 bg-slate-50 dark:bg-slate-900 relative overflow-hidden">
+      <div className="max-w-3xl w-full flex flex-col items-center text-center space-y-8 relative z-10">
         
         {/* Header */}
-        <div className="space-y-6 animate-in fade-in slide-in-from-top-8 duration-700">
-          <div className="w-24 h-24 bg-gradient-to-br from-brand-100 to-indigo-100 dark:from-brand-900/40 dark:to-indigo-900/40 text-brand-600 rounded-3xl flex items-center justify-center mx-auto relative shadow-lg shadow-brand-500/10 border border-brand-200 dark:border-brand-800">
-            <BrainCircuit className={`w-12 h-12 ${generating ? 'animate-pulse' : ''}`} />
-            {generating && <div className="absolute inset-0 border-4 border-brand-500 rounded-3xl animate-ping opacity-20"></div>}
+        <div className="space-y-4">
+          <div className="w-20 h-20 bg-gradient-to-br from-brand-100 to-indigo-100 dark:from-brand-900/40 dark:to-indigo-900/40 text-brand-600 rounded-2xl flex items-center justify-center mx-auto relative shadow-md border border-brand-200 dark:border-brand-800">
+            <BrainCircuit className="w-10 h-10" />
           </div>
           <div>
             <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight mb-4 bg-clip-text text-transparent bg-gradient-to-r from-slate-900 to-slate-600 dark:from-white dark:to-slate-400">
@@ -143,7 +164,7 @@ export function TimetableGeneratePage() {
 
         {/* Status / Main Action */}
         {!generating ? (
-          <div className="bg-white/70 dark:bg-slate-900/70 backdrop-blur-xl border border-slate-200 dark:border-slate-800 rounded-3xl p-8 w-full shadow-xl animate-in fade-in zoom-in-95 duration-500">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 w-full shadow-md">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-5 mb-6">
               <h3 className="font-bold text-lg flex items-center gap-2">
                 <ShieldCheck className="w-5 h-5 text-green-500" /> Tizim tayyorgarligi
@@ -157,9 +178,9 @@ export function TimetableGeneratePage() {
               <StatusItem label={t('teachers')} count={stats.teachers} />
               <StatusItem label={t('groups')} count={stats.groups} />
               <StatusItem label={t('subjects')} count={stats.subjects} />
-              <StatusItem label={t('rooms')} count={stats.rooms} />
+              <StatusItem label={t('rooms')} count={stats.rooms} forceReady />
               <StatusItem label={t('lessons')} count={stats.lessons} />
-              <StatusItem label="Qoidalar" count={1} forceReady />
+              <StatusItem label="Qoidalar" count={1} forceReady hideZero />
             </div>
 
             <div>
@@ -169,20 +190,20 @@ export function TimetableGeneratePage() {
                   className="w-full relative overflow-hidden group flex items-center justify-center gap-3 bg-gradient-to-r from-brand-600 via-indigo-600 to-brand-700 text-white p-5 rounded-2xl text-lg font-bold transition-all hover:shadow-[0_0_40px_rgba(79,70,229,0.4)] hover:-translate-y-1"
                 >
                   <div className="absolute inset-0 bg-white/20 translate-y-[-100%] group-hover:translate-y-[100%] transition-transform duration-500"></div>
-                  <Sparkles className="w-6 h-6 animate-pulse" />
+                  <Sparkles className="w-6 h-6" />
                   <span>JADVALNI GENERATSIYA QILISH</span>
-                  <Zap className="w-5 h-5 ml-2 group-hover:rotate-12 transition-transform" />
+                  <Zap className="w-5 h-5 ml-2" />
                 </button>
               ) : (
                 <div className="p-5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-900/50 text-amber-800 dark:text-amber-300 rounded-2xl text-sm font-medium flex items-start gap-3 text-left">
-                  <div className="w-2 h-2 rounded-full bg-amber-500 mt-1.5 shrink-0 animate-pulse"></div>
+                  <div className="w-2 h-2 rounded-full bg-amber-500 mt-1.5 shrink-0"></div>
                   <p>AI jadval yaratishi uchun barcha ma'lumotlarni (darslar, o'qituvchilar, guruhlar) to'ldirishingiz yoki Excel orqali import qilishingiz kerak.</p>
                 </div>
               )}
             </div>
           </div>
         ) : (
-          <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200 dark:border-slate-800 rounded-3xl p-10 w-full shadow-2xl animate-in fade-in slide-in-from-bottom-8 duration-700 relative overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 w-full shadow-lg relative overflow-hidden">
             <div className="absolute top-0 left-0 w-full h-1 bg-slate-100 dark:bg-slate-800">
               <div 
                 className="h-full bg-gradient-to-r from-brand-500 to-indigo-500 transition-all duration-300 ease-out"
@@ -212,11 +233,9 @@ export function TimetableGeneratePage() {
                 
                 <div className="h-4 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden relative shadow-inner">
                   <div 
-                    className="absolute left-0 top-0 h-full bg-gradient-to-r from-brand-500 via-indigo-500 to-purple-500 transition-all duration-300 ease-out"
+                    className="absolute left-0 top-0 h-full bg-gradient-to-r from-brand-500 via-indigo-500 to-purple-500 transition-[width] duration-300 ease-out"
                     style={{ width: `${Math.max(5, progress)}%` }}
-                  >
-                    <div className="absolute inset-0 bg-white/20 bg-[length:1rem_1rem] bg-[linear-gradient(45deg,rgba(255,255,255,.15)_25%,transparent_25%,transparent_50%,rgba(255,255,255,.15)_50%,rgba(255,255,255,.15)_75%,transparent_75%,transparent)] animate-[shimmer_1s_linear_infinite]"></div>
-                  </div>
+                  />
                 </div>
                 <div className="absolute top-0 left-1/2 -translate-x-1/2 font-bold text-3xl text-slate-800 dark:text-white mt-1 opacity-10">
                   {progress}%
@@ -231,11 +250,12 @@ export function TimetableGeneratePage() {
               </div>
             </div>
 
-            {currentStep === 4 && (
+            {currentStep >= 7 && (
               <div className="pt-8 flex flex-col items-center animate-in zoom-in duration-500">
                 <div className="w-20 h-20 bg-green-100 dark:bg-green-900/30 text-green-500 rounded-full flex items-center justify-center mb-6 shadow-lg shadow-green-500/20 border border-green-200 dark:border-green-800">
                   <CheckCircle2 className="w-10 h-10" />
                 </div>
+                <p className="text-lg font-bold text-green-600 mb-4">Jadval muvaffaqiyatli yaratildi!</p>
                 <button
                   onClick={() => navigate('/timetable/weekly')}
                   className="flex items-center gap-3 px-8 py-4 bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:scale-105 rounded-2xl font-bold text-lg transition-all shadow-xl"
@@ -251,12 +271,12 @@ export function TimetableGeneratePage() {
   );
 }
 
-function StatusItem({ label, count, forceReady }: { label: string, count: number, forceReady?: boolean }) {
+function StatusItem({ label, count, forceReady, hideZero = false }: { label: string, count: number, forceReady?: boolean, hideZero?: boolean }) {
   const ready = forceReady || count > 0;
   return (
     <div className={`flex flex-col items-center p-4 rounded-2xl border transition-all duration-300 ${ready ? 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md' : 'bg-slate-50 dark:bg-slate-900/50 border-dashed border-slate-300 dark:border-slate-700 opacity-70'}`}>
       <span className={`text-3xl font-extrabold mb-1 ${ready ? 'text-slate-800 dark:text-white' : 'text-slate-400'}`}>
-        {count > 0 ? count : (forceReady ? '✓' : '0')}
+        {count > 0 ? count : (hideZero && forceReady ? '✓' : '0')}
       </span>
       <div className="flex items-center gap-1.5 mt-1">
         {ready ? <div className="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_5px_rgba(34,197,94,0.5)]" /> : <div className="w-2 h-2 rounded-full bg-slate-300 dark:bg-slate-600" />}

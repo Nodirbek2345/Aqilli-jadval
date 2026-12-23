@@ -20,12 +20,22 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+
+      - name: Verify updater signing secret
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            Write-Error "TAURI_PRIVATE_KEY secret is missing or empty! Add it in Repo Settings -> Secrets and variables -> Actions before pushing a release tag."
+            exit 1
+          }
 
       - name: Install dependencies
         run: npm install
@@ -39,10 +49,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: "Aqilli Jadval ${{ github.ref_name }}"
-          releaseBody: "Yangi versiya. Dastur orqali yangilashingiz mumkin."
+          releaseName: "Aqlli Jadval ${{ github.ref_name }}"
+          releaseBody: "Yangi versiya. Dastur orqali avtomatik yangilashingiz mumkin."
           releaseDraft: false
           prerelease: false
           projectPath: "./apps/desktop"
           args: "--target x86_64-pc-windows-msvc"
-

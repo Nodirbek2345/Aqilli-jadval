@@ -1,17 +1,19 @@
-import { useState, useEffect } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../../stores/useAppStore';
+import { useDataStore } from '../../stores/useDataStore';
 import {
   LayoutDashboard,
   Calendar,
+  CalendarDays,
   Users,
   GraduationCap,
   BookOpen,
   DoorOpen,
   BookOpenCheck,
   ShieldCheck,
-  AlertTriangle,
-
+  ShieldAlert,
   BarChart3,
   Upload,
   Database,
@@ -20,7 +22,6 @@ import {
   ChevronRight,
   ChevronDown,
   Sparkles,
-  CalendarDays,
   CalendarClock,
   UserSquare2,
   MapPin,
@@ -31,261 +32,396 @@ import {
   LayoutTemplate,
   Network,
   Wand2,
+  DownloadCloud,
+  Edit3,
   CircleDot,
-  DownloadCloud
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useTerminology } from '../../hooks/useTerminology';
 // @ts-ignore
 import Logo from '../../assets/logo.jpg';
 
+interface SubItem {
+  to: string;
+  label: string;
+  icon: React.ElementType;
+  badge?: number;
+}
+
 interface NavItem {
+  id?: string;
   to?: string;
   label: string;
   icon?: React.ElementType;
-  subItems?: { to: string; label: string; icon?: React.ElementType }[];
+  subItems?: SubItem[];
   isGroup?: boolean;
+  badge?: number;
+  isAccent?: boolean;
 }
 
-export function Sidebar() {
-  const { sidebarCollapsed, toggleSidebar } = useAppStore();
+const MENU_PREFIXES: Record<string, string> = {
+  lessons: '/lessons',
+  constraints: '/constraints',
+  timetable: '/timetable',
+};
+
+function getInitialOpenMenus(pathname: string): Record<string, boolean> {
+  return {
+    lessons: pathname.startsWith('/lessons'),
+    constraints: pathname.startsWith('/constraints'),
+    timetable: pathname.startsWith('/timetable'),
+  };
+}
+
+export const Sidebar = memo(function Sidebar() {
+  const { sidebarCollapsed, toggleSidebar } = useAppStore(
+    useShallow((s) => ({
+      sidebarCollapsed: s.sidebarCollapsed,
+      toggleSidebar: s.toggleSidebar,
+    }))
+  );
+
+  // Primitive selectors: Sidebar only re-renders when a count actually changes
+  const counts = useDataStore(
+    useShallow((s) => ({
+      subjects: s.subjects.length,
+      groups: s.groups.length,
+      rooms: s.rooms.length,
+      teachers: s.teachers.length,
+      lessons: s.lessons.length,
+      timetable: s.timetable.length,
+    }))
+  );
+
   const location = useLocation();
   const { t } = useTerminology();
-  const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({
-    'Darslar': false,
-    'Jadval': false,
-    'Qoidalar': false,
-  });
 
-  const toggleMenu = (label: string) => {
-    if (sidebarCollapsed) toggleSidebar();
-    setOpenMenus(prev => ({ ...prev, [label]: !prev[label] }));
-  };
+  const [openMenus, setOpenMenus] = useState<Record<string, boolean>>(() =>
+    getInitialOpenMenus(location.pathname)
+  );
 
-  // Keep menu open if a subitem is active
+  // Auto-open parent group when navigating to a nested route
   useEffect(() => {
-    if (location.pathname.startsWith('/lessons')) setOpenMenus(p => ({ ...p, 'Darslar': true }));
-    if (location.pathname.startsWith('/timetable')) setOpenMenus(p => ({ ...p, 'Jadval': true }));
-    if (location.pathname.startsWith('/constraints')) setOpenMenus(p => ({ ...p, 'Qoidalar': true }));
+    const { pathname } = location;
+    setOpenMenus((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const [key, prefix] of Object.entries(MENU_PREFIXES)) {
+        if (pathname.startsWith(prefix) && !prev[key]) {
+          next[key] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
   }, [location.pathname]);
 
-  const navItems: NavItem[] = [
-    { label: 'Boshqaruv Paneli', isGroup: true },
-    { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-    
-    { label: 'Ma\'lumotlar', isGroup: true },
-    { to: '/subjects', label: t('subjects'), icon: BookOpen },
-    { to: '/groups', label: t('groups'), icon: GraduationCap },
-    { to: '/rooms', label: 'Xonalar', icon: DoorOpen },
-    { to: '/teachers', label: t('teachers'), icon: Users },
-    {
-      label: 'Darslar', icon: BookOpenCheck,
-      subItems: [
-        { to: '/lessons', label: 'Barcha darslar', icon: ListTodo },
-        { to: '/lessons/special', label: 'Maxsus darslar', icon: Star },
-        { to: '/lessons/workload', label: 'Dars yuklamasi', icon: Briefcase },
-      ]
+  const toggleMenu = useCallback(
+    (id: string) => {
+      if (sidebarCollapsed) {
+        toggleSidebar();
+        setOpenMenus((prev) => (prev[id] ? prev : { ...prev, [id]: true }));
+        return;
+      }
+      setOpenMenus((prev) => ({ ...prev, [id]: !prev[id] }));
     },
+    [sidebarCollapsed, toggleSidebar]
+  );
 
-    { label: 'Munosabatlar', isGroup: true },
-    {
-      label: 'Qoidalar', icon: ShieldCheck,
-      subItems: [
-        { to: '/constraints/teacher', label: t('teacher'), icon: UserCog },
-        { to: '/constraints/group', label: t('group'), icon: Users },
-        { to: '/constraints/room', label: 'Xona', icon: LayoutTemplate },
-        { to: '/constraints/subject', label: 'Fan bog\'liqliklari', icon: Network },
-        { to: '/constraints/auto', label: 'Avtomatik', icon: Wand2 },
-      ]
-    },
+  const navItems: NavItem[] = useMemo(
+    () => [
+      { label: 'Boshqaruv paneli', isGroup: true },
+      { to: '/', label: 'Dashboard', icon: LayoutDashboard },
 
-    { label: 'Yaratish va Test', isGroup: true },
-    { to: '/conflicts', label: 'AI Audit', icon: AlertTriangle },
-    { to: '/timetable/generate', label: 'AI Yaratish', icon: Sparkles },
+      { label: "Ma'lumotlar", isGroup: true },
+      { to: '/subjects', label: t('subjects'), icon: BookOpen, badge: counts.subjects },
+      { to: '/groups', label: t('groups'), icon: GraduationCap, badge: counts.groups },
+      { to: '/rooms', label: 'Xonalar', icon: DoorOpen, badge: counts.rooms },
+      { to: '/teachers', label: t('teachers'), icon: Users, badge: counts.teachers },
+      {
+        id: 'lessons',
+        label: 'Darslar',
+        icon: BookOpenCheck,
+        badge: counts.lessons,
+        subItems: [
+          { to: '/lessons', label: 'Barcha darslar', icon: ListTodo, badge: counts.lessons },
+          { to: '/lessons/special', label: 'Maxsus darslar', icon: Star },
+          { to: '/lessons/workload', label: 'Dars yuklamasi', icon: Briefcase },
+        ],
+      },
 
-    { label: 'Natijalar', isGroup: true },
-    {
-      label: 'Jadvalni ko\'rish', icon: Calendar,
-      subItems: [
-        { to: '/timetable/weekly', label: 'Haftalik', icon: CalendarDays },
-        { to: '/timetable/daily', label: 'Kunlik', icon: CalendarClock },
-        { to: '/timetable/group', label: `${t('group')} bo'yicha`, icon: GraduationCap },
-        { to: '/timetable/teacher', label: `${t('teacher')} bo'yicha`, icon: UserSquare2 },
-        { to: '/timetable/room', label: 'Xona bo\'yicha', icon: MapPin },
-      ]
-    },
-    { to: '/reports', label: 'Hisobotlar', icon: BarChart3 },
+      { label: 'Munosabatlar', isGroup: true },
+      {
+        id: 'constraints',
+        label: 'Qoidalar',
+        icon: ShieldCheck,
+        subItems: [
+          { to: '/constraints/teacher', label: t('teacher'), icon: UserCog },
+          { to: '/constraints/group', label: t('group'), icon: Users },
+          { to: '/constraints/room', label: 'Xona', icon: LayoutTemplate },
+          { to: '/constraints/subject', label: "Fan bog'liqliklari", icon: Network },
+          { to: '/constraints/auto', label: 'Avtomatik qoidalar', icon: Wand2 },
+        ],
+      },
 
-    { label: 'Tizim', isGroup: true },
-    { to: '/import', label: 'Import', icon: Upload },
-    { to: '/backup', label: 'Backup', icon: Database },
-    { to: '/update', label: 'Yangilanish', icon: DownloadCloud },
-    { to: '/settings', label: 'Sozlamalar', icon: Settings },
-  ];
+      { label: 'Jadval', isGroup: true },
+      {
+        id: 'timetable',
+        label: 'Dars jadvali',
+        icon: Calendar,
+        subItems: [
+          { to: '/timetable/weekly', label: 'Haftalik umumiy', icon: CalendarDays },
+          { to: '/timetable/editor', label: 'Asosiy jadval', icon: Edit3 },
+          { to: '/timetable/generate', label: 'Avtomatik (AI)', icon: Sparkles },
+          { to: '/timetable/daily', label: "Kunlik ko'rinish", icon: CalendarClock },
+          { to: '/timetable/group', label: `${t('group')} bo'yicha`, icon: GraduationCap },
+          { to: '/timetable/teacher', label: `${t('teacher')} bo'yicha`, icon: UserSquare2 },
+          { to: '/timetable/room', label: "Xona bo'yicha", icon: MapPin },
+        ],
+      },
+      { to: '/conflicts', label: 'Tekshiruv (Audit)', icon: ShieldAlert },
+      { to: '/reports', label: 'Hisobotlar', icon: BarChart3 },
+      { to: '/ai', label: 'AI Assistent', icon: Sparkles, isAccent: true },
+
+      { label: 'Tizim', isGroup: true },
+      { to: '/import', label: 'Import', icon: Upload },
+      { to: '/backup', label: 'Backup', icon: Database },
+      { to: '/update', label: 'Yangilanish', icon: DownloadCloud },
+      { to: '/settings', label: 'Sozlamalar', icon: Settings },
+    ],
+    [t, counts]
+  );
 
   return (
     <aside
+      aria-label="Asosiy menyu"
       className={cn(
-        "flex flex-col h-full bg-sidebar dark:bg-sidebar-dark border-r border-border transition-all duration-300 shadow-sm relative z-20",
-        sidebarCollapsed ? "w-16" : "w-[var(--sidebar-width)]"
+        'flex flex-col h-full bg-white dark:bg-slate-900 border-r border-border shrink-0 relative z-20',
+        sidebarCollapsed ? 'w-[60px]' : 'w-[var(--sidebar-width)]'
       )}
     >
-      <div className="flex items-center justify-between p-4 border-b border-border/50 h-[var(--topbar-height)]">
-        {!sidebarCollapsed && (
-          <div className="flex items-center gap-3 overflow-hidden">
-            <img src={Logo} alt="Logo" className="w-9 h-9 rounded-xl object-cover shrink-0 shadow-md shadow-brand-500/20" />
-            <span className="font-bold text-lg whitespace-nowrap text-foreground tracking-tight">Aqlli Jadval</span>
-          </div>
+      {/* Brand Header */}
+      <div
+        className={cn(
+          'flex items-center border-b border-border/60 h-[var(--topbar-height)] shrink-0',
+          sidebarCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3.5'
         )}
-        {sidebarCollapsed && (
-          <img src={Logo} alt="Logo" className="w-9 h-9 rounded-xl object-cover mx-auto shrink-0 shadow-md shadow-brand-500/20" />
+      >
+        <img
+          src={Logo}
+          alt="Aqlli Jadval"
+          width={32}
+          height={32}
+          decoding="async"
+          className="w-8 h-8 rounded-lg object-cover shrink-0 shadow-sm"
+        />
+        {!sidebarCollapsed && (
+          <span className="font-bold text-[15px] whitespace-nowrap text-foreground tracking-tight truncate">
+            Aqlli Jadval
+          </span>
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto py-6 flex flex-col gap-1.5 px-3 no-select custom-scrollbar">
-        {navItems.map((item, idx) => (
-          item.isGroup ? (
-            <div key={item.label || idx} className={cn("px-3 mt-4 mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500", sidebarCollapsed && "text-center text-[10px]")}>
-              {sidebarCollapsed ? "•••" : item.label}
-            </div>
-          ) : (
-          <div key={item.label || idx} className="mb-0.5">
-            {item.subItems ? (
-              <div className="flex flex-col gap-1">
+      {/* Scrollable Navigation (compact spacing so all items fit on standard laptop screens) */}
+      <nav className="flex-1 overflow-y-auto py-2 px-2 flex flex-col gap-0.5 no-select custom-scrollbar">
+        {navItems.map((item, idx) => {
+          if (item.isGroup) {
+            return (
+              <div
+                key={item.label}
+                className={cn(
+                  'px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500',
+                  idx === 0 ? 'mt-1 mb-0.5' : 'mt-2.5 mb-0.5',
+                  sidebarCollapsed && 'text-center px-0'
+                )}
+              >
+                {sidebarCollapsed ? '•••' : item.label}
+              </div>
+            );
+          }
+
+          if (item.subItems && item.id) {
+            const isOpen = !!openMenus[item.id];
+            const prefix = MENU_PREFIXES[item.id];
+            const hasActiveChild = prefix ? location.pathname.startsWith(prefix) : false;
+            const Icon = item.icon;
+
+            return (
+              <div key={item.id}>
                 <button
-                  onClick={() => toggleMenu(item.label)}
-                  className={cn(
-                    "flex items-center w-full gap-3 px-3 py-2.5 rounded-xl transition-all duration-200 group",
-                    sidebarCollapsed && "justify-center px-0",
-                    openMenus[item.label] && !sidebarCollapsed 
-                      ? "text-brand-700 dark:text-brand-300 font-semibold bg-brand-50 dark:bg-brand-900/20" 
-                      : "text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100"
-                  )}
+                  type="button"
+                  onClick={() => toggleMenu(item.id!)}
+                  aria-expanded={!sidebarCollapsed && isOpen}
                   title={sidebarCollapsed ? item.label : undefined}
+                  className={cn(
+                    'flex items-center w-full gap-2.5 px-2.5 py-1.5 rounded-lg transition-colors duration-150 group relative',
+                    sidebarCollapsed && 'justify-center px-0',
+                    hasActiveChild
+                      ? 'text-brand-700 dark:text-brand-300 bg-brand-50 dark:bg-brand-900/25 font-semibold'
+                      : isOpen && !sidebarCollapsed
+                        ? 'text-slate-800 dark:text-slate-100 bg-slate-100/80 dark:bg-slate-800/70 font-medium'
+                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
+                  )}
                 >
-                  {item.icon && <item.icon className={cn(
-                    "w-[22px] h-[22px] shrink-0 transition-colors",
-                    openMenus[item.label] && !sidebarCollapsed ? "text-brand-600 dark:text-brand-400" : "text-slate-400 group-hover:text-brand-500"
-                  )} strokeWidth={openMenus[item.label] && !sidebarCollapsed ? 2.5 : 2} />}
-                  
+                  {hasActiveChild && sidebarCollapsed && (
+                    <span className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-600 rounded-r-full" />
+                  )}
+                  {Icon && (
+                    <Icon
+                      className={cn(
+                        'w-[18px] h-[18px] shrink-0',
+                        hasActiveChild
+                          ? 'text-brand-600 dark:text-brand-400'
+                          : 'text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-300'
+                      )}
+                      strokeWidth={hasActiveChild ? 2.25 : 1.9}
+                    />
+                  )}
                   {!sidebarCollapsed && (
                     <>
-                      <span className="truncate flex-1 text-left text-[15px]">{item.label}</span>
-                      <ChevronDown className={cn("w-4 h-4 transition-transform duration-300 text-slate-400", openMenus[item.label] && "rotate-180 text-brand-600")} />
+                      <span className="truncate flex-1 text-left text-[13.5px]">{item.label}</span>
+                      {typeof item.badge === 'number' && item.badge > 0 && (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 tabular-nums">
+                          {item.badge}
+                        </span>
+                      )}
+                      <ChevronDown
+                        className={cn(
+                          'w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-150',
+                          isOpen && 'rotate-180 text-brand-600 dark:text-brand-400'
+                        )}
+                      />
                     </>
                   )}
                 </button>
-                
-                {/* Sub items */}
-                {!sidebarCollapsed && (
-                  <div className={cn(
-                    "grid transition-all duration-300 ease-in-out",
-                    openMenus[item.label] ? "grid-rows-[1fr] opacity-100 mt-1" : "grid-rows-[0fr] opacity-0"
-                  )}>
-                    <div className="overflow-hidden space-y-1 relative before:absolute before:left-[21px] before:top-2 before:bottom-2 before:w-px before:bg-slate-200 dark:before:bg-slate-700">
-                      {item.subItems.map(sub => {
-                        const SubIcon = sub.icon || CircleDot;
-                        return (
-                          <NavLink
-                            key={sub.to}
-                            to={sub.to}
-                            end
-                            className={({ isActive }) => cn(
-                              "flex items-center gap-3 pl-10 pr-3 py-2.5 rounded-xl text-[14px] transition-all duration-200 relative group/sub",
+
+                {/* Conditional render avoids grid-row layout animations on old PCs */}
+                {!sidebarCollapsed && isOpen && (
+                  <div className="mt-0.5 ml-[19px] pl-3 border-l border-slate-200 dark:border-slate-700/80 space-y-0.5">
+                    {item.subItems.map((sub) => {
+                      const SubIcon = sub.icon || CircleDot;
+                      return (
+                        <NavLink
+                          key={sub.to}
+                          to={sub.to}
+                          end
+                          className={({ isActive }) =>
+                            cn(
+                              'flex items-center gap-2 px-2 py-1.5 rounded-md text-[12.5px] transition-colors duration-150 group/sub',
                               isActive
-                                ? "bg-white dark:bg-slate-800 text-brand-600 dark:text-brand-400 font-semibold shadow-sm ring-1 ring-slate-200 dark:ring-slate-700"
-                                : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/50"
-                            )}
-                          >
-                            {({ isActive }) => (
-                              <>
-                                <div className={cn(
-                                  "absolute left-[19px] top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full transition-all duration-300",
-                                  isActive ? "bg-brand-500 scale-125 shadow-[0_0_8px_rgba(59,130,246,0.5)]" : "bg-slate-300 dark:bg-slate-600 group-hover/sub:bg-brand-400"
-                                )} />
-                                <SubIcon className={cn(
-                                  "w-4 h-4 shrink-0 transition-colors",
-                                  isActive ? "text-brand-500" : "text-slate-400 group-hover/sub:text-slate-600 dark:group-hover/sub:text-slate-300"
-                                )} strokeWidth={isActive ? 2.5 : 2} />
-                                <span className={cn(
-                                  "truncate",
-                                  sub.label.includes('AI') && !isActive && "bg-gradient-to-r from-brand-600 to-indigo-600 bg-clip-text text-transparent font-medium"
-                                )}>
-                                  {sub.label}
+                                ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 font-semibold'
+                                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/80 dark:hover:bg-slate-800/50'
+                            )
+                          }
+                        >
+                          {({ isActive }) => (
+                            <>
+                              <SubIcon
+                                className={cn(
+                                  'w-3.5 h-3.5 shrink-0',
+                                  isActive
+                                    ? 'text-brand-600 dark:text-brand-400'
+                                    : 'text-slate-400 group-hover/sub:text-slate-600 dark:group-hover/sub:text-slate-300'
+                                )}
+                                strokeWidth={isActive ? 2.25 : 1.9}
+                              />
+                              <span className="truncate flex-1">{sub.label}</span>
+                              {typeof sub.badge === 'number' && sub.badge > 0 && (
+                                <span className="text-[10px] font-medium text-slate-400 tabular-nums">
+                                  {sub.badge}
                                 </span>
-                              </>
-                            )}
-                          </NavLink>
-                        );
-                      })}
-                    </div>
+                              )}
+                            </>
+                          )}
+                        </NavLink>
+                      );
+                    })}
                   </div>
                 )}
               </div>
-            ) : (
-              <NavLink
-                to={item.to!}
-                end
-                className={({ isActive }) => cn(
-                  "flex items-center w-full gap-3 px-3 py-2.5 rounded-xl transition-all duration-300 group relative overflow-hidden",
-                  isActive
-                    ? "text-brand-700 dark:text-brand-300 font-bold bg-brand-50 dark:bg-brand-900/20 shadow-sm"
-                    : "text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100 font-medium",
-                  sidebarCollapsed && "justify-center px-0",
-                  item.label.includes('AI') && !isActive && "hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
-                )}
-                title={sidebarCollapsed ? item.label : undefined}
-              >
-                {({ isActive }) => (
-                  <>
-                    {isActive && (
-                      <div className="absolute left-0 top-1.5 bottom-1.5 w-1.5 bg-gradient-to-b from-brand-400 to-brand-600 rounded-r-full shadow-[2px_0_8px_rgba(79,70,229,0.4)]" />
-                    )}
-                    {item.label.includes('AI') && !isActive && (
-                      <div className="absolute inset-0 bg-gradient-to-r from-transparent via-indigo-500/5 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-1000" />
-                    )}
-                    
-                    {item.icon && <item.icon className={cn(
-                      "w-[22px] h-[22px] shrink-0 transition-all duration-300",
-                      isActive ? "text-brand-600 dark:text-brand-400 scale-110" : "text-slate-400 group-hover:text-brand-500",
-                      item.label.includes('AI') && "text-indigo-500 group-hover:text-indigo-600 group-hover:animate-pulse"
-                    )} strokeWidth={isActive ? 2.5 : 2} />}
-                    
-                    {!sidebarCollapsed && (
-                      <div className="flex flex-1 items-center justify-between">
-                        <span className={cn(
-                          "truncate text-left text-[15px]",
-                          item.label.includes('AI') && "bg-clip-text text-transparent bg-gradient-to-r from-indigo-600 to-brand-600 group-hover:from-indigo-700 group-hover:to-brand-700 font-bold"
-                        )}>
-                          {item.label}
-                        </span>
-                        
-                        {item.label === 'AI Yaratish' && (
-                          <span className="flex h-5 items-center justify-center rounded-full bg-gradient-to-r from-amber-400 to-orange-500 px-2 text-[9px] font-black uppercase text-white shadow-sm shadow-orange-500/30">
-                            PRO
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </>
-                )}
-              </NavLink>
-            )}
-          </div>
-          )
-        ))}
-      </div>
+            );
+          }
 
-      <div className="p-4 border-t border-border/50 mt-auto bg-slate-50/50 dark:bg-slate-900/20">
+          const Icon = item.icon;
+          return (
+            <NavLink
+              key={item.to}
+              to={item.to!}
+              end
+              title={sidebarCollapsed ? item.label : undefined}
+              className={({ isActive }) =>
+                cn(
+                  'flex items-center w-full gap-2.5 px-2.5 py-1.5 rounded-lg transition-colors duration-150 group relative',
+                  sidebarCollapsed && 'justify-center px-0',
+                  isActive
+                    ? 'text-brand-700 dark:text-brand-300 font-semibold bg-brand-50 dark:bg-brand-900/25'
+                    : item.isAccent
+                      ? 'text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/25 font-medium'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100 font-medium'
+                )
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  {isActive && (
+                    <span className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-600 dark:bg-brand-400 rounded-r-full" />
+                  )}
+                  {Icon && (
+                    <Icon
+                      className={cn(
+                        'w-[18px] h-[18px] shrink-0',
+                        isActive
+                          ? 'text-brand-600 dark:text-brand-400'
+                          : item.isAccent
+                            ? 'text-indigo-500 dark:text-indigo-400'
+                            : 'text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-300'
+                      )}
+                      strokeWidth={isActive ? 2.25 : 1.9}
+                    />
+                  )}
+                  {!sidebarCollapsed && (
+                    <>
+                      <span className="truncate flex-1 text-left text-[13.5px]">{item.label}</span>
+                      {typeof item.badge === 'number' && item.badge > 0 && (
+                        <span
+                          className={cn(
+                            'text-[10px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums',
+                            isActive
+                              ? 'bg-brand-100 dark:bg-brand-800/50 text-brand-700 dark:text-brand-200'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                          )}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+            </NavLink>
+          );
+        })}
+      </nav>
+
+      {/* Collapse button */}
+      <div className="p-2 border-t border-border/60 shrink-0">
         <button
+          type="button"
           onClick={toggleSidebar}
-          className="flex items-center justify-center w-full p-2.5 text-slate-400 hover:text-slate-700 hover:bg-white dark:hover:bg-slate-800 rounded-xl transition-all shadow-sm ring-1 ring-inset ring-slate-200/50 dark:ring-slate-700/50"
-          title={sidebarCollapsed ? "Kengaytirish" : "Yig'ish"}
+          aria-label={sidebarCollapsed ? 'Menyuni kengaytirish' : "Menyuni yig'ish"}
+          title={sidebarCollapsed ? 'Kengaytirish' : "Yig'ish"}
+          className="flex items-center justify-center gap-2 w-full py-1.5 text-slate-500 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors duration-150 text-xs font-medium"
         >
-          {sidebarCollapsed ? <ChevronRight className="w-5 h-5" /> : <ChevronLeft className="w-5 h-5" />}
+          {sidebarCollapsed ? (
+            <ChevronRight className="w-4 h-4" />
+          ) : (
+            <>
+              <ChevronLeft className="w-4 h-4" />
+              <span>Yig&apos;ish</span>
+            </>
+          )}
         </button>
       </div>
     </aside>
   );
-}
-
+});

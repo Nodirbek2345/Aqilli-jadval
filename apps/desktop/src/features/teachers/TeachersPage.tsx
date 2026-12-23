@@ -6,7 +6,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useTerminology } from '../../hooks/useTerminology';
 
 export function TeachersPage() {
-  const { teachers, addTeacher, updateTeacher, deleteTeacher } = useDataStore();
+  const { teachers, addTeacher, updateTeacher, deleteTeacher, clearTeachers } = useDataStore();
   const { t } = useTerminology();
   const [showModal, setShowModal] = useState(false);
   const [editItem, setEditItem] = useState<Teacher | null>(null);
@@ -46,13 +46,24 @@ export function TeachersPage() {
     <div className="h-full flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold">{t('teachers')}</h2>
-        <button
-          onClick={openAdd}
-          className="flex items-center gap-2 px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          Qo'shish
-        </button>
+        <div className="flex items-center gap-2">
+          {teachers.length > 0 && (
+            <button
+              onClick={() => setDeleteId('ALL')}
+              className="flex items-center gap-2 px-4 py-2 bg-red-50 text-red-600 rounded-md hover:bg-red-100 transition-colors dark:bg-red-900/20 dark:hover:bg-red-900/40"
+            >
+              <Trash2 className="w-4 h-4" />
+              Barchasini o'chirish
+            </button>
+          )}
+          <button
+            onClick={openAdd}
+            className="flex items-center gap-2 px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            Qo'shish
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 bg-card border rounded-lg overflow-hidden flex flex-col">
@@ -144,8 +155,12 @@ export function TeachersPage() {
       <ConfirmDialog
         isOpen={!!deleteId}
         onCancel={() => setDeleteId(null)}
-        onConfirm={() => { if (deleteId) deleteTeacher(deleteId); setDeleteId(null); }}
-        message={`Bu ${t('teacher').toLowerCase()} va unga tegishli darslar o'chiriladi.`}
+        onConfirm={() => { 
+          if (deleteId === 'ALL') { clearTeachers(); }
+          else if (deleteId) { deleteTeacher(deleteId); } 
+          setDeleteId(null); 
+        }}
+        message={deleteId === 'ALL' ? "Barcha ma'lumotlar va ularga tegishli darslar o'chiriladi. Tasdiqlaysizmi?" : `Bu ${t('teacher').toLowerCase()} va unga tegishli darslar o'chiriladi.`}
       />
     </div>
   );

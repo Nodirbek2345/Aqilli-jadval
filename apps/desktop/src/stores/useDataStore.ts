@@ -138,25 +138,30 @@ interface DataState {
   addTeacher: (t: Omit<Teacher, 'id' | 'createdAt'>) => void;
   updateTeacher: (id: string, t: Partial<Teacher>) => void;
   deleteTeacher: (id: string) => void;
+  clearTeachers: () => void;
 
   // Groups
   addGroup: (g: Omit<Group, 'id' | 'createdAt'>) => void;
   updateGroup: (id: string, g: Partial<Group>) => void;
   deleteGroup: (id: string) => void;
+  clearGroups: () => void;
 
   // Subjects
   addSubject: (s: Omit<Subject, 'id' | 'createdAt'>) => void;
   updateSubject: (id: string, s: Partial<Subject>) => void;
   deleteSubject: (id: string) => void;
+  clearSubjects: () => void;
 
   // Rooms
   addRoom: (r: Omit<Room, 'id' | 'createdAt'>) => void;
   updateRoom: (id: string, r: Partial<Room>) => void;
   deleteRoom: (id: string) => void;
+  clearRooms: () => void;
 
   // Lessons
   addLesson: (l: Omit<Lesson, 'id' | 'createdAt'>) => void;
   deleteLesson: (id: string) => void;
+  clearLessons: () => void;
 
   // Special Lessons
   addSpecialLesson: (l: Omit<SpecialLesson, 'id' | 'createdAt'>) => void;
@@ -176,6 +181,10 @@ interface DataState {
   setTimetableId: (id: string | null) => void;
   setTimetable: (entries: TimetableEntry[]) => void;
   clearTimetable: () => void;
+  addTimetableEntry: (entry: Omit<TimetableEntry, 'id'>) => void;
+  updateTimetableEntry: (id: string, updates: Partial<TimetableEntry>) => void;
+  deleteTimetableEntry: (id: string) => void;
+  moveTimetableEntry: (id: string, newDay: number, newSlot: number) => void;
 
   // Conflicts
   setConflicts: (c: Conflict[]) => void;
@@ -195,9 +204,10 @@ interface DataState {
   setAcademicYear: (year: string) => void;
   setGeminiApiKey: (key: string) => void;
 
-  // Import
+  // Import & Clear
   importData: (data: { teachers?: Omit<Teacher, 'id' | 'createdAt'>[] | any[]; groups?: Omit<Group, 'id' | 'createdAt'>[] | any[]; subjects?: Omit<Subject, 'id' | 'createdAt'>[] | any[]; rooms?: Omit<Room, 'id' | 'createdAt'>[] | any[]; lessons?: Omit<Lesson, 'id' | 'createdAt'>[] | any[] }) => void;
-  loadDemoData: () => void;
+  clearAllData: () => void;
+
 }
 
 const uid = () => crypto.randomUUID();
@@ -246,6 +256,7 @@ export const useDataStore = create<DataState>()(
           lessons: remainingLessons,
         };
       }),
+      clearTeachers: () => set({ teachers: [], lessons: [] }),
 
       // Groups
       addGroup: (g) => set((s) => ({
@@ -258,6 +269,7 @@ export const useDataStore = create<DataState>()(
         groups: s.groups.filter((g) => g.id !== id),
         lessons: s.lessons.filter((l) => l.groupId !== id),
       })),
+      clearGroups: () => set({ groups: [], lessons: [] }),
 
       // Subjects
       addSubject: (sub) => set((s) => ({
@@ -275,6 +287,7 @@ export const useDataStore = create<DataState>()(
         subjects: s.subjects.filter((sub) => sub.id !== id),
         lessons: s.lessons.filter((l) => l.subjectId !== id),
       })),
+      clearSubjects: () => set({ subjects: [], lessons: [] }),
 
       // Rooms
       addRoom: (r) => set((s) => ({
@@ -286,6 +299,7 @@ export const useDataStore = create<DataState>()(
       deleteRoom: (id) => set((s) => ({
         rooms: s.rooms.filter((r) => r.id !== id),
       })),
+      clearRooms: () => set({ rooms: [] }),
 
       // Lessons
       addLesson: (l) => set((s) => ({
@@ -294,6 +308,7 @@ export const useDataStore = create<DataState>()(
       deleteLesson: (id) => set((s) => ({
         lessons: s.lessons.filter((l) => l.id !== id),
       })),
+      clearLessons: () => set({ lessons: [] }),
 
       // Special Lessons
       addSpecialLesson: (l) => set((s) => ({
@@ -336,6 +351,18 @@ export const useDataStore = create<DataState>()(
       setTimetableId: (id) => set({ timetableId: id }),
       setTimetable: (entries) => set({ timetable: entries }),
       clearTimetable: () => set({ timetable: [], timetableId: null, conflicts: [] }),
+      addTimetableEntry: (entry) => set((s) => ({
+        timetable: [...s.timetable, { ...entry, id: uid() }],
+      })),
+      updateTimetableEntry: (id, updates) => set((s) => ({
+        timetable: s.timetable.map((e) => (e.id === id ? { ...e, ...updates } : e)),
+      })),
+      deleteTimetableEntry: (id) => set((s) => ({
+        timetable: s.timetable.filter((e) => e.id !== id),
+      })),
+      moveTimetableEntry: (id, newDay, newSlot) => set((s) => ({
+        timetable: s.timetable.map((e) => (e.id === id ? { ...e, day: newDay, slot: newSlot } : e)),
+      })),
 
       // Conflicts
       setConflicts: (c) => set({ conflicts: c }),
@@ -355,7 +382,9 @@ export const useDataStore = create<DataState>()(
           subjects: state.subjects,
           rooms: state.rooms,
           lessons: state.lessons,
+          specialLessons: state.specialLessons,
           constraints: state.constraints,
+          autoRules: state.autoRules,
           timetable: state.timetable,
           institutionName: state.institutionName,
           institutionType: state.institutionType,
@@ -386,7 +415,9 @@ export const useDataStore = create<DataState>()(
             subjects: data.subjects || [],
             rooms: data.rooms || [],
             lessons: data.lessons || [],
+            specialLessons: data.specialLessons || [],
             constraints: data.constraints || [],
+            autoRules: data.autoRules || get().autoRules,
             timetable: data.timetable || [],
             institutionName: data.institutionName || '',
             institutionType: data.institutionType || 'school',
@@ -433,56 +464,19 @@ export const useDataStore = create<DataState>()(
         ]
       })),
 
-      loadDemoData: () => set(() => {
-        const demoTeachers: Teacher[] = [
-          { id: uid(), name: 'Ahmedov Baxtiyor', email: '', phone: '', subjects: [], maxHoursPerWeek: 20, createdAt: now() },
-          { id: uid(), name: 'Toshmatov Anvar', email: '', phone: '', subjects: [], maxHoursPerWeek: 20, createdAt: now() },
-          { id: uid(), name: 'Karimova Malika', email: '', phone: '', subjects: [], maxHoursPerWeek: 20, createdAt: now() },
-        ];
-        const demoGroups: Group[] = [
-          { id: uid(), name: '10-A', studentCount: 25, shift: 1, grade: 10, createdAt: now() },
-          { id: uid(), name: '10-B', studentCount: 24, shift: 1, grade: 10, createdAt: now() },
-          { id: uid(), name: '11-A', studentCount: 22, shift: 1, grade: 11, createdAt: now() },
-        ];
-        const demoSubjects: Subject[] = [
-          { id: uid(), name: 'Matematika', shortName: 'Mat', weeklyHours: 5, type: 'academic', color: '#3b82f6', createdAt: now() },
-          { id: uid(), name: 'Fizika', shortName: 'Fiz', weeklyHours: 3, type: 'academic', color: '#ef4444', createdAt: now() },
-          { id: uid(), name: 'Ingliz tili', shortName: 'Ing', weeklyHours: 4, type: 'academic', color: '#22c55e', createdAt: now() },
-        ];
-        const demoRooms: Room[] = [
-          { id: uid(), name: '101-xona', capacity: 30, type: 'classroom', building: 'Asosiy', createdAt: now() },
-          { id: uid(), name: '102-xona', capacity: 30, type: 'classroom', building: 'Asosiy', createdAt: now() },
-          { id: uid(), name: '201-Fizika lab', capacity: 30, type: 'lab', building: 'Asosiy', createdAt: now() },
-        ];
-        
-        // Generate some basic lessons
-        const demoLessons: Lesson[] = [];
-        demoGroups.forEach(g => {
-          demoSubjects.forEach((s, idx) => {
-            demoLessons.push({
-              id: uid(),
-              groupId: g.id,
-              subjectId: s.id,
-              teacherIds: [demoTeachers[idx % demoTeachers.length].id],
-              weeklyHours: s.weeklyHours,
-              createdAt: now()
-            });
-          });
-        });
-
-        return {
-          teachers: demoTeachers,
-          groups: demoGroups,
-          subjects: demoSubjects,
-          rooms: demoRooms,
-          lessons: demoLessons,
-          specialLessons: [],
-          constraints: [],
-          timetable: [],
-          timetableId: null,
-          conflicts: []
-        };
+      clearAllData: () => set({
+        teachers: [],
+        groups: [],
+        subjects: [],
+        rooms: [],
+        lessons: [],
+        specialLessons: [],
+        constraints: [],
+        timetableId: null,
+        timetable: [],
+        conflicts: [],
       }),
+
     }),
     {
       name: 'aqilli-jadval-data',

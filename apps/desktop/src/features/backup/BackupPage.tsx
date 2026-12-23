@@ -21,10 +21,7 @@ export function BackupPage() {
   };
 
   return (
-    <div className="h-full flex flex-col gap-8 max-w-5xl mx-auto w-full animate-in fade-in duration-500 relative">
-      {/* Background Decor */}
-      <div className="absolute top-0 left-0 w-[400px] h-[400px] bg-blue-500/5 rounded-full blur-[100px] pointer-events-none -z-10"></div>
-      
+    <div className="h-full flex flex-col gap-6 max-w-5xl mx-auto w-full relative">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-3xl font-bold flex items-center gap-3">
@@ -43,7 +40,7 @@ export function BackupPage() {
       </div>
 
       {backups.length === 0 ? (
-        <div className="flex-1 bg-card/50 backdrop-blur-sm border border-slate-200 dark:border-slate-800 rounded-3xl p-12 flex flex-col items-center justify-center text-center gap-6">
+        <div className="flex-1 bg-card border border-slate-200 dark:border-slate-800 rounded-2xl p-12 flex flex-col items-center justify-center text-center gap-6">
           <div className="w-24 h-24 bg-slate-100 dark:bg-slate-800 rounded-full flex items-center justify-center">
             <Database className="w-12 h-12 text-slate-400" />
           </div>
@@ -64,7 +61,7 @@ export function BackupPage() {
         <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {backups.slice().reverse().map((b) => (
-              <div key={b.id} className="bg-white/60 dark:bg-slate-800/50 backdrop-blur-sm border border-slate-200 dark:border-slate-700 rounded-3xl p-6 flex flex-col gap-5 hover:shadow-lg hover:border-blue-300 dark:hover:border-blue-900/50 transition-all duration-300 group">
+              <div key={b.id} className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 flex flex-col gap-4 hover:shadow-md hover:border-blue-300 dark:hover:border-blue-900/50 transition-colors group">
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex items-center gap-4">
                     <div className="w-14 h-14 rounded-2xl bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 border border-blue-100 dark:border-blue-900/50 group-hover:scale-105 transition-transform">

@@ -18,6 +18,12 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            // Oynani majburiy ko'rsatish
+            if let Some(window) = app.get_webview_window("main") {
+                window.show().unwrap();
+                window.set_focus().unwrap();
+            }
+
             let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 // Initialize the app state
@@ -31,6 +37,7 @@ pub fn run() {
             });
             Ok(())
         })
+        .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
             commands::health::health_check,
             commands::health::get_app_version,

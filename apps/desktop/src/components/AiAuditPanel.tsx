@@ -12,7 +12,7 @@ export const AiAuditPanel: React.FC<AiAuditPanelProps> = ({ timetableId }) => {
   const [result, setResult] = useState<AiAuditResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const { geminiApiKey } = useDataStore();
+  const geminiApiKey = useDataStore((s) => s.geminiApiKey);
 
   const runAudit = async () => {
     setLoading(true);
@@ -24,7 +24,8 @@ export const AiAuditPanel: React.FC<AiAuditPanelProps> = ({ timetableId }) => {
       });
       setResult(res);
     } catch (err: any) {
-      setError(err.toString());
+      let msg = typeof err === 'string' ? err : (err?.message || JSON.stringify(err));
+      setError(msg);
     } finally {
       setLoading(false);
     }

@@ -1,10 +1,10 @@
-import { useState, useRef, useMemo } from 'react';
+import { useState, useRef, useMemo, useEffect, useCallback } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useDataStore } from '../../stores/useDataStore';
 import { Calendar, Loader2, Trash2, Printer, FileText, FileSpreadsheet, Image as ImageIcon, ChevronDown, Sparkles, Filter, Users, UserCog, DoorOpen } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
-import html2canvas from 'html2canvas';
-import { jsPDF } from 'jspdf';
+import { writeFile } from '@tauri-apps/plugin-fs';
 import { useNavigate } from 'react-router-dom';
 import { AiAuditPanel } from '../../components/AiAuditPanel';
 import { useTerminology } from '../../hooks/useTerminology';
@@ -13,9 +13,20 @@ const DAYS = ['Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba
 const SLOTS = ['1-soat\n8:00-8:45', '2-soat\n8:55-9:40', '3-soat\n9:50-10:35', '4-soat\n10:50-11:35', '5-soat\n11:45-12:30', '6-soat\n12:40-13:25', '7-soat\n13:35-14:20'];
 
 export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | 'daily' | 'group' | 'teacher' | 'room' }) {
-  const { lessons, timetable, timetableId, rooms, subjects, teachers, groups, clearTimetable, institutionName } = useDataStore();
+  const { lessons, timetable, timetableId, rooms, subjects, teachers, groups, clearTimetable, institutionName } = useDataStore(
+    useShallow((s) => ({
+      lessons: s.lessons,
+      timetable: s.timetable,
+      timetableId: s.timetableId,
+      rooms: s.rooms,
+      subjects: s.subjects,
+      teachers: s.teachers,
+      groups: s.groups,
+      clearTimetable: s.clearTimetable,
+      institutionName: s.institutionName,
+    }))
+  );
   const { t } = useTerminology();
-  const [generating] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportDropdownOpen, setExportDropdownOpen] = useState(false);
   
@@ -27,19 +38,67 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
   const timetableRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
 
-  // Set initial selections when data loads
-  useMemo(() => {
-    if (groups.length > 0 && !selectedGroupId) setSelectedGroupId(groups[0].id);
-    if (teachers.length > 0 && !selectedTeacherId) setSelectedTeacherId(teachers[0].id);
-    if (rooms.length > 0 && !selectedRoomId) setSelectedRoomId(rooms[0].id);
-  }, [groups, teachers, rooms]);
+  // Keep initial/valid selections when entity lists change (useEffect, not useMemo)
+  useEffect(() => {
+    if (groups.length > 0 && (!selectedGroupId || !groups.some((g) => g.id === selectedGroupId))) {
+      setSelectedGroupId(groups[0].id);
+    }
+    if (teachers.length > 0 && (!selectedTeacherId || !teachers.some((x) => x.id === selectedTeacherId))) {
+      setSelectedTeacherId(teachers[0].id);
+    }
+    if (rooms.length > 0 && (!selectedRoomId || !rooms.some((r) => r.id === selectedRoomId))) {
+      setSelectedRoomId(rooms[0].id);
+    }
+  }, [groups, teachers, rooms, selectedGroupId, selectedTeacherId, selectedRoomId]);
 
-  const generate = () => {
+  // Pre-build O(1) lookup maps to eliminate repeated linear scans in large grids
+  const lessonMap = useMemo(() => new Map(lessons.map((l) => [l.id, l])), [lessons]);
+  const subjectMap = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
+  const teacherMap = useMemo(() => new Map(teachers.map((x) => [x.id, x])), [teachers]);
+  const groupMap = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
+  const roomMap = useMemo(() => new Map(rooms.map((r) => [r.id, r])), [rooms]);
+
+  const entriesByGroupDaySlot = useMemo(() => {
+    const map = new Map<string, (typeof timetable)[number]>();
+    for (const e of timetable) {
+      const lesson = lessonMap.get(e.lessonId);
+      if (!lesson) continue;
+      const key = `${lesson.groupId}|${e.day}|${e.slot}`;
+      if (!map.has(key)) map.set(key, e);
+    }
+    return map;
+  }, [timetable, lessonMap]);
+
+  const entriesByTeacherDaySlot = useMemo(() => {
+    const map = new Map<string, (typeof timetable)[number]>();
+    for (const e of timetable) {
+      const lesson = lessonMap.get(e.lessonId);
+      if (!lesson) continue;
+      for (const tid of lesson.teacherIds) {
+        const key = `${tid}|${e.day}|${e.slot}`;
+        if (!map.has(key)) map.set(key, e);
+      }
+    }
+    return map;
+  }, [timetable, lessonMap]);
+
+  const entriesByRoomDaySlot = useMemo(() => {
+    const map = new Map<string, (typeof timetable)[number]>();
+    for (const e of timetable) {
+      const key = `${e.roomId}|${e.day}|${e.slot}`;
+      if (!map.has(key)) map.set(key, e);
+    }
+    return map;
+  }, [timetable]);
+
+  const generate = useCallback(() => {
     navigate('/timetable/generate');
-  };
+  }, [navigate]);
 
-  const getLesson = (id: string) => lessons.find((l) => l.id === id);
-  const getName = (list: { id: string; name: string }[], id: string) => list.find((x) => x.id === id)?.name || '';
+  const getLesson = useCallback((id: string) => lessonMap.get(id), [lessonMap]);
+  const getGroupName = useCallback((id: string) => groupMap.get(id)?.name || '', [groupMap]);
+  const getTeacherName = useCallback((id: string) => teacherMap.get(id)?.name || '', [teacherMap]);
+  const getRoomName = useCallback((id: string) => roomMap.get(id)?.name || '', [roomMap]);
 
   const handleExport = async (format: 'pdf' | 'png' | 'excel' | 'print') => {
     setExporting(true);
@@ -64,10 +123,11 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
       } else if (format === 'pdf' || format === 'png') {
         if (!timetableRef.current) return;
         
-        // Temporarily adjust styles for full capture if needed
+        // Temporarily adjust styles for full capture
         const originalOverflow = timetableRef.current.style.overflow;
         timetableRef.current.style.overflow = 'visible';
         
+        const [{ default: html2canvas }] = await Promise.all([import('html2canvas')]);
         const isDark = document.documentElement.classList.contains('dark');
         const canvas = await html2canvas(timetableRef.current, { 
           scale: 2, 
@@ -80,18 +140,38 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
         timetableRef.current.style.overflow = originalOverflow;
         
         if (format === 'png') {
-          const imgData = canvas.toDataURL('image/png');
-          const a = document.createElement('a');
-          a.href = imgData;
-          a.download = 'jadval.png';
-          a.click();
+          const path = await save({
+            filters: [{ name: 'PNG Image', extensions: ['png'] }],
+            defaultPath: 'jadval.png'
+          });
+          if (path) {
+            const blob = await new Promise<Blob>((resolve, reject) =>
+              canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG yaratib bo‘lmadi'))), 'image/png')
+            );
+            const arrayBuf = await blob.arrayBuffer();
+            await writeFile(path, new Uint8Array(arrayBuf));
+            alert("PNG rasm muvaffaqiyatli saqlandi!");
+          }
         } else {
-          const imgData = canvas.toDataURL('image/jpeg', 0.95);
-          const pdf = new jsPDF('landscape', 'mm', 'a4');
-          const pdfWidth = pdf.internal.pageSize.getWidth();
-          const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-          pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
-          pdf.save('jadval.pdf');
+          const path = await save({
+            filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+            defaultPath: 'jadval.pdf'
+          });
+          if (path) {
+            const jspdfMod = (await import('jspdf')) as unknown as {
+              jsPDF?: typeof import('jspdf').default;
+              default: typeof import('jspdf').default;
+            };
+            const JsPDF = typeof jspdfMod.jsPDF === 'function' ? jspdfMod.jsPDF : jspdfMod.default;
+            const imgData = canvas.toDataURL('image/jpeg', 0.95);
+            const pdf = new JsPDF('landscape', 'mm', 'a4');
+            const pdfWidth = pdf.internal.pageSize.getWidth();
+            const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
+            pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
+            const pdfOutput = pdf.output('arraybuffer');
+            await writeFile(path, new Uint8Array(pdfOutput));
+            alert("PDF hujjat muvaffaqiyatli saqlandi!");
+          }
         }
       }
     } catch (error: any) {
@@ -110,18 +190,12 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
     room: "Xona kesimida",
   };
 
-  // Helper to get entries for a specific entity
-  const getEntries = (day: number, slot: number) => {
-    return timetable.filter(e => {
-      if (e.day !== day || e.slot !== slot) return false;
-      const lesson = getLesson(e.lessonId);
-      if (!lesson) return false;
-
-      if (viewMode === 'group') return lesson.groupId === selectedGroupId;
-      if (viewMode === 'teacher') return lesson.teacherIds.includes(selectedTeacherId);
-      if (viewMode === 'room') return e.roomId === selectedRoomId;
-      return true; // for weekly master view, we will handle it differently
-    });
+  // O(1) entry lookup for individual views
+  const getEntry = (day: number, slot: number) => {
+    if (viewMode === 'group') return entriesByGroupDaySlot.get(`${selectedGroupId}|${day}|${slot}`);
+    if (viewMode === 'teacher') return entriesByTeacherDaySlot.get(`${selectedTeacherId}|${day}|${slot}`);
+    if (viewMode === 'room') return entriesByRoomDaySlot.get(`${selectedRoomId}|${day}|${slot}`);
+    return undefined;
   };
 
   // Render a single cell content
@@ -130,7 +204,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
     const lesson = getLesson(entry.lessonId);
     if (!lesson) return null;
     
-    const subject = subjects.find(s => s.id === lesson.subjectId);
+    const subject = subjectMap.get(lesson.subjectId);
     
     return (
       <div 
@@ -148,17 +222,17 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
         <div className="flex flex-wrap justify-center gap-1 mt-auto">
           {viewMode !== 'teacher' && (
             <span className="text-[10px] px-1.5 py-0.5 bg-white/60 dark:bg-black/20 rounded font-medium text-slate-600 dark:text-slate-300">
-              {lesson.teacherIds.map(id => getName(teachers, id)).join(', ')}
+              {lesson.teacherIds.map(id => getTeacherName(id)).join(', ')}
             </span>
           )}
           {viewMode !== 'group' && (
             <span className="text-[10px] px-1.5 py-0.5 bg-brand-100/50 dark:bg-brand-900/30 rounded font-medium text-brand-700 dark:text-brand-300">
-              {getName(groups, lesson.groupId)}
+              {getGroupName(lesson.groupId)}
             </span>
           )}
           {viewMode !== 'room' && (
             <span className="text-[10px] px-1.5 py-0.5 bg-amber-100/50 dark:bg-amber-900/30 rounded font-medium text-amber-700 dark:text-amber-300">
-              {getName(rooms, entry.roomId)}
+              {getRoomName(entry.roomId)}
             </span>
           )}
         </div>
@@ -216,9 +290,9 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
               </button>
             </>
           )}
-          <button onClick={generate} disabled={generating || lessons.length === 0} className="flex items-center gap-2 px-5 py-2 bg-brand-600 text-white rounded-lg hover:bg-brand-700 transition-all shadow-sm shadow-brand-500/20 disabled:opacity-50 font-medium active:scale-95">
-            {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-            {generating ? 'Generatsiya...' : 'AI orqali Yaratish'}
+          <button onClick={generate} disabled={lessons.length === 0} className="flex items-center gap-2 px-5 py-2 bg-brand-600 text-white rounded-lg hover:bg-brand-700 transition-all shadow-sm shadow-brand-500/20 disabled:opacity-50 font-medium active:scale-95">
+            <Sparkles className="w-4 h-4" />
+            AI orqali Yaratish
           </button>
         </div>
       </div>
@@ -233,14 +307,22 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
           </div>
           <h3 className="text-2xl font-bold mb-3 text-slate-900 dark:text-white">Jadval hali yaratilmagan</h3>
           <p className="text-slate-500 dark:text-slate-400 max-w-md mx-auto mb-8 text-lg">
-            Barcha bazaviy ma'lumotlar kiritilgan bo'lsa, sun'iy intellekt orqali mukammal jadvalni shakllantirish uchun tugmani bosing.
+            AI orqali avtomatik jadval yarating yoki qo'lda tahrirlash rejimida darslarni joylashtiring.
           </p>
-          <button 
-            onClick={generate} 
-            className="flex items-center gap-2 px-8 py-3.5 bg-brand-600 text-white rounded-xl hover:bg-brand-700 transition-all shadow-lg shadow-brand-500/30 hover:shadow-brand-500/40 hover:-translate-y-0.5 active:scale-95 font-semibold text-lg"
-          >
-            <Sparkles className="w-5 h-5" /> Jadvalni yaratishni boshlash
-          </button>
+          <div className="flex flex-col sm:flex-row gap-4">
+            <button 
+              onClick={generate} 
+              className="flex items-center gap-2 px-8 py-3.5 bg-brand-600 text-white rounded-xl hover:bg-brand-700 transition-all shadow-lg shadow-brand-500/30 hover:shadow-brand-500/40 hover:-translate-y-0.5 active:scale-95 font-semibold text-lg"
+            >
+              <Sparkles className="w-5 h-5" /> AI orqali yaratish
+            </button>
+            <button 
+              onClick={() => navigate('/timetable/editor')} 
+              className="flex items-center gap-2 px-8 py-3.5 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-2 border-slate-200 dark:border-slate-600 rounded-xl hover:border-brand-400 hover:text-brand-700 dark:hover:text-brand-400 transition-all shadow-sm hover:-translate-y-0.5 active:scale-95 font-semibold text-lg"
+            >
+              <Calendar className="w-5 h-5" /> Qo'lda joylashtirish
+            </button>
+          </div>
         </div>
       )}
 
@@ -316,16 +398,16 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
           <AiAuditPanel timetableId={timetableId || ''} />
 
           {/* Table Container */}
-          <div className="flex-1 bg-white dark:bg-slate-900 rounded-xl border shadow-sm overflow-auto custom-scrollbar" ref={timetableRef}>
+          <div className="timetable-print-area flex-1 bg-white dark:bg-slate-900 rounded-xl border shadow-sm overflow-auto custom-scrollbar" ref={timetableRef}>
             <div className="min-w-[800px] p-6">
               
               {/* Print Header */}
               <div className="text-center mb-8 hidden print:block border-b-2 border-brand-500 pb-4">
                 <h1 className="text-3xl font-bold text-slate-900 mb-2">{institutionName || t('institution')} Dars Jadvali</h1>
                 <h2 className="text-xl font-semibold text-brand-600 mb-2">
-                  {viewMode === 'group' ? `${getName(groups, selectedGroupId)} sinf jadvali` :
-                   viewMode === 'teacher' ? `${getName(teachers, selectedTeacherId)} dars jadvali` :
-                   viewMode === 'room' ? `${getName(rooms, selectedRoomId)} xonasi jadvali` :
+                  {viewMode === 'group' ? `${getGroupName(selectedGroupId)} sinf jadvali` :
+                   viewMode === 'teacher' ? `${getTeacherName(selectedTeacherId)} dars jadvali` :
+                   viewMode === 'room' ? `${getRoomName(selectedRoomId)} xonasi jadvali` :
                    viewMode === 'daily' ? `${DAYS[selectedDay]} kungi umumiy jadval` :
                    'Umumiy haftalik jadval'}
                 </h2>
@@ -369,9 +451,9 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                           </td>
                           {DAYS.map((_day, dIndex) => (
                             SLOTS.map((_slot, sIndex) => {
-                              const entry = timetable.find(e => e.day === dIndex && e.slot === sIndex && getLesson(e.lessonId)?.groupId === group.id);
-                              const lesson = entry ? getLesson(entry.lessonId) : null;
-                              const subject = lesson ? subjects.find(s => s.id === lesson.subjectId) : null;
+                              const entry = entriesByGroupDaySlot.get(`${group.id}|${dIndex}|${sIndex}`);
+                              const lesson = entry ? lessonMap.get(entry.lessonId) : null;
+                              const subject = lesson ? subjectMap.get(lesson.subjectId) : null;
                               
                               return (
                                 <td key={`${dIndex}-${sIndex}`} className="border p-1 h-12 text-center relative group/cell cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
@@ -415,7 +497,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                             <div className="text-xs font-normal text-muted-foreground mt-0.5">{group.studentCount} o'quvchi</div>
                           </td>
                           {SLOTS.map((_slot, sIndex) => {
-                            const entry = timetable.find(e => e.day === selectedDay && e.slot === sIndex && getLesson(e.lessonId)?.groupId === group.id);
+                            const entry = entriesByGroupDaySlot.get(`${group.id}|${selectedDay}|${sIndex}`);
                             return (
                               <td key={sIndex} className="border p-2 align-top h-24">
                                 {renderCellContent(entry)}
@@ -452,10 +534,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                           {slotTime.split('\n')[1]}
                         </td>
                         {DAYS.map((_, dayIndex) => {
-                          const entries = getEntries(dayIndex, slotIndex);
-                          // For individual view, usually there's only 1 entry. 
-                          // If there's a conflict or multiple (e.g. teacher teaches 2 groups), we show the first or stack them.
-                          const entry = entries[0];
+                          const entry = getEntry(dayIndex, slotIndex);
                           
                           return (
                             <td key={`${dayIndex}-${slotIndex}`} className="border p-2 h-[100px] align-top">
@@ -481,7 +560,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
           body * { visibility: hidden; }
           .print\\:hidden { display: none !important; }
           .print\\:block { display: block !important; }
-          div[ref] {
+          .timetable-print-area {
             visibility: visible;
             position: absolute;
             left: 0;
@@ -492,7 +571,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
             border: none !important;
             box-shadow: none !important;
           }
-          div[ref] * { visibility: visible; }
+          .timetable-print-area * { visibility: visible; }
           table { width: 100% !important; border-collapse: collapse !important; }
           th, td { border: 1px solid #cbd5e1 !important; color: black !important; }
           .bg-brand-50, .bg-slate-50, .bg-slate-100 { background-color: #f1f5f9 !important; }

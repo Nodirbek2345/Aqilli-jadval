@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tauri::State;
 use uuid::Uuid;
 use crate::state::AppState;

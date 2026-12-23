@@ -97,7 +97,12 @@ impl ConstraintRule for GroupOverlapRule {
                     let existing_end = existing_start + existing_lesson.duration_slots;
 
                     if entry_start < existing_end && existing_start < entry_end && existing_lesson.group_id == group_id {
-                        return EvaluationResult::HardViolation(eduflow_domain::entities::conflict::ConflictContext {
+                        let is_split = matches!(
+                            (&entry_lesson.teaching_mode, &existing_lesson.teaching_mode),
+                            (eduflow_domain::entities::lesson::TeachingMode::SplitTeaching, eduflow_domain::entities::lesson::TeachingMode::SplitTeaching)
+                        );
+                        if !is_split {
+                            return EvaluationResult::HardViolation(eduflow_domain::entities::conflict::ConflictContext {
                                 rule_id: "group_overlap".into(),
                                 description: format!("Group {} is already booked at this time.", group_id),
                                 lesson_ids: vec![entry.lesson_id, existing.lesson_id],
@@ -117,6 +122,7 @@ impl ConstraintRule for GroupOverlapRule {
                                 affected_resource: Some(eduflow_domain::entities::conflict::ResourceType::Group),
                                 suggested_action: Some("Reschedule one of the overlapping lessons.".into()),
                             });
+                        }
                     }
                 }
             }
@@ -143,6 +149,10 @@ impl ConstraintRule for RoomOverlapRule {
         
         let entry_start = entry_slot.slot_number;
         let entry_end = entry_start + entry_lesson.duration_slots;
+
+        if entry.room_id == Uuid::nil() {
+            return EvaluationResult::Valid;
+        }
 
         for existing in timetable {
             if existing.id == entry.id || existing.day_of_week != entry.day_of_week || existing.room_id != entry.room_id {

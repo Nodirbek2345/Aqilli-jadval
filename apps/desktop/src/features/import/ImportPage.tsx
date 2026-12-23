@@ -1,12 +1,12 @@
 import { useState, useRef } from 'react';
-import { Upload, CheckCircle, AlertCircle, FileCode2, ArrowRight } from 'lucide-react';
+import { Upload, CheckCircle, AlertCircle, FileCode2,  } from 'lucide-react';
 import { useDataStore } from '../../stores/useDataStore';
 import { XMLParser } from 'fast-xml-parser';
 
 const uniqueId = () => Math.random().toString(36).substring(2, 9) + Date.now().toString(36);
 
 export function ImportPage() {
-  const { importData } = useDataStore();
+  const importData = useDataStore((s) => s.importData);
   const [status, setStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
@@ -16,7 +16,60 @@ export function ImportPage() {
     if (!file) return;
 
     try {
-      const text = await file.text();
+      const buffer = await file.arrayBuffer();
+      const rawBytes = new Uint8Array(buffer);
+      
+      // Detect encoding from raw bytes BEFORE decoding
+      // Peek at first 200 bytes as ASCII to find encoding declaration
+      let peekStr = '';
+      for (let i = 0; i < Math.min(rawBytes.length, 500); i++) {
+        peekStr += String.fromCharCode(rawBytes[i]);
+      }
+      
+      let encoding = 'utf-8';
+      
+      // Check for BOM
+      if (rawBytes[0] === 0xFF && rawBytes[1] === 0xFE) {
+        encoding = 'utf-16le';
+      } else if (rawBytes[0] === 0xFE && rawBytes[1] === 0xFF) {
+        encoding = 'utf-16be';
+      } else if (rawBytes[0] === 0xEF && rawBytes[1] === 0xBB && rawBytes[2] === 0xBF) {
+        encoding = 'utf-8';
+      } else {
+        // Check XML declaration for encoding
+        const encodingMatch = peekStr.match(/encoding\s*=\s*["']([^"']+)["']/i);
+        if (encodingMatch) {
+          const declaredEncoding = encodingMatch[1].toLowerCase();
+          // Map common encodings to TextDecoder-supported names
+          const encodingMap: Record<string, string> = {
+            'windows-1251': 'windows-1251',
+            'cp1251': 'windows-1251',
+            'win-1251': 'windows-1251',
+            'iso-8859-5': 'iso-8859-5',
+            'koi8-r': 'koi8-r',
+            'koi8-u': 'koi8-u',
+            'utf-8': 'utf-8',
+          };
+          encoding = encodingMap[declaredEncoding] || declaredEncoding;
+        } else {
+          // No encoding declaration — check if the file has non-UTF8 Cyrillic bytes
+          // Windows-1251 Cyrillic range: 0xC0-0xFF (А-я)
+          let cyrillicCount = 0;
+          let invalidUtf8 = false;
+          for (let i = 0; i < Math.min(rawBytes.length, 2000); i++) {
+            const b = rawBytes[i];
+            if (b >= 0xC0 && b <= 0xFF) cyrillicCount++;
+            // Check for typical UTF-8 validation issues
+            if (b > 0x7F && b < 0xC0 && (i === 0 || rawBytes[i - 1] < 0xC0)) invalidUtf8 = true;
+          }
+          // If lots of bytes in Cyrillic range without valid UTF-8 multibyte sequences
+          if (cyrillicCount > 10 && invalidUtf8) {
+            encoding = 'windows-1251';
+          }
+        }
+      }
+      
+      let text = new TextDecoder(encoding).decode(buffer);
 
       if (file.name.endsWith('.xml') || file.name.endsWith('.roz')) {
         let jsonObj: any = null;
@@ -197,11 +250,15 @@ export function ImportPage() {
           throw new Error("CSV ustunlari tanib bo'lmadi. 'name' ustuni bo'lishi kerak.");
         }
         setStatus('success');
+      } else if (file.name.endsWith('.doc') || file.name.endsWith('.docx')) {
+        throw new Error("Word fayli muvaffaqiyatli qabul qilindi. Ammo Word formatida maxsus standart yo'qligi sababli, uning ichidagi jadvalni tahlil qilish (o'qish) uchun AI Assistant bo'limidan foydalaning yoki avval Excel(CSV) shaklida saqlab yuklang.");
       } else {
-        throw new Error("Faqat .xml, .json yoki .csv fayllar qo'llab-quvvatlanadi");
+        throw new Error("Faqat .xml, .json, .csv, yoki Word fayllar qo'llab-quvvatlanadi");
       }
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Faylni o'qishda xatolik yuz berdi");
+      // Agar xatolik maxsus word haqida bo'lsa uni info ko'rinishida berish uchun status error emas warning yoki xabarni qoldiramiz.
+      // Biz hozircha baribir error panelida ko'rsatamiz, lekin xabar aniq tushuntiradi.
       setStatus('error');
     }
 
@@ -209,10 +266,7 @@ export function ImportPage() {
   };
 
   return (
-    <div className="h-full flex flex-col gap-8 max-w-5xl mx-auto w-full animate-in fade-in duration-500 relative">
-      {/* Background Decor */}
-      <div className="absolute top-0 right-0 w-[400px] h-[400px] bg-brand-500/5 rounded-full blur-[100px] pointer-events-none -z-10"></div>
-      
+    <div className="h-full flex flex-col gap-6 max-w-5xl mx-auto w-full relative">
       <div>
         <h2 className="text-3xl font-bold flex items-center gap-3">
           <Upload className="w-8 h-8 text-brand-600" /> Ma'lumotlarni Import qilish
@@ -232,47 +286,31 @@ export function ImportPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
         {/* aSc Import Section */}
-        <div className="bg-gradient-to-br from-brand-50 to-brand-100/30 dark:from-brand-900/20 dark:to-brand-800/10 border border-brand-200/50 dark:border-brand-800/50 rounded-3xl p-8 relative overflow-hidden group hover:shadow-xl hover:shadow-brand-500/10 transition-all duration-300">
-          <div className="absolute -right-10 -top-10 w-40 h-40 bg-brand-500/10 rounded-full blur-3xl group-hover:bg-brand-500/20 transition-all duration-500" />
-          
-          <div className="flex items-center gap-4 mb-8 relative">
+        <div className="bg-gradient-to-br from-brand-50 to-brand-100/40 dark:from-brand-900/20 dark:to-brand-800/10 border border-brand-200/60 dark:border-brand-800/50 rounded-2xl p-7 relative overflow-hidden group hover:shadow-md transition-shadow">
+          <div className="flex items-center gap-4 mb-6 relative">
             <div className="w-16 h-16 bg-white dark:bg-slate-800 rounded-2xl shadow-md flex items-center justify-center shrink-0 border border-brand-100 dark:border-slate-700 group-hover:scale-105 transition-transform duration-300">
               <span className="font-extrabold text-brand-600 text-2xl tracking-tight">aSc</span>
             </div>
             <div>
               <h3 className="font-bold text-xl leading-tight">aSc Timetables</h3>
-              <p className="text-muted-foreground mt-1">Eski jadvalingizni bir zumda ko'chiring</p>
+              <p className="text-muted-foreground mt-1 text-sm">XML formatida eksport qiling</p>
             </div>
           </div>
 
           <div className="space-y-6 relative">
-            <div className="flex flex-col gap-3 p-5 bg-white/60 dark:bg-slate-800/50 backdrop-blur-md rounded-2xl border border-white/40 dark:border-slate-700 shadow-sm">
-              <p className="font-semibold text-brand-700 dark:text-brand-300 text-sm">Faylni qanday yuklash kerak?</p>
-              <div className="flex items-center gap-2 opacity-90 overflow-x-auto pb-2">
-                <span className="bg-brand-100 dark:bg-brand-900/60 px-3 py-1.5 rounded-lg text-xs font-bold shadow-sm whitespace-nowrap text-brand-800 dark:text-brand-200">Файл</span>
-                <ArrowRight className="w-4 h-4 text-brand-400 shrink-0" />
-                <span className="bg-brand-100 dark:bg-brand-900/60 px-3 py-1.5 rounded-lg text-xs font-bold shadow-sm whitespace-nowrap text-brand-800 dark:text-brand-200">Экспорт</span>
-                <ArrowRight className="w-4 h-4 text-brand-400 shrink-0" />
-                <span className="bg-brand-100 dark:bg-brand-900/60 px-3 py-1.5 rounded-lg text-xs font-bold shadow-sm whitespace-nowrap text-brand-800 dark:text-brand-200">aSc Timetables XML</span>
-              </div>
-              <p className="text-xs text-muted-foreground mt-1 font-medium">
-                Diqqat: .roz fayli to'g'ridan-to'g'ri o'qilmaydi. Yuqoridagi ketma-ketlikda XML qilib saqlang.
-              </p>
-            </div>
-
             <button 
-              onClick={(e) => { e.stopPropagation(); fileRef.current?.click(); }}
+              onClick={(e) => { e.stopPropagation(); fileRef.current?.setAttribute('accept', '.xml,.roz'); fileRef.current?.click(); }}
               className="w-full flex items-center justify-center gap-3 py-4 bg-gradient-to-r from-brand-600 to-indigo-600 text-white font-bold rounded-2xl hover:from-brand-700 hover:to-indigo-700 transition-all shadow-[0_4px_20px_rgba(79,70,229,0.3)] hover:shadow-[0_4px_25px_rgba(79,70,229,0.4)] active:scale-[0.98] group-hover:-translate-y-0.5"
             >
-              <FileCode2 className="w-5 h-5" /> XML Faylni Tanlash
+              <FileCode2 className="w-5 h-5" /> XML Tanlash
             </button>
           </div>
         </div>
 
         {/* Standard Import Section */}
-        <div className="bg-card/50 backdrop-blur-sm border border-slate-200 dark:border-slate-800 rounded-3xl p-8 flex flex-col justify-between hover:shadow-xl transition-all duration-300 hover:border-slate-300 dark:hover:border-slate-700 group">
+        <div className="bg-card border border-slate-200 dark:border-slate-800 rounded-2xl p-7 flex flex-col justify-between hover:shadow-md transition-shadow hover:border-slate-300 dark:hover:border-slate-700 group">
           <div>
             <div className="flex items-center gap-4 mb-8">
               <div className="w-16 h-16 bg-slate-100 dark:bg-slate-800/80 rounded-2xl flex items-center justify-center shrink-0 border border-slate-200 dark:border-slate-700 group-hover:scale-105 transition-transform duration-300">
@@ -280,20 +318,38 @@ export function ImportPage() {
               </div>
               <div>
                 <h3 className="font-bold text-xl leading-tight">Standart Import</h3>
-                <p className="text-muted-foreground mt-1">JSON yoki CSV orqali ma'lumot qoshing</p>
+                <p className="text-muted-foreground mt-1 text-sm">JSON/CSV fayl yuklang</p>
               </div>
             </div>
-
-            <p className="text-slate-600 dark:text-slate-400 mb-6 leading-relaxed">
-              Agar sizda oldindan tayyorlangan o'qituvchilar yoki guruhlar ro'yxati excel(csv) shaklida bo'lsa, ularni to'g'ridan-to'g'ri yuklashingiz mumkin.
-            </p>
           </div>
           
           <button 
-            onClick={(e) => { e.stopPropagation(); fileRef.current?.click(); }}
+            onClick={(e) => { e.stopPropagation(); fileRef.current?.setAttribute('accept', '.json,.csv'); fileRef.current?.click(); }}
             className="w-full flex items-center justify-center gap-3 py-4 border-2 border-dashed border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-all active:scale-[0.98] hover:border-brand-400 dark:hover:border-brand-600 group-hover:-translate-y-0.5 hover:text-brand-600 dark:hover:text-brand-400"
           >
-            Fayl tanlash (CSV/JSON)
+            Fayl tanlash
+          </button>
+        </div>
+
+        {/* Word Import Section */}
+        <div className="bg-blue-50/50 dark:bg-blue-900/10 border border-blue-200/50 dark:border-blue-800/50 rounded-3xl p-8 flex flex-col justify-between hover:shadow-xl transition-all duration-300 hover:border-blue-300 dark:hover:border-blue-700 group">
+          <div>
+            <div className="flex items-center gap-4 mb-8">
+              <div className="w-16 h-16 bg-blue-100 dark:bg-blue-800/80 rounded-2xl flex items-center justify-center shrink-0 border border-blue-200 dark:border-blue-700 group-hover:scale-105 transition-transform duration-300">
+                <div className="font-extrabold text-blue-600 text-2xl tracking-tight">W</div>
+              </div>
+              <div>
+                <h3 className="font-bold text-xl leading-tight text-blue-900 dark:text-blue-100">Word orqali</h3>
+                <p className="text-blue-600/70 dark:text-blue-400/70 mt-1 text-sm">DOC, DOCX jadvallari</p>
+              </div>
+            </div>
+          </div>
+          
+          <button 
+            onClick={(e) => { e.stopPropagation(); fileRef.current?.setAttribute('accept', '.doc,.docx'); fileRef.current?.click(); }}
+            className="w-full flex items-center justify-center gap-3 py-4 bg-white dark:bg-slate-800 border-2 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-bold rounded-2xl hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-all active:scale-[0.98] hover:border-blue-400 dark:hover:border-blue-600 group-hover:-translate-y-0.5"
+          >
+            Word fayl tanlash
           </button>
         </div>
       </div>
