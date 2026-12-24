@@ -1,0 +1,428 @@
+use chrono::Utc;
+use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
+
+use eduflow_constraints::evaluator::ConstraintRule;
+use eduflow_constraints::rules::hard::{
+    GroupAvailabilityRule, GroupOverlapRule, RoomCapacityRule, RoomOverlapRule,
+    SubjectAvailabilityRule, TeacherAvailabilityRule, TeacherOverlapRule,
+};
+use eduflow_constraints::rules::soft::{
+    EarlyWeekPreferenceRule, GroupGapRule, MaxConsecutiveLessonsRule, RoomCapacityEfficiencyRule,
+    RoomDistributionBalanceRule, SubjectSpreadRule, TeacherGapRule,
+};
+use eduflow_constraints::scoring::ScoringEngine;
+use eduflow_domain::entities::group::Group;
+use eduflow_domain::entities::lesson::{Lesson, TeachingMode, WorkloadMode};
+use eduflow_domain::entities::room::{Room, RoomType};
+use eduflow_domain::entities::subject::{Subject, SubjectType};
+use eduflow_domain::entities::time_slot::{SlotType, TimeSlot};
+use eduflow_domain::value_objects::day_of_week::DayOfWeek;
+use eduflow_optimizer::Optimizer;
+use eduflow_scheduler::{ScheduleOptions, SchedulerContext, SchedulingEngine};
+
+fn det_uuid(tag: u128) -> Uuid {
+    Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0000 | tag)
+}
+
+fn build_four_80min_slots(inst_id: Uuid) -> Vec<TimeSlot> {
+    let times = [
+        ("08:00", "09:20"),
+        ("09:30", "10:50"),
+        ("11:00", "12:20"),
+        ("12:30", "13:50"),
+    ];
+    times
+        .iter()
+        .enumerate()
+        .map(|(i, (s, e))| TimeSlot {
+            id: det_uuid(100 + i as u128),
+            institution_id: inst_id,
+            slot_number: i as i32,
+            start_time: s.to_string(),
+            end_time: e.to_string(),
+            slot_type: SlotType::Lesson,
+            label: Some(format!("{}-para", i + 1)),
+            created_at: Utc::now(),
+        })
+        .collect()
+}
+
+fn build_para_context(
+    num_groups: usize,
+    num_subjects: usize,
+    hours_per_subject: i32,
+    closed_days: &[DayOfWeek],
+    blocked_teacher_days: &[(usize, DayOfWeek)],
+    blocked_subject_days: &[(usize, DayOfWeek)],
+    prefer_early_days: bool,
+) -> (
+    SchedulerContext,
+    Vec<Group>,
+    Vec<TimeSlot>,
+    Vec<Lesson>,
+    Vec<Uuid>,
+    Vec<Uuid>,
+) {
+    let inst_id = det_uuid(1);
+    let now = Utc::now();
+
+    let groups: Vec<Group> = (0..num_groups)
+        .map(|i| Group {
+            id: det_uuid(200 + i as u128),
+            institution_id: inst_id,
+            name: format!("{}-26", i + 1),
+            code: None,
+            year: Some(1),
+            department: None,
+            shift: None,
+            student_count: 25,
+            parent_group_id: None,
+            notes: None,
+            created_at: now,
+            updated_at: now,
+            is_deleted: false,
+        })
+        .collect();
+
+    let rooms: Vec<Room> = (0..9)
+        .map(|i| Room {
+            id: det_uuid(300 + i as u128),
+            institution_id: inst_id,
+            name: format!("{}-xona", 101 + i),
+            number: None,
+            building: None,
+            floor: None,
+            capacity: 30,
+            room_type: RoomType::General,
+            features: vec![],
+            is_active: true,
+            notes: None,
+            created_at: now,
+            updated_at: now,
+            is_deleted: false,
+        })
+        .collect();
+
+    let subjects: Vec<Subject> = (0..num_subjects)
+        .map(|i| Subject {
+            id: det_uuid(400 + i as u128),
+            institution_id: inst_id,
+            name: format!("Fan-{}", i + 1),
+            short_name: Some(format!("F{}", i + 1)),
+            code: None,
+            subject_type: SubjectType::Lecture,
+            default_duration: 1,
+            required_room_features: vec![],
+            color: None,
+            notes: None,
+            created_at: now,
+            updated_at: now,
+            is_deleted: false,
+        })
+        .collect();
+
+    let teacher_ids: Vec<Uuid> = (0..num_subjects).map(|i| det_uuid(500 + i as u128)).collect();
+    let subject_ids: Vec<Uuid> = subjects.iter().map(|s| s.id).collect();
+
+    let mut lessons: Vec<Lesson> = Vec::new();
+    let mut lesson_seq: u128 = 1000;
+    for g in &groups {
+        for (s_idx, subj) in subjects.iter().enumerate() {
+            let t_id = teacher_ids[s_idx];
+            for _ in 0..hours_per_subject {
+                lessons.push(Lesson {
+                    id: det_uuid(lesson_seq),
+                    institution_id: inst_id,
+                    subject_id: subj.id,
+                    teacher_ids: vec![t_id],
+                    primary_teacher_id: Some(t_id),
+                    group_id: g.id,
+                    preferred_room_id: None,
+                    hours_per_week: 1,
+                    duration_slots: 1,
+                    lesson_type: SubjectType::Lecture,
+                    workload_mode: WorkloadMode::EachTeacherFull,
+                    teaching_mode: TeachingMode::TeamTeaching,
+                    notes: None,
+                    created_at: now,
+                    updated_at: now,
+                    is_deleted: false,
+                });
+                lesson_seq += 1;
+            }
+        }
+    }
+
+    let time_slots = build_four_80min_slots(inst_id);
+    let lesson_map: HashMap<Uuid, Lesson> = lessons.iter().map(|l| (l.id, l.clone())).collect();
+    let room_map: HashMap<Uuid, Room> = rooms.iter().map(|r| (r.id, r.clone())).collect();
+    let group_map: HashMap<Uuid, Group> = groups.iter().map(|g| (g.id, g.clone())).collect();
+    let slot_map: HashMap<Uuid, TimeSlot> = time_slots.iter().map(|ts| (ts.id, ts.clone())).collect();
+
+    let mut group_unavail: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>> = HashMap::new();
+    for g in &groups {
+        let mut list = Vec::new();
+        for &d in closed_days {
+            for ts in &time_slots {
+                list.push((d, ts.id));
+            }
+        }
+        if !list.is_empty() {
+            group_unavail.insert(g.id, list);
+        }
+    }
+
+    let mut teacher_unavail: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>> = HashMap::new();
+    for &(t_idx, d) in blocked_teacher_days {
+        let tid = teacher_ids[t_idx];
+        let entry = teacher_unavail.entry(tid).or_default();
+        for ts in &time_slots {
+            entry.push((d, ts.id));
+        }
+    }
+
+    let mut subject_unavail: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>> = HashMap::new();
+    for &(s_idx, d) in blocked_subject_days {
+        let sid = subject_ids[s_idx];
+        let entry = subject_unavail.entry(sid).or_default();
+        for ts in &time_slots {
+            entry.push((d, ts.id));
+        }
+    }
+
+    let hard_constraints: Vec<Box<dyn ConstraintRule>> = vec![
+        Box::new(TeacherOverlapRule {
+            lessons: lesson_map.clone(),
+            time_slots: slot_map.clone(),
+        }),
+        Box::new(GroupOverlapRule {
+            lessons: lesson_map.clone(),
+            time_slots: slot_map.clone(),
+        }),
+        Box::new(RoomOverlapRule {
+            lessons: lesson_map.clone(),
+            time_slots: slot_map.clone(),
+        }),
+        Box::new(RoomCapacityRule {
+            lessons: lesson_map.clone(),
+            rooms: room_map.clone(),
+            groups: group_map.clone(),
+        }),
+        Box::new(TeacherAvailabilityRule {
+            lessons: lesson_map.clone(),
+            time_slots: slot_map.clone(),
+            unavailable_slots: teacher_unavail,
+        }),
+        Box::new(GroupAvailabilityRule {
+            lessons: lesson_map.clone(),
+            time_slots: slot_map.clone(),
+            unavailable_slots: group_unavail,
+        }),
+        Box::new(SubjectAvailabilityRule {
+            lessons: lesson_map.clone(),
+            time_slots: slot_map.clone(),
+            unavailable_slots: subject_unavail,
+        }),
+    ];
+
+    let mut soft_constraints: Vec<Box<dyn ConstraintRule>> = vec![
+        Box::new(MaxConsecutiveLessonsRule {
+            lessons: lesson_map.clone(),
+            time_slots: slot_map.clone(),
+            max_consecutive: 4,
+            weight: 1.5,
+        }),
+        Box::new(TeacherGapRule {
+            lessons: lesson_map.clone(),
+            time_slots: slot_map.clone(),
+            weight: 2.0,
+        }),
+        Box::new(GroupGapRule {
+            lessons: lesson_map.clone(),
+            time_slots: slot_map.clone(),
+            weight: 2.5,
+        }),
+        Box::new(RoomCapacityEfficiencyRule {
+            lessons: lesson_map.clone(),
+            rooms: room_map.clone(),
+            groups: group_map.clone(),
+            weight: 0.5,
+        }),
+        Box::new(RoomDistributionBalanceRule {
+            rooms: room_map.clone(),
+            weight: 0.5,
+        }),
+        Box::new(SubjectSpreadRule {
+            lessons: lesson_map.clone(),
+            allow_consecutive_subjects: HashSet::new(),
+            weight: 3.0,
+        }),
+    ];
+    if prefer_early_days {
+        soft_constraints.push(Box::new(EarlyWeekPreferenceRule { weight: 1.8 }));
+    }
+
+    let ctx = SchedulerContext {
+        lessons: lessons.clone(),
+        rooms,
+        time_slots: time_slots.clone(),
+        hard_constraints,
+        soft_constraints,
+        soft_configs: vec![],
+    };
+
+    (ctx, groups, time_slots, lessons, teacher_ids, subject_ids)
+}
+
+#[test]
+fn test_four_80min_para_with_closed_saturday() {
+    let closed = vec![DayOfWeek::Saturday];
+    let (ctx, _groups, time_slots, _lessons, _tids, _sids) =
+        build_para_context(8, 9, 2, &closed, &[], &[], true);
+    let slot_num: HashMap<Uuid, i32> = time_slots.iter().map(|ts| (ts.id, ts.slot_number)).collect();
+
+    let engine = SchedulingEngine::new();
+    let entries = engine
+        .generate_initial_candidate_with_options(
+            &ctx,
+            &ScheduleOptions {
+                closed_days: closed.clone(),
+                prefer_early_days: true,
+            },
+        )
+        .expect("8 groups × 18 para must fit into 5 open days × 4 para (20 para max)");
+
+    assert_eq!(entries.len(), 8 * 9 * 2);
+    for e in &entries {
+        assert_ne!(e.day_of_week, DayOfWeek::Saturday, "No lesson may be placed on closed Saturday");
+        let sn = slot_num[&e.slot_id];
+        assert!((0..4).contains(&sn), "Only 4 pairs (0..4) allowed per day, got {}", sn);
+    }
+
+    let score = ScoringEngine::calculate_score(&entries, &ctx.hard_constraints, &ctx.soft_constraints);
+    assert_eq!(score.hard_conflicts_count, 0, "Expected 0 hard conflicts, got {}", score.hard_conflicts_count);
+}
+
+#[test]
+fn test_blocked_teacher_and_subject_days() {
+    let closed = vec![DayOfWeek::Saturday];
+    let blocked_teachers = vec![(0usize, DayOfWeek::Friday)];
+    let blocked_subjects = vec![(1usize, DayOfWeek::Monday)];
+    let (ctx, _groups, _time_slots, lessons, teacher_ids, subject_ids) = build_para_context(
+        8,
+        8,
+        2,
+        &closed,
+        &blocked_teachers,
+        &blocked_subjects,
+        true,
+    );
+    let lesson_map: HashMap<Uuid, &Lesson> = lessons.iter().map(|l| (l.id, l)).collect();
+
+    let engine = SchedulingEngine::new();
+    let entries = engine
+        .generate_initial_candidate_with_options(
+            &ctx,
+            &ScheduleOptions {
+                closed_days: closed,
+                prefer_early_days: true,
+            },
+        )
+        .expect("Schedule with blocked teacher Friday & blocked subject Monday must succeed");
+
+    let blocked_tid = teacher_ids[0];
+    let blocked_sid = subject_ids[1];
+    for e in &entries {
+        let l = lesson_map[&e.lesson_id];
+        assert_ne!(e.day_of_week, DayOfWeek::Saturday, "Closed Saturday violated");
+        if l.teacher_ids.contains(&blocked_tid) {
+            assert_ne!(e.day_of_week, DayOfWeek::Friday, "Teacher 0 must not teach on blocked Friday");
+        }
+        if l.subject_id == blocked_sid {
+            assert_ne!(e.day_of_week, DayOfWeek::Monday, "Subject 1 must not be scheduled on blocked Monday");
+        }
+    }
+
+    let score = ScoringEngine::calculate_score(&entries, &ctx.hard_constraints, &ctx.soft_constraints);
+    assert_eq!(score.hard_conflicts_count, 0, "Expected 0 hard conflicts, got {}", score.hard_conflicts_count);
+}
+
+#[test]
+fn test_prefer_early_days_packs_front_of_week() {
+    // 8 groups × 6 subjects × 2 para = 12 para/group -> fits in 3 days × 4 para!
+    let (ctx, _groups, _time_slots, _lessons, _tids, _sids) =
+        build_para_context(8, 6, 2, &[], &[], &[], true);
+
+    let engine = SchedulingEngine::new();
+    let entries = engine
+        .generate_initial_candidate_with_options(
+            &ctx,
+            &ScheduleOptions {
+                closed_days: vec![],
+                prefer_early_days: true,
+            },
+        )
+        .expect("8 groups × 12 para must succeed with prefer_early_days=true");
+
+    let mut day_counts: HashMap<DayOfWeek, usize> = HashMap::new();
+    for e in &entries {
+        *day_counts.entry(e.day_of_week).or_insert(0) += 1;
+    }
+
+    let early = day_counts.get(&DayOfWeek::Monday).copied().unwrap_or(0)
+        + day_counts.get(&DayOfWeek::Tuesday).copied().unwrap_or(0)
+        + day_counts.get(&DayOfWeek::Wednesday).copied().unwrap_or(0);
+    let late = day_counts.get(&DayOfWeek::Friday).copied().unwrap_or(0)
+        + day_counts.get(&DayOfWeek::Saturday).copied().unwrap_or(0);
+    let sat = day_counts.get(&DayOfWeek::Saturday).copied().unwrap_or(0);
+
+    assert!(
+        early > late * 2,
+        "Expected early days (Mon-Wed: {}) to strongly outweigh late days (Fri-Sat: {}), counts={:?}",
+        early,
+        late,
+        day_counts
+    );
+    assert_eq!(sat, 0, "Expected Saturday empty when 12 para/group fits early in week, counts={:?}", day_counts);
+
+    let score = ScoringEngine::calculate_score(&entries, &ctx.hard_constraints, &ctx.soft_constraints);
+    assert_eq!(score.hard_conflicts_count, 0, "Expected 0 hard conflicts, got {}", score.hard_conflicts_count);
+}
+
+#[test]
+fn test_optimizer_respects_closed_days() {
+    let closed = vec![DayOfWeek::Saturday];
+    let active_days = [
+        DayOfWeek::Monday,
+        DayOfWeek::Tuesday,
+        DayOfWeek::Wednesday,
+        DayOfWeek::Thursday,
+        DayOfWeek::Friday,
+    ];
+    let (ctx, _groups, _time_slots, _lessons, _tids, _sids) =
+        build_para_context(8, 9, 2, &closed, &[], &[], true);
+
+    let engine = SchedulingEngine::new();
+    let initial = engine
+        .generate_initial_candidate_with_options(
+            &ctx,
+            &ScheduleOptions {
+                closed_days: closed,
+                prefer_early_days: true,
+            },
+        )
+        .expect("Initial candidate must succeed");
+
+    let optimizer = Optimizer::new(42);
+    let (optimized, score) = optimizer.optimize_with_options(initial, &ctx, 200, &active_days);
+
+    for e in &optimized {
+        assert_ne!(
+            e.day_of_week,
+            DayOfWeek::Saturday,
+            "Optimizer moved a lesson onto closed Saturday!"
+        );
+    }
+    assert_eq!(score.hard_conflicts_count, 0, "Expected 0 hard conflicts after optimization");
+}

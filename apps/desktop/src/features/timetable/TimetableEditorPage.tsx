@@ -23,22 +23,18 @@ import {
   SCHEDULE_DAYS,
   type PlacementSuggestion,
 } from '../../lib/conflictResolver';
-
-const SLOTS = [
-  '1-soat\n8:00-8:45',
-  '2-soat\n8:55-9:40',
-  '3-soat\n9:50-10:35',
-  '4-soat\n10:50-11:35',
-  '5-soat\n11:45-12:30',
-  '6-soat\n12:40-13:25',
-  '7-soat\n13:35-14:20',
-];
+import {
+  collectBlockedSubjectSlots,
+  collectBlockedTeacherSlots,
+  getNormalizedPairSlots,
+  getSlotLabels,
+} from '../../lib/scheduleConfig';
 
 /* ───────── Modal ───────── */
 function CellEditModal({
   onClose,
   day,
-  slot,
+  slotLabel,
   lessons,
   rooms,
   subjects,
@@ -53,7 +49,7 @@ function CellEditModal({
 }: {
   onClose: () => void;
   day: number;
-  slot: number;
+  slotLabel: string;
   lessons: any[];
   rooms: any[];
   subjects: any[];
@@ -88,7 +84,7 @@ function CellEditModal({
               {existingEntry ? 'Darsni tahrirlash' : "Dars qo'shish"}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              {SCHEDULE_DAYS[day]} — {SLOTS[slot].split('\n')[0]}
+              {SCHEDULE_DAYS[day]} — {slotLabel}
             </p>
           </div>
           <button onClick={onClose} className="p-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg">
@@ -114,7 +110,7 @@ function CellEditModal({
                   className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-semibold transition-colors"
                 >
                   <Wand2 className="w-3.5 h-3.5" />
-                  Konfliktsiz joyga ko&apos;chirish ({SCHEDULE_DAYS[suggestion.day]}, {suggestion.slot + 1}-soat
+                  Konfliktsiz joyga ko&apos;chirish ({SCHEDULE_DAYS[suggestion.day]}, {suggestion.slot + 1}-para
                   {suggestion.roomId !== 'no-room' ? `, ${getName(rooms, suggestion.roomId)}` : ''})
                 </button>
               )}
@@ -281,6 +277,13 @@ export function TimetableEditorPage() {
     teachers,
     groups,
     constraints,
+    pairSlots,
+    closedDays,
+    preferEarlyDays,
+    blockedTeacherDays,
+    blockedTeacherPairs,
+    blockedSubjectDays,
+    blockedSubjectPairs,
     setTimetable,
     addTimetableEntry,
     updateTimetableEntry,
@@ -295,12 +298,48 @@ export function TimetableEditorPage() {
       teachers: s.teachers,
       groups: s.groups,
       constraints: s.constraints,
+      pairSlots: s.pairSlots,
+      closedDays: s.closedDays,
+      preferEarlyDays: s.preferEarlyDays,
+      blockedTeacherDays: s.blockedTeacherDays,
+      blockedTeacherPairs: s.blockedTeacherPairs,
+      blockedSubjectDays: s.blockedSubjectDays,
+      blockedSubjectPairs: s.blockedSubjectPairs,
       setTimetable: s.setTimetable,
       addTimetableEntry: s.addTimetableEntry,
       updateTimetableEntry: s.updateTimetableEntry,
       deleteTimetableEntry: s.deleteTimetableEntry,
       moveTimetableEntry: s.moveTimetableEntry,
     }))
+  );
+  const SLOTS = useMemo(() => getSlotLabels(pairSlots), [pairSlots]);
+  const closedDaySet = useMemo(() => new Set(closedDays), [closedDays]);
+  const scheduleOpts = useMemo(() => {
+    const pairCount = getNormalizedPairSlots(pairSlots).length;
+    return {
+      pairCount,
+      closedDays,
+      preferEarlyDays,
+      blockedTeacherSlots: collectBlockedTeacherSlots({
+        blockedTeacherDays,
+        blockedTeacherPairs,
+        constraints,
+        pairCount,
+      }),
+      blockedSubjectSlots: collectBlockedSubjectSlots({
+        blockedSubjectDays,
+        blockedSubjectPairs,
+        pairCount,
+      }),
+    };
+  }, [pairSlots, closedDays, preferEarlyDays, blockedTeacherDays, blockedTeacherPairs, blockedSubjectDays, blockedSubjectPairs, constraints]);
+  const blockedTeacherSet = useMemo(
+    () => new Set(scheduleOpts.blockedTeacherSlots.map((b) => `${b.id}|${b.day}|${b.slot}`)),
+    [scheduleOpts.blockedTeacherSlots]
+  );
+  const blockedSubjectSet = useMemo(
+    () => new Set(scheduleOpts.blockedSubjectSlots.map((b) => `${b.id}|${b.day}|${b.slot}`)),
+    [scheduleOpts.blockedSubjectSlots]
   );
 
   const navigate = useNavigate();
@@ -361,7 +400,7 @@ export function TimetableEditorPage() {
   const roomMap = useMemo(() => new Map(rooms.map((r) => [r.id, r])), [rooms]);
   const entryById = useMemo(() => new Map(timetable.map((e) => [e.id, e])), [timetable]);
 
-  // Real-time conflict analysis across ALL rules (teacher, group w/ SplitTeaching, room, capacity)
+  // Real-time conflict analysis across ALL rules (teacher, group w/ SplitTeaching, room, capacity, blocked days/slots)
   const analysis = useMemo(
     () =>
       analyzeTimetableConflicts(
@@ -371,9 +410,10 @@ export function TimetableEditorPage() {
         groups,
         rooms,
         subjects,
-        constraints
+        constraints,
+        scheduleOpts
       ),
-    [timetable, lessons, teachers, groups, rooms, subjects, constraints]
+    [timetable, lessons, teachers, groups, rooms, subjects, constraints, scheduleOpts]
   );
 
   const slotEntriesMap = useMemo(() => {
@@ -415,6 +455,18 @@ export function TimetableEditorPage() {
       const excluded = new Set(excludeIds);
       const w: string[] = [];
 
+      if (closedDaySet.has(day)) {
+        w.push(`${SCHEDULE_DAYS[day]} kuni yopiq qilib belgilangan`);
+      }
+      if (blockedSubjectSet.has(`${lesson.subjectId}|${day}|${slot}`)) {
+        w.push(`"${subjectMap.get(lesson.subjectId)?.name || 'Fan'}" fani ${SCHEDULE_DAYS[day]}, ${slot + 1}-parada yopilgan`);
+      }
+      for (const tid of lesson.teacherIds || []) {
+        if (blockedTeacherSet.has(`${tid}|${day}|${slot}`)) {
+          w.push(`${teacherMap.get(tid)?.name || "O'qituvchi"} ${SCHEDULE_DAYS[day]}, ${slot + 1}-parada yopilgan`);
+        }
+      }
+
       if (roomId && roomId !== 'no-room') {
         const room = roomMap.get(roomId);
         const group = groups.find((g) => g.id === lesson.groupId);
@@ -450,7 +502,7 @@ export function TimetableEditorPage() {
       }
       return w;
     },
-    [lessonMap, subjectMap, roomMap, groups, slotEntriesMap]
+    [lessonMap, subjectMap, teacherMap, roomMap, groups, slotEntriesMap, closedDaySet, blockedSubjectSet, blockedTeacherSet]
   );
 
   // Drag & Drop
@@ -498,7 +550,7 @@ export function TimetableEditorPage() {
 
   // Auto-resolve all conflicts
   const handleAutoFixAll = useCallback(() => {
-    const res = autoResolveConflicts(timetable, lessons, teachers, groups, rooms, subjects, constraints);
+    const res = autoResolveConflicts(timetable, lessons, teachers, groups, rooms, subjects, constraints, scheduleOpts);
     if (res.movedCount > 0) {
       setTimetable(res.entries);
       showNotice(
@@ -508,7 +560,7 @@ export function TimetableEditorPage() {
     } else {
       showNotice('warn', "Avtomatik ko'chirish uchun bo'sh joy topilmadi — xonalar yoki dars yuklamasini tekshiring.");
     }
-  }, [timetable, lessons, teachers, groups, rooms, subjects, constraints, setTimetable, showNotice]);
+  }, [timetable, lessons, teachers, groups, rooms, subjects, constraints, scheduleOpts, setTimetable, showNotice]);
 
   // Modal handlers
   const openModal = useCallback(
@@ -523,8 +575,8 @@ export function TimetableEditorPage() {
   const activeModalConflicts = activeModalEntry ? analysis.cellConflicts.get(activeModalEntry.id) || [] : [];
   const activeModalSuggestion = useMemo(() => {
     if (!activeModalEntry || activeModalConflicts.length === 0) return null;
-    return findBestPlacement(activeModalEntry, timetable, lessons, groups, rooms, constraints, teachers);
-  }, [activeModalEntry, activeModalConflicts.length, timetable, lessons, groups, rooms, constraints, teachers]);
+    return findBestPlacement(activeModalEntry, timetable, lessons, groups, rooms, constraints, teachers, scheduleOpts);
+  }, [activeModalEntry, activeModalConflicts.length, timetable, lessons, groups, rooms, constraints, teachers, scheduleOpts]);
 
   const handleApplySuggestion = useCallback(() => {
     if (!activeModalEntry || !activeModalSuggestion) return;
@@ -535,7 +587,7 @@ export function TimetableEditorPage() {
     });
     showNotice(
       'ok',
-      `Dars ${SCHEDULE_DAYS[activeModalSuggestion.day]}, ${activeModalSuggestion.slot + 1}-soatga ko'chirildi.`
+      `Dars ${SCHEDULE_DAYS[activeModalSuggestion.day]}, ${activeModalSuggestion.slot + 1}-paraga ko'chirildi.`
     );
     setEditModal(null);
   }, [activeModalEntry, activeModalSuggestion, updateTimetableEntry, showNotice]);
@@ -745,19 +797,23 @@ export function TimetableEditorPage() {
                     <th className="border p-2 bg-slate-100 dark:bg-slate-800 font-bold sticky left-0 z-20 min-w-[96px]">
                       Guruh
                     </th>
-                    {SCHEDULE_DAYS.map((day) => (
+                    {SCHEDULE_DAYS.map((day, dIdx) => (
                       <th
                         key={day}
                         colSpan={SLOTS.length}
-                        className="border p-1.5 bg-brand-50 dark:bg-brand-900/30 font-bold text-brand-800 dark:text-brand-200 text-center"
+                        className={`border p-1.5 font-bold text-center ${
+                          closedDaySet.has(dIdx)
+                            ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 line-through'
+                            : 'bg-brand-50 dark:bg-brand-900/30 text-brand-800 dark:text-brand-200'
+                        }`}
                       >
-                        {day}
+                        {day}{closedDaySet.has(dIdx) ? ' (Yopiq)' : ''}
                       </th>
                     ))}
                   </tr>
                   <tr>
                     <th className="border p-1 bg-slate-50 dark:bg-slate-800/50 sticky left-0 z-20 text-[10px] text-slate-400">
-                      Soat
+                      Para
                     </th>
                     {SCHEDULE_DAYS.map((_d, di) =>
                       SLOTS.map((_s, si) => (
@@ -794,11 +850,13 @@ export function TimetableEditorPage() {
                                 setEditorView('single');
                                 setEditModal({ day: di, slot: si, entryId: cellEntries[0]?.id });
                               }}
-                              title={`${g.name} — ${SCHEDULE_DAYS[di]}, ${si + 1}-soat (tahrirlash)`}
+                              title={`${g.name} — ${SCHEDULE_DAYS[di]}, ${si + 1}-para${closedDaySet.has(di) ? ' (Yopiq)' : ' (tahrirlash)'}`}
                               className={`border p-0.5 h-11 text-center cursor-pointer transition-colors ${
                                 hasConflict
                                   ? 'bg-red-50 dark:bg-red-900/30 ring-2 ring-inset ring-red-500'
-                                  : 'hover:bg-brand-50/50 dark:hover:bg-slate-800'
+                                  : closedDaySet.has(di)
+                                    ? 'bg-slate-100/90 dark:bg-slate-800/70'
+                                    : 'hover:bg-brand-50/50 dark:hover:bg-slate-800'
                               }`}
                             >
                               {cellEntries.length > 0 && (
@@ -841,12 +899,16 @@ export function TimetableEditorPage() {
                   <th className="border p-2.5 bg-slate-100 dark:bg-slate-800 font-bold text-xs text-slate-700 dark:text-slate-300 w-24">
                     Vaqt
                   </th>
-                  {SCHEDULE_DAYS.map((d) => (
+                  {SCHEDULE_DAYS.map((d, dIdx) => (
                     <th
                       key={d}
-                      className="border p-2.5 bg-slate-50 dark:bg-slate-800/50 font-bold text-xs text-slate-700 dark:text-slate-200 w-[14%]"
+                      className={`border p-2.5 font-bold text-xs w-[14%] ${
+                        closedDaySet.has(dIdx)
+                          ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 line-through'
+                          : 'bg-slate-50 dark:bg-slate-800/50 text-slate-700 dark:text-slate-200'
+                      }`}
                     >
-                      {d}
+                      {d}{closedDaySet.has(dIdx) ? ' (Yopiq)' : ''}
                     </th>
                   ))}
                 </tr>
@@ -868,6 +930,7 @@ export function TimetableEditorPage() {
                       const isDragSrc = dragEntryId && entry?.id === dragEntryId;
 
                       if (!entry) {
+                        const isDayClosed = closedDaySet.has(di);
                         return (
                           <td
                             key={key}
@@ -876,7 +939,9 @@ export function TimetableEditorPage() {
                                 ? 'bg-brand-100 dark:bg-brand-900/40 ring-2 ring-brand-400 ring-inset'
                                 : isHighlighted
                                   ? 'ring-2 ring-amber-500 ring-inset bg-amber-50/40'
-                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                                  : isDayClosed
+                                    ? 'bg-slate-100/90 dark:bg-slate-800/70'
+                                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                             }`}
                             onClick={() => openModal(di, si)}
                             onDragOver={(e) => {
@@ -886,9 +951,15 @@ export function TimetableEditorPage() {
                             onDragLeave={() => setDragOverCell(null)}
                             onDrop={(e) => onDrop(e, di, si)}
                           >
-                            <div className="w-full h-full flex items-center justify-center opacity-0 group-hover/cell:opacity-100">
-                              <Plus className="w-4 h-4 text-slate-300 dark:text-slate-600" />
-                            </div>
+                            {isDayClosed ? (
+                              <div className="w-full h-full flex items-center justify-center text-[10px] font-semibold text-slate-400">
+                                Yopiq
+                              </div>
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center opacity-0 group-hover/cell:opacity-100">
+                                <Plus className="w-4 h-4 text-slate-300 dark:text-slate-600" />
+                              </div>
+                            )}
                           </td>
                         );
                       }
@@ -1000,7 +1071,7 @@ export function TimetableEditorPage() {
         <CellEditModal
           onClose={() => setEditModal(null)}
           day={editModal.day}
-          slot={editModal.slot}
+          slotLabel={(SLOTS[editModal.slot] || `${editModal.slot + 1}-para`).split('\n')[0]}
           lessons={lessons}
           rooms={rooms}
           subjects={subjects}

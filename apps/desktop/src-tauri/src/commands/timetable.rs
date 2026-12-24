@@ -67,7 +67,7 @@ pub async fn create_timetable(
 }
 
 use tauri::Emitter;
-use eduflow_scheduler::{SchedulingEngine, SchedulerContext};
+use eduflow_scheduler::{ScheduleOptions, SchedulingEngine, SchedulerContext};
 use eduflow_optimizer::Optimizer;
 use eduflow_domain::entities::optimization::TimetableScore;
 use eduflow_domain::value_objects::day_of_week::DayOfWeek;
@@ -88,8 +88,10 @@ use eduflow_constraints::rules::hard::{
     GroupAvailabilityRule,
     RoomAvailabilityRule,
     SpecialRoomRequirementRule,
+    SubjectAvailabilityRule,
 };
 use eduflow_constraints::rules::soft::{
+    EarlyWeekPreferenceRule,
     MaxConsecutiveLessonsRule,
     TeacherGapRule,
     GroupGapRule,
@@ -100,17 +102,24 @@ use eduflow_constraints::rules::soft::{
 use eduflow_constraints::evaluator::ConstraintRule;
 use std::collections::{HashMap, HashSet};
 
-pub const DEFAULT_SLOT_TIMES: [(&str, &str); 7] = [
-    ("08:00", "08:45"),
-    ("08:55", "09:40"),
-    ("09:50", "10:35"),
-    ("10:50", "11:35"),
-    ("11:45", "12:30"),
-    ("12:40", "13:25"),
-    ("13:35", "14:20"),
+/// Default 4 × 80-minute pairs (starting at 08:00, 10-minute breaks).
+pub const DEFAULT_SLOT_TIMES: [(&str, &str); 4] = [
+    ("08:00", "09:20"),
+    ("09:30", "10:50"),
+    ("11:00", "12:20"),
+    ("12:30", "13:50"),
 ];
 
-pub const TOTAL_WEEK_SLOTS: i32 = 6 * DEFAULT_SLOT_TIMES.len() as i32; // 42
+pub const ALL_WEEK_DAYS: [DayOfWeek; 6] = [
+    DayOfWeek::Monday,
+    DayOfWeek::Tuesday,
+    DayOfWeek::Wednesday,
+    DayOfWeek::Thursday,
+    DayOfWeek::Friday,
+    DayOfWeek::Saturday,
+];
+
+pub const TOTAL_WEEK_SLOTS: i32 = 6 * DEFAULT_SLOT_TIMES.len() as i32; // 24 para/week
 
 pub fn rule_id_to_uz(rule_id: &str) -> &'static str {
     match rule_id {
@@ -118,9 +127,10 @@ pub fn rule_id_to_uz(rule_id: &str) -> &'static str {
         "group_overlap" => "Guruh bandligi to'qnashuvi",
         "room_overlap" => "Xona bandligi to'qnashuvi",
         "room_capacity" => "Xona sig'imi yetarli emas",
-        "teacher_availability" => "O'qituvchi bo'sh emas",
-        "group_availability" => "Guruh bo'sh emas",
+        "teacher_availability" => "O'qituvchi bu kun/parada yopilgan",
+        "group_availability" => "Bu hafta kuni/parasi yopilgan",
         "room_availability" => "Xona bo'sh emas",
+        "subject_availability" => "Bu fan ushbu kun/parada yopilgan",
         "special_room" => "Maxsus xona talab qilinadi",
         _ => "Boshqa cheklov",
     }
@@ -145,7 +155,7 @@ pub fn parse_subject_type(s: &str) -> eduflow_domain::entities::subject::Subject
     }
 }
 
-fn day_from_i32(day: i32) -> DayOfWeek {
+pub fn day_from_i32(day: i32) -> DayOfWeek {
     match day {
         0 => DayOfWeek::Monday,
         1 => DayOfWeek::Tuesday,
@@ -157,7 +167,42 @@ fn day_from_i32(day: i32) -> DayOfWeek {
     }
 }
 
-pub fn default_time_slots(inst_id: Uuid, now: chrono::DateTime<chrono::Utc>) -> Vec<eduflow_domain::entities::time_slot::TimeSlot> {
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrontendSlotTime {
+    pub start: String,
+    pub end: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockedEntitySlot {
+    pub id: String,
+    pub day: i32,
+    pub slot: i32,
+}
+
+pub fn build_time_slots(
+    inst_id: Uuid,
+    now: chrono::DateTime<chrono::Utc>,
+    custom_slots: &[FrontendSlotTime],
+) -> Vec<eduflow_domain::entities::time_slot::TimeSlot> {
+    if !custom_slots.is_empty() {
+        return custom_slots
+            .iter()
+            .enumerate()
+            .map(|(slot_num, st)| eduflow_domain::entities::time_slot::TimeSlot {
+                id: Uuid::new_v4(),
+                institution_id: inst_id,
+                slot_number: slot_num as i32,
+                start_time: st.start.clone(),
+                end_time: st.end.clone(),
+                slot_type: eduflow_domain::entities::time_slot::SlotType::Lesson,
+                label: Some(format!("{}-para", slot_num + 1)),
+                created_at: now,
+            })
+            .collect();
+    }
     DEFAULT_SLOT_TIMES
         .iter()
         .enumerate()
@@ -168,10 +213,14 @@ pub fn default_time_slots(inst_id: Uuid, now: chrono::DateTime<chrono::Utc>) -> 
             start_time: start.to_string(),
             end_time: end.to_string(),
             slot_type: eduflow_domain::entities::time_slot::SlotType::Lesson,
-            label: Some(format!("{}-soat", slot_num + 1)),
+            label: Some(format!("{}-para", slot_num + 1)),
             created_at: now,
         })
         .collect()
+}
+
+pub fn default_time_slots(inst_id: Uuid, now: chrono::DateTime<chrono::Utc>) -> Vec<eduflow_domain::entities::time_slot::TimeSlot> {
+    build_time_slots(inst_id, now, &[])
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -248,6 +297,16 @@ pub struct LiveScheduleSnapshot {
     pub subjects: Vec<FrontendSubject>,
     #[serde(default)]
     pub consecutive_subject_ids: Vec<String>,
+    #[serde(default)]
+    pub slot_times: Vec<FrontendSlotTime>,
+    #[serde(default)]
+    pub closed_days: Vec<i32>,
+    #[serde(default)]
+    pub blocked_teacher_slots: Vec<BlockedEntitySlot>,
+    #[serde(default)]
+    pub blocked_subject_slots: Vec<BlockedEntitySlot>,
+    #[serde(default)]
+    pub prefer_early_days: Option<bool>,
 }
 
 pub struct DomainSnapshot {
@@ -259,6 +318,11 @@ pub struct DomainSnapshot {
     pub rooms: Vec<eduflow_domain::entities::room::Room>,
     pub time_slots: Vec<eduflow_domain::entities::time_slot::TimeSlot>,
     pub allow_consecutive_subjects: HashSet<Uuid>,
+    pub closed_days: Vec<DayOfWeek>,
+    pub teacher_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>>,
+    pub subject_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>>,
+    pub group_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>>,
+    pub prefer_early_days: bool,
 }
 
 pub fn build_domain_from_snapshot(snapshot: &LiveScheduleSnapshot) -> DomainSnapshot {
@@ -399,8 +463,46 @@ pub fn build_domain_from_snapshot(snapshot: &LiveScheduleSnapshot) -> DomainSnap
         })
         .collect();
 
-    let time_slots = default_time_slots(inst_id, now);
+    let time_slots = build_time_slots(inst_id, now, &snapshot.slot_times);
     let slot_id_by_num: HashMap<i32, Uuid> = time_slots.iter().map(|ts| (ts.slot_number, ts.id)).collect();
+
+    let closed_days: Vec<DayOfWeek> = snapshot
+        .closed_days
+        .iter()
+        .copied()
+        .filter(|&d| (0..=5).contains(&d))
+        .map(day_from_i32)
+        .collect();
+
+    let mut teacher_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>> = HashMap::new();
+    for bs in &snapshot.blocked_teacher_slots {
+        if let (Some(&tid), Some(&sid)) = (id_map.get(&bs.id), slot_id_by_num.get(&bs.slot)) {
+            if (0..=5).contains(&bs.day) {
+                teacher_unavailable.entry(tid).or_default().push((day_from_i32(bs.day), sid));
+            }
+        }
+    }
+
+    let mut subject_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>> = HashMap::new();
+    for bs in &snapshot.blocked_subject_slots {
+        if let (Some(&sub_id), Some(&sid)) = (id_map.get(&bs.id), slot_id_by_num.get(&bs.slot)) {
+            if (0..=5).contains(&bs.day) {
+                subject_unavailable.entry(sub_id).or_default().push((day_from_i32(bs.day), sid));
+            }
+        }
+    }
+
+    let mut group_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>> = HashMap::new();
+    if !closed_days.is_empty() {
+        for g in &groups {
+            let list = group_unavailable.entry(g.id).or_default();
+            for &cd in &closed_days {
+                for ts in &time_slots {
+                    list.push((cd, ts.id));
+                }
+            }
+        }
+    }
 
     let entries: Vec<TimetableEntry> = snapshot
         .entries
@@ -442,6 +544,11 @@ pub fn build_domain_from_snapshot(snapshot: &LiveScheduleSnapshot) -> DomainSnap
         rooms,
         time_slots,
         allow_consecutive_subjects,
+        closed_days,
+        teacher_unavailable,
+        subject_unavailable,
+        group_unavailable,
+        prefer_early_days: snapshot.prefer_early_days.unwrap_or(true),
     }
 }
 
@@ -458,6 +565,16 @@ pub struct GenerateTimetableRequest {
     pub subjects: Vec<FrontendSubject>,
     #[serde(default)]
     pub consecutive_subject_ids: Vec<String>,
+    #[serde(default)]
+    pub slot_times: Vec<FrontendSlotTime>,
+    #[serde(default)]
+    pub closed_days: Vec<i32>,
+    #[serde(default)]
+    pub blocked_teacher_slots: Vec<BlockedEntitySlot>,
+    #[serde(default)]
+    pub blocked_subject_slots: Vec<BlockedEntitySlot>,
+    #[serde(default)]
+    pub prefer_early_days: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -504,17 +621,51 @@ pub async fn generate_timetable(
         });
     }
 
-    // ── Pre-flight feasibility validation across ALL groups simultaneously ──
+    // ── Pre-flight feasibility validation across ALL groups, closed days & blocked slots ──
+    let pairs_per_day: i32 = if request.slot_times.is_empty() {
+        DEFAULT_SLOT_TIMES.len() as i32
+    } else {
+        request.slot_times.len() as i32
+    };
+    let closed_day_set: HashSet<i32> = request
+        .closed_days
+        .iter()
+        .copied()
+        .filter(|&d| (0..=5).contains(&d))
+        .collect();
+    let open_days_count = 6i32 - closed_day_set.len() as i32;
+    if open_days_count <= 0 {
+        return Err(AppError::Validation("Kamida 1 ta hafta kuni ochiq bo'lishi kerak.".into()));
+    }
+    let max_week_slots = open_days_count * pairs_per_day;
+
     let group_name_by_id: HashMap<&str, &str> = request.groups.iter().map(|g| (g.id.as_str(), g.name.as_str())).collect();
     let teacher_name_by_id: HashMap<&str, &str> = request.teachers.iter().map(|t| (t.id.as_str(), t.name.as_str())).collect();
+    let subject_name_by_id: HashMap<&str, &str> = request.subjects.iter().map(|s| (s.id.as_str(), s.name.as_str())).collect();
+
+    // Count unique blocked open slots per teacher and per subject
+    let mut blocked_t_open: HashMap<&str, HashSet<(i32, i32)>> = HashMap::new();
+    for bs in &request.blocked_teacher_slots {
+        if !closed_day_set.contains(&bs.day) && (0..=5).contains(&bs.day) && bs.slot >= 0 && bs.slot < pairs_per_day {
+            blocked_t_open.entry(bs.id.as_str()).or_default().insert((bs.day, bs.slot));
+        }
+    }
+    let mut blocked_s_open: HashMap<&str, HashSet<(i32, i32)>> = HashMap::new();
+    for bs in &request.blocked_subject_slots {
+        if !closed_day_set.contains(&bs.day) && (0..=5).contains(&bs.day) && bs.slot >= 0 && bs.slot < pairs_per_day {
+            blocked_s_open.entry(bs.id.as_str()).or_default().insert((bs.day, bs.slot));
+        }
+    }
 
     let mut group_hours: HashMap<&str, i32> = HashMap::new();
     let mut teacher_hours: HashMap<&str, i32> = HashMap::new();
+    let mut group_subject_hours: HashMap<(&str, &str), i32> = HashMap::new();
     let mut total_room_slots_needed: i32 = 0;
 
     for fl in &request.lessons {
         let h = fl.weekly_hours.max(0);
         *group_hours.entry(fl.group_id.as_str()).or_insert(0) += h;
+        *group_subject_hours.entry((fl.group_id.as_str(), fl.subject_id.as_str())).or_insert(0) += h;
         for tid in &fl.teacher_ids {
             *teacher_hours.entry(tid.as_str()).or_insert(0) += h;
         }
@@ -526,21 +677,36 @@ pub async fn generate_timetable(
     }
 
     for (gid, hrs) in &group_hours {
-        if *hrs > TOTAL_WEEK_SLOTS {
+        if *hrs > max_week_slots {
             let g_name = group_name_by_id.get(gid).copied().unwrap_or(gid);
             return Err(AppError::Validation(format!(
-                "Jadval tuzish imkonsiz: \"{}\" guruhida haftalik dars soati {} ta (> {} max). Dars yuklamasini kamaytiring.",
-                g_name, hrs, TOTAL_WEEK_SLOTS
+                "Jadval tuzish imkonsiz: \"{}\" guruhida {} para bor, lekin ochiq kunlarda haftasiga max {} para mavjud ({} kun × {} para).",
+                g_name, hrs, max_week_slots, open_days_count, pairs_per_day
             )));
         }
     }
 
     for (tid, hrs) in &teacher_hours {
-        if *hrs > TOTAL_WEEK_SLOTS {
+        let blocked_cnt = blocked_t_open.get(tid).map(|s| s.len() as i32).unwrap_or(0);
+        let available = (max_week_slots - blocked_cnt).max(0);
+        if *hrs > available {
             let t_name = teacher_name_by_id.get(tid).copied().unwrap_or("O'qituvchi");
             return Err(AppError::Validation(format!(
-                "Jadval tuzish imkonsiz: \"{}\" o'qituvchisining barcha guruhlardagi jami yuklamasi {} soat (> {} max). Ba'zi guruhlarni boshqa o'qituvchiga taqsimlang.",
-                t_name, hrs, TOTAL_WEEK_SLOTS
+                "Jadval tuzish imkonsiz: \"{}\" o'qituvchisining jami yuklamasi {} para, lekin yopilgan kun/paralardan keyin faqat {} ta ochiq para qoldi.",
+                t_name, hrs, available
+            )));
+        }
+    }
+
+    for ((gid, sid), hrs) in &group_subject_hours {
+        let blocked_cnt = blocked_s_open.get(sid).map(|s| s.len() as i32).unwrap_or(0);
+        let available = (max_week_slots - blocked_cnt).max(0);
+        if *hrs > available {
+            let s_name = subject_name_by_id.get(sid).copied().unwrap_or("Fan");
+            let g_name = group_name_by_id.get(gid).copied().unwrap_or(gid);
+            return Err(AppError::Validation(format!(
+                "Jadval tuzish imkonsiz: \"{}\" fani ({}) uchun {} para kerak, lekin yopilgan kun/paralardan keyin faqat {} ta ochiq para qoldi.",
+                s_name, g_name, hrs, available
             )));
         }
     }
@@ -556,10 +722,10 @@ pub async fn generate_timetable(
             }
         }
 
-        let total_room_capacity_slots = request.rooms.len() as i32 * TOTAL_WEEK_SLOTS;
+        let total_room_capacity_slots = request.rooms.len() as i32 * max_week_slots;
         if total_room_slots_needed > total_room_capacity_slots {
             return Err(AppError::Validation(format!(
-                "Jadval tuzish imkonsiz: barcha guruhlar uchun {} soat kerak, lekin {} ta xonada haftasiga jami {} ta slot mavjud. Qo'shimcha xona qo'shing.",
+                "Jadval tuzish imkonsiz: barcha guruhlar uchun {} para kerak, lekin {} ta xonada ochiq kunlarda jami {} ta slot mavjud.",
                 total_room_slots_needed,
                 request.rooms.len(),
                 total_room_capacity_slots
@@ -712,7 +878,7 @@ pub async fn generate_timetable(
             });
         }
 
-        let time_slots = default_time_slots(inst_id, now);
+        let time_slots = build_time_slots(inst_id, now, &request.slot_times);
 
         let _ = window_clone.emit("generate-progress", "BUILDING_CONSTRAINT_MODEL");
 
@@ -725,18 +891,67 @@ pub async fn generate_timetable(
         let mut subject_map = HashMap::new();
         for s in &subjects { subject_map.insert(s.id, s.clone()); }
         let mut slot_map = HashMap::new();
-        for ts in &time_slots { slot_map.insert(ts.id, ts.clone()); }
+        let mut slot_id_by_num = HashMap::new();
+        for ts in &time_slots {
+            slot_map.insert(ts.id, ts.clone());
+            slot_id_by_num.insert(ts.slot_number, ts.id);
+        }
         let empty_unavail = HashMap::new();
+
+        let closed_days: Vec<DayOfWeek> = request
+            .closed_days
+            .iter()
+            .copied()
+            .filter(|&d| (0..=5).contains(&d))
+            .map(day_from_i32)
+            .collect();
+        let active_days: Vec<DayOfWeek> = ALL_WEEK_DAYS
+            .iter()
+            .copied()
+            .filter(|d| !closed_days.contains(d))
+            .collect();
+        let prefer_early_days = request.prefer_early_days.unwrap_or(true);
+
+        let mut teacher_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>> = HashMap::new();
+        for bs in &request.blocked_teacher_slots {
+            if let (Some(&tid), Some(&sid)) = (id_map.get(&bs.id), slot_id_by_num.get(&bs.slot)) {
+                if (0..=5).contains(&bs.day) {
+                    teacher_unavailable.entry(tid).or_default().push((day_from_i32(bs.day), sid));
+                }
+            }
+        }
+
+        let mut subject_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>> = HashMap::new();
+        for bs in &request.blocked_subject_slots {
+            if let (Some(&sub_id), Some(&sid)) = (id_map.get(&bs.id), slot_id_by_num.get(&bs.slot)) {
+                if (0..=5).contains(&bs.day) {
+                    subject_unavailable.entry(sub_id).or_default().push((day_from_i32(bs.day), sid));
+                }
+            }
+        }
+
+        let mut group_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>> = HashMap::new();
+        if !closed_days.is_empty() {
+            for g in &groups {
+                let list = group_unavailable.entry(g.id).or_default();
+                for &cd in &closed_days {
+                    for ts in &time_slots {
+                        list.push((cd, ts.id));
+                    }
+                }
+            }
+        }
 
         let hard_constraints: Vec<Box<dyn ConstraintRule>> = vec![
             Box::new(TeacherOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
             Box::new(GroupOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
             Box::new(RoomOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
             Box::new(RoomCapacityRule { lessons: lesson_map.clone(), rooms: room_map.clone(), groups: group_map.clone() }),
-            Box::new(TeacherAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail.clone() }),
-            Box::new(GroupAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail.clone() }),
-            Box::new(RoomAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail.clone() }),
+            Box::new(TeacherAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: teacher_unavailable }),
+            Box::new(GroupAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: group_unavailable }),
+            Box::new(RoomAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail }),
             Box::new(SpecialRoomRequirementRule { lessons: lesson_map.clone(), rooms: room_map.clone(), subjects: subject_map.clone() }),
+            Box::new(SubjectAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: subject_unavailable }),
         ];
 
         let allow_consecutive_subjects: HashSet<Uuid> = request
@@ -745,7 +960,7 @@ pub async fn generate_timetable(
             .filter_map(|sid| id_map.get(sid).copied())
             .collect();
 
-        let soft_constraints: Vec<Box<dyn ConstraintRule>> = vec![
+        let mut soft_constraints: Vec<Box<dyn ConstraintRule>> = vec![
             Box::new(MaxConsecutiveLessonsRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), max_consecutive: 4, weight: 1.5 }),
             Box::new(TeacherGapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), weight: 2.0 }),
             Box::new(GroupGapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), weight: 2.5 }),
@@ -753,6 +968,9 @@ pub async fn generate_timetable(
             Box::new(RoomDistributionBalanceRule { rooms: room_map.clone(), weight: 0.5 }),
             Box::new(SubjectSpreadRule { lessons: lesson_map.clone(), allow_consecutive_subjects, weight: 3.0 }),
         ];
+        if prefer_early_days {
+            soft_constraints.push(Box::new(EarlyWeekPreferenceRule { weight: 1.8 }));
+        }
 
         let ctx = SchedulerContext {
             lessons,
@@ -762,10 +980,15 @@ pub async fn generate_timetable(
             soft_constraints,
             soft_configs: vec![],
         };
+
+        let sched_opts = ScheduleOptions {
+            closed_days,
+            prefer_early_days,
+        };
         
         let _ = window_clone.emit("generate-progress", "GENERATING_CANDIDATE");
         let engine = SchedulingEngine::new();
-        let initial = engine.generate_initial_candidate(&ctx).map_err(|e| {
+        let initial = engine.generate_initial_candidate_with_options(&ctx, &sched_opts).map_err(|e| {
             let _ = window_clone.emit("generate-progress", "UNFEASIBLE");
             let msg = match e {
                 eduflow_domain::errors::DomainError::Unfeasible {
@@ -809,7 +1032,7 @@ pub async fn generate_timetable(
         
         let _ = window_clone.emit("generate-progress", "OPTIMIZING");
         let optimizer = Optimizer::new(seed);
-        let (best, best_score) = optimizer.optimize(initial, &ctx, 600);
+        let (best, best_score) = optimizer.optimize_with_options(initial, &ctx, 600, &active_days);
         
         let _ = window_clone.emit("generate-progress", "FINAL_VALIDATION");
         let _ = window_clone.emit("generate-progress", "SAVING");

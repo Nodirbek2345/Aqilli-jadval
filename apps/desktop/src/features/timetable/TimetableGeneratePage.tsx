@@ -14,8 +14,16 @@ import {
 import { useDataStore } from '../../stores/useDataStore';
 import { useNavigate } from 'react-router-dom';
 import { useTerminology } from '../../hooks/useTerminology';
-
-const MAX_WEEK_SLOTS = 42;
+import {
+  SCHEDULE_DAY_LABELS,
+  SCHEDULE_DAY_SHORT,
+  collectBlockedSubjectSlots,
+  collectBlockedTeacherSlots,
+  countOpenSlotsForEntity,
+  getMaxWeekSlots,
+  getNormalizedPairSlots,
+  getOpenDayIndices,
+} from '../../lib/scheduleConfig';
 
 const STEPS = [
   "Ma'lumotlar tahlil qilinmoqda...",
@@ -36,6 +44,15 @@ export function TimetableGeneratePage() {
     rooms,
     lessons,
     constraints,
+    pairSlots,
+    closedDays,
+    preferEarlyDays,
+    blockedTeacherDays,
+    blockedTeacherPairs,
+    blockedSubjectDays,
+    blockedSubjectPairs,
+    toggleClosedDay,
+    setPreferEarlyDays,
     copyGroupLessons,
     setTimetable,
     setTimetableId,
@@ -47,6 +64,15 @@ export function TimetableGeneratePage() {
       rooms: s.rooms,
       lessons: s.lessons,
       constraints: s.constraints,
+      pairSlots: s.pairSlots,
+      closedDays: s.closedDays,
+      preferEarlyDays: s.preferEarlyDays,
+      blockedTeacherDays: s.blockedTeacherDays,
+      blockedTeacherPairs: s.blockedTeacherPairs,
+      blockedSubjectDays: s.blockedSubjectDays,
+      blockedSubjectPairs: s.blockedSubjectPairs,
+      toggleClosedDay: s.toggleClosedDay,
+      setPreferEarlyDays: s.setPreferEarlyDays,
       copyGroupLessons: s.copyGroupLessons,
       setTimetable: s.setTimetable,
       setTimetableId: s.setTimetableId,
@@ -54,6 +80,10 @@ export function TimetableGeneratePage() {
   );
   const { t } = useTerminology();
   const navigate = useNavigate();
+  const activePairSlots = useMemo(() => getNormalizedPairSlots(pairSlots), [pairSlots]);
+  const pairCount = activePairSlots.length;
+  const openDaysCount = useMemo(() => getOpenDayIndices(closedDays).length, [closedDays]);
+  const maxWeekSlots = useMemo(() => getMaxWeekSlots(closedDays, pairCount), [closedDays, pairCount]);
 
   const [generating, setGenerating] = useState(false);
   const [currentStep, setCurrentStep] = useState(0);
@@ -104,17 +134,52 @@ export function TimetableGeneratePage() {
     }
 
     const blockers: string[] = [];
+    if (openDaysCount === 0) {
+      blockers.push("Kamida 1 ta hafta kuni ochiq bo'lishi kerak.");
+    }
+    const groupSubjectHours = new Map<string, number>();
+    for (const l of lessons) {
+      const k = `${l.groupId}|${l.subjectId}`;
+      groupSubjectHours.set(k, (groupSubjectHours.get(k) || 0) + l.weeklyHours);
+    }
+
     for (const g of groups) {
       const h = groupHours.get(g.id) || 0;
-      if (h > MAX_WEEK_SLOTS) {
-        blockers.push(`"${g.name}" guruhida ${h} soat bor (haftasiga max ${MAX_WEEK_SLOTS} slot).`);
+      if (h > maxWeekSlots) {
+        blockers.push(
+          `"${g.name}" guruhida ${h} para bor (${openDaysCount} ochiq kun × ${pairCount} para = max ${maxWeekSlots} para).`
+        );
       }
     }
     for (const x of teachers) {
       const h = teacherHours.get(x.id) || 0;
-      if (h > MAX_WEEK_SLOTS) {
+      const openSlots = countOpenSlotsForEntity({
+        entityId: x.id,
+        blockedDays: blockedTeacherDays,
+        blockedPairs: blockedTeacherPairs,
+        closedDays,
+        pairCount,
+      });
+      if (h > openSlots) {
         blockers.push(
-          `"${x.name}" o'qituvchisining jami yuklamasi ${h} soat (> ${MAX_WEEK_SLOTS} max)! Ba'zi guruhlarni boshqa o'qituvchiga taqsimlang.`
+          `"${x.name}" o'qituvchisining jami yuklamasi ${h} para, lekin ochiq joy: ${openSlots} para! Ba'zi guruhlarni boshqa o'qituvchiga taqsimlang yoki yopiq kun/parani oching.`
+        );
+      }
+    }
+    for (const [k, h] of groupSubjectHours) {
+      const [gid, sid] = k.split('|');
+      const openSlots = countOpenSlotsForEntity({
+        entityId: sid,
+        blockedDays: blockedSubjectDays,
+        blockedPairs: blockedSubjectPairs,
+        closedDays,
+        pairCount,
+      });
+      if (h > openSlots) {
+        const sName = subjects.find((s) => s.id === sid)?.name || 'Fan';
+        const gName = groups.find((g) => g.id === gid)?.name || 'Guruh';
+        blockers.push(
+          `"${gName}" uchun "${sName}" fani ${h} para, lekin ochiq joy: ${openSlots} para!`
         );
       }
     }
@@ -127,10 +192,10 @@ export function TimetableGeneratePage() {
           );
         }
       }
-      const totalRoomCap = rooms.length * MAX_WEEK_SLOTS;
+      const totalRoomCap = rooms.length * maxWeekSlots;
       if (totalRoomSlotsNeeded > totalRoomCap) {
         blockers.push(
-          `Jami ${totalRoomSlotsNeeded} soat kerak, lekin ${rooms.length} ta xonada max ${totalRoomCap} slot mavjud.`
+          `Jami ${totalRoomSlotsNeeded} para kerak, lekin ${rooms.length} ta xonada max ${totalRoomCap} para mavjud.`
         );
       }
     }
@@ -143,7 +208,21 @@ export function TimetableGeneratePage() {
       blockers,
       totalRoomSlotsNeeded,
     };
-  }, [groups, lessons, teachers, rooms]);
+  }, [
+    groups,
+    lessons,
+    teachers,
+    rooms,
+    subjects,
+    closedDays,
+    pairCount,
+    openDaysCount,
+    maxWeekSlots,
+    blockedTeacherDays,
+    blockedTeacherPairs,
+    blockedSubjectDays,
+    blockedSubjectPairs,
+  ]);
 
   const isReady =
     teachers.length > 0 &&
@@ -235,6 +314,20 @@ export function TimetableGeneratePage() {
           consecutiveSubjectIds: constraints
             .filter((c) => c.isActive && c.type === 'consecutive_lessons' && c.params?.subjectId)
             .map((c) => c.params.subjectId),
+          slotTimes: activePairSlots,
+          closedDays,
+          blockedTeacherSlots: collectBlockedTeacherSlots({
+            blockedTeacherDays,
+            blockedTeacherPairs,
+            constraints,
+            pairCount,
+          }),
+          blockedSubjectSlots: collectBlockedSubjectSlots({
+            blockedSubjectDays,
+            blockedSubjectPairs,
+            pairCount,
+          }),
+          preferEarlyDays,
         },
       });
 
@@ -304,19 +397,57 @@ export function TimetableGeneratePage() {
               <StatusItem label={t('subjects')} count={subjects.length} />
               <StatusItem label={t('rooms')} count={rooms.length} forceReady />
               <StatusItem label={t('lessons')} count={lessons.length} />
-              <StatusItem label="Soatlar" count={readiness.totalRoomSlotsNeeded} forceReady />
+              <StatusItem label="Paralar" count={readiness.totalRoomSlotsNeeded} forceReady />
+            </div>
+
+            {/* Quick Weekday Lock & Early Week Preference */}
+            <div className="text-left bg-indigo-50/60 dark:bg-indigo-900/15 rounded-xl p-3.5 border border-indigo-200/80 dark:border-indigo-900/50 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Hafta rejimi: kuniga {pairCount} para (80 daqiqa) · {openDaysCount} ochiq kun · max {maxWeekSlots} para
+                </div>
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={preferEarlyDays}
+                    onChange={(e) => setPreferEarlyDays(e.target.checked)}
+                    className="rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  Dastlabki kunlarga joylash (Du→Ju)
+                </label>
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                {SCHEDULE_DAY_LABELS.map((label, dayIdx) => {
+                  const isClosed = closedDays.includes(dayIdx);
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => toggleClosedDay(dayIdx)}
+                      title={`${label} — ${isClosed ? 'ochish' : 'yopish'}`}
+                      className={`px-2 py-1.5 rounded-lg text-[11px] font-bold border transition-colors ${
+                        isClosed
+                          ? 'bg-rose-100 border-rose-300 text-rose-700 dark:bg-rose-900/30 dark:border-rose-800 dark:text-rose-300'
+                          : 'bg-white dark:bg-slate-800 border-emerald-300 text-emerald-700 dark:border-emerald-800 dark:text-emerald-300'
+                      }`}
+                    >
+                      {SCHEDULE_DAY_SHORT[dayIdx]} {isClosed ? '(Yopiq)' : '✓'}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Per-group coverage pills */}
             {groups.length > 0 && (
               <div className="text-left bg-slate-50 dark:bg-slate-800/40 rounded-xl p-3 border border-slate-200/70 dark:border-slate-700/70">
                 <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2">
-                  Guruhlar bo&apos;yicha dars soatlari:
+                  Guruhlar bo&apos;yicha haftalik paralar:
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {groups.map((g) => {
                     const hrs = readiness.groupHours.get(g.id) || 0;
-                    const over = hrs > MAX_WEEK_SLOTS;
+                    const over = hrs > maxWeekSlots;
                     return (
                       <span
                         key={g.id}
@@ -328,7 +459,7 @@ export function TimetableGeneratePage() {
                               : 'bg-green-100 text-green-800 border-green-300 dark:bg-green-900/30 dark:text-green-300'
                         }`}
                       >
-                        {g.name}: {hrs}s {hrs === 0 ? '!' : over ? '✕' : '✓'}
+                        {g.name}: {hrs}p {hrs === 0 ? '!' : over ? '✕' : '✓'}
                       </span>
                     );
                   })}
@@ -458,7 +589,7 @@ export function TimetableGeneratePage() {
                 <p className="text-lg font-bold text-green-600 mb-1">Jadval muvaffaqiyatli yaratildi!</p>
                 {genSummary && (
                   <p className="text-xs text-slate-500 mb-4">
-                    {genSummary.groupsCovered} ta guruh · {genSummary.entries} ta dars soati · Kritik to&apos;qnashuv:{' '}
+                    {genSummary.groupsCovered} ta guruh · {genSummary.entries} ta para · Kritik to&apos;qnashuv:{' '}
                     <strong>{genSummary.hardConflicts}</strong> · Yumshoq ogohlantirish: {genSummary.softViolations}
                   </p>
                 )}

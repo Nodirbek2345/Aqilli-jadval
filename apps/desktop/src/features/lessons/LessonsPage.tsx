@@ -3,8 +3,11 @@ import { Trash2, Plus, Copy, Edit2, AlertTriangle, CheckCircle2, X, Users } from
 import { useDataStore, type Lesson } from '../../stores/useDataStore';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-
-const MAX_WEEK_SLOTS = 42; // 6 kun × 7 soat
+import {
+  countOpenSlotsForEntity,
+  getMaxWeekSlots,
+  getNormalizedPairSlots,
+} from '../../lib/scheduleConfig';
 
 export function LessonsPage() {
   const {
@@ -12,12 +15,18 @@ export function LessonsPage() {
     teachers,
     groups,
     subjects,
+    pairSlots,
+    closedDays,
+    blockedTeacherDays,
+    blockedTeacherPairs,
     addLessonsBulk,
     updateLesson,
     copyGroupLessons,
     deleteLesson,
     clearLessons,
   } = useDataStore();
+  const pairCount = getNormalizedPairSlots(pairSlots).length;
+  const maxWeekSlots = getMaxWeekSlots(closedDays, pairCount);
 
   const [showModal, setShowModal] = useState(false);
   const [editingLesson, setEditingLesson] = useState<Lesson | null>(null);
@@ -94,15 +103,22 @@ export function LessonsPage() {
         loads.set(tid, (loads.get(tid) || 0) + l.weeklyHours);
       }
     }
-    const critical: { name: string; hours: number }[] = [];
+    const critical: { name: string; hours: number; openSlots: number }[] = [];
     const soft: { name: string; hours: number; max: number }[] = [];
     for (const t of teachers) {
       const h = loads.get(t.id) || 0;
-      if (h > MAX_WEEK_SLOTS) critical.push({ name: t.name, hours: h });
+      const openSlots = countOpenSlotsForEntity({
+        entityId: t.id,
+        blockedDays: blockedTeacherDays,
+        blockedPairs: blockedTeacherPairs,
+        closedDays,
+        pairCount,
+      });
+      if (h > openSlots) critical.push({ name: t.name, hours: h, openSlots });
       else if (h > t.maxHoursPerWeek) soft.push({ name: t.name, hours: h, max: t.maxHoursPerWeek });
     }
     return { critical, soft };
-  }, [lessons, teachers]);
+  }, [lessons, teachers, blockedTeacherDays, blockedTeacherPairs, closedDays, pairCount]);
 
   const filteredLessons = useMemo(() => {
     if (filterGroupId === 'ALL') return lessons;
@@ -292,7 +308,7 @@ export function LessonsPage() {
         <div>
           <h2 className="text-2xl font-bold">Darslar (Yuklamalar)</h2>
           <p className="text-xs text-muted-foreground mt-0.5">
-            {lessons.length} ta dars · {totalWeeklyHours} soat/hafta · {filledGroups.length}/{groups.length} guruhda dars bor
+            {lessons.length} ta dars · {totalWeeklyHours} para/hafta · {filledGroups.length}/{groups.length} guruhda dars bor · limit: {maxWeekSlots} para/hafta
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -394,12 +410,12 @@ export function LessonsPage() {
           <div className="space-y-0.5">
             {teacherLoadWarnings.critical.map((w) => (
               <div key={w.name}>
-                <strong>{w.name}</strong>: jami <strong>{w.hours} soat/hafta</strong> (haftada max {MAX_WEEK_SLOTS} slot! Jadval tuzib bo&apos;lmaydi — ba&apos;zi guruhlarga boshqa o&apos;qituvchi qo&apos;ying).
+                <strong>{w.name}</strong>: jami <strong>{w.hours} para/hafta</strong> (ochiq joy: {w.openSlots} para! Jadval tuzib bo&apos;lmaydi — ba&apos;zi guruhlarga boshqa o&apos;qituvchi qo&apos;ying yoki yopiq kun/paralarni oching).
               </div>
             ))}
             {teacherLoadWarnings.soft.map((w) => (
               <div key={w.name}>
-                <strong>{w.name}</strong>: jami <strong>{w.hours} soat/hafta</strong> (belgilangan limit: {w.max} soat).
+                <strong>{w.name}</strong>: jami <strong>{w.hours} para/hafta</strong> (belgilangan limit: {w.max} para).
               </div>
             ))}
           </div>
@@ -444,7 +460,7 @@ export function LessonsPage() {
                         : 'bg-muted text-muted-foreground'
                   }`}
                 >
-                  {st.hours}s
+                  {st.hours}p
                 </span>
               </button>
             );
@@ -486,7 +502,7 @@ export function LessonsPage() {
                 <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Fan</th>
                 <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">O&apos;qituvchi(lar)</th>
                 <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Guruh</th>
-                <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Haftalik soat</th>
+                <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Haftalik para</th>
                 <th className="text-right px-4 py-3 text-sm font-medium text-muted-foreground">Amallar</th>
               </tr>
             </thead>
@@ -548,7 +564,7 @@ export function LessonsPage() {
               Fan *
               {selectedSubject && (
                 <span className="ml-2 text-xs font-normal text-muted-foreground">
-                  (standart: {selectedSubject.weeklyHours} soat/hafta)
+                  (standart: {selectedSubject.weeklyHours} para/hafta)
                 </span>
               )}
             </label>
@@ -683,7 +699,7 @@ export function LessonsPage() {
           )}
 
           <div>
-            <label className="block text-sm font-medium mb-1">Haftalik soat (har bir guruhga)</label>
+            <label className="block text-sm font-medium mb-1">Haftalik para (har bir guruhga)</label>
             <input
               type="number"
               value={form.weeklyHours}
@@ -735,7 +751,7 @@ export function LessonsPage() {
                 const st = groupStats.get(g.id) || { count: 0, hours: 0 };
                 return (
                   <option key={g.id} value={g.id}>
-                    {g.name} ({st.count} ta dars, {st.hours} soat)
+                    {g.name} ({st.count} ta dars, {st.hours} para)
                   </option>
                 );
               })}

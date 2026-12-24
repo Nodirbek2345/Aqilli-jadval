@@ -52,6 +52,14 @@ fn mask_gaps(mask: u64) -> usize {
     (last - first + 1) - count
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ScheduleOptions {
+    /// Weekdays that are globally closed (no lessons may be placed on them).
+    pub closed_days: Vec<DayOfWeek>,
+    /// When true, strongly pack lessons into the earliest open days (Monday -> Saturday).
+    pub prefer_early_days: bool,
+}
+
 pub struct SchedulerContext {
     pub lessons: Vec<Lesson>,
     pub rooms: Vec<Room>,
@@ -75,11 +83,40 @@ impl SchedulingEngine {
     }
 
     /// Generates an initial conflict-free candidate timetable deterministically
-    /// using constraint-aware MRV ordering, balanced/compact soft-cost ranking,
-    /// SplitTeaching co-scheduling, and bounded deterministic multi-start restarts.
+    /// using default options (all 6 days open, balanced daily spread).
     pub fn generate_initial_candidate(&self, ctx: &SchedulerContext) -> Result<Vec<TimetableEntry>, DomainError> {
+        self.generate_initial_candidate_with_options(ctx, &ScheduleOptions::default())
+    }
+
+    /// Generates an initial conflict-free candidate timetable respecting closed weekdays
+    /// and optional early-week packing (Monday -> Saturday first).
+    pub fn generate_initial_candidate_with_options(
+        &self,
+        ctx: &SchedulerContext,
+        opts: &ScheduleOptions,
+    ) -> Result<Vec<TimetableEntry>, DomainError> {
         if ctx.lessons.is_empty() {
             return Ok(Vec::new());
+        }
+
+        let active_days: Vec<usize> = (0..SCHEDULE_DAYS.len())
+            .filter(|&d_idx| !opts.closed_days.contains(&SCHEDULE_DAYS[d_idx]))
+            .collect();
+
+        if active_days.is_empty() {
+            let first = &ctx.lessons[0];
+            return Err(DomainError::Unfeasible {
+                reason: "All weekdays are closed. Open at least one day.".to_string(),
+                exhausted_domain: true,
+                rejected_candidate_count: 0,
+                rejections_by_rule: Box::new(HashMap::new()),
+                blocking_constraints: vec!["closed_days".to_string()],
+                affected_lessons: vec![first.id],
+                affected_teachers: first.teacher_ids.clone(),
+                affected_groups: vec![first.group_id],
+                affected_rooms: vec![],
+                suggested_relaxations: vec!["Open at least one weekday.".to_string()],
+            });
         }
 
         // Sort time slots chronologically by slot_number for compact morning placement.
@@ -169,9 +206,21 @@ impl SchedulingEngine {
                 });
             }
 
-            let day_rotation = attempt % SCHEDULE_DAYS.len();
+            let day_rotation = if opts.prefer_early_days {
+                0
+            } else {
+                attempt % active_days.len()
+            };
 
-            match self.try_build_schedule(ctx, &order, &sorted_slots, day_rotation, total_units) {
+            match self.try_build_schedule(
+                ctx,
+                &order,
+                &sorted_slots,
+                &active_days,
+                opts.prefer_early_days,
+                day_rotation,
+                total_units,
+            ) {
                 Ok(entries) => return Ok(entries),
                 Err((placed_count, err)) => {
                     let replace = match &best_error {
@@ -188,11 +237,14 @@ impl SchedulingEngine {
         Err(best_error.expect("at least one attempt ran").1)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn try_build_schedule(
         &self,
         ctx: &SchedulerContext,
         order: &[(usize, &Lesson)],
         sorted_slots: &[&TimeSlot],
+        active_days: &[usize],
+        prefer_early_days: bool,
         day_rotation: usize,
         total_units: usize,
     ) -> Result<Vec<TimetableEntry>, (usize, DomainError)> {
@@ -236,7 +288,7 @@ impl SchedulingEngine {
             let group_rot = (lesson.group_id.as_bytes()[0] as usize + day_rotation) % SCHEDULE_DAYS.len();
 
             candidates.clear();
-            for (d_idx, _) in SCHEDULE_DAYS.iter().enumerate() {
+            for &d_idx in active_days {
                 let g_mask = g_masks[d_idx];
                 let g_cnt = g_counts[d_idx];
                 let same_subj_cnt = gs_counts[d_idx];
@@ -276,8 +328,16 @@ impl SchedulingEngine {
                     } else {
                         // Strongly spread repeated hours of the same subject across different days.
                         cost += (same_subj_cnt as f64) * 1000.0;
-                        // Balance daily hours per group (e.g. 18h/6d -> 3 lessons/day).
-                        cost += (g_cnt as f64) * 28.0;
+                        if prefer_early_days {
+                            // Strongly pack lessons onto earlier open weekdays (Dushanba -> Shanba),
+                            // filling up to pairs_per_day before spilling into later days.
+                            cost += (d_idx as f64) * 65.0;
+                            // Mild within-day balance tie-break
+                            cost += (g_cnt as f64) * 2.0;
+                        } else {
+                            // Balance daily hours per group evenly across open days.
+                            cost += (g_cnt as f64) * 28.0;
+                        }
                         // Penalize internal group gaps (fortochka) strongly so days stay compact.
                         let new_g_gaps = mask_gaps(g_mask | s_bit);
                         if new_g_gaps > cur_g_gaps {
@@ -300,11 +360,13 @@ impl SchedulingEngine {
                     cost += (t_gap_inc as f64) * 14.0;
                     cost += (t_day_load as f64) * 0.6;
 
-                    // Compact morning placement: prefer 1-soat, 2-soat, 3-soat over late hours.
+                    // Compact morning placement: prefer 1-para, 2-para, 3-para... over late pairs.
                     cost += (slot.slot_number.max(0) as f64) * 4.0 + (s_pos as f64) * 0.1;
 
-                    // Deterministic tie-breaker across days.
-                    cost += (((d_idx + group_rot) % SCHEDULE_DAYS.len()) as f64) * 0.05;
+                    // Deterministic tie-breaker across days (disabled when preferring earliest days).
+                    if !prefer_early_days {
+                        cost += (((d_idx + group_rot) % SCHEDULE_DAYS.len()) as f64) * 0.05;
+                    }
 
                     candidates.push((cost, d_idx, s_pos));
                 }
@@ -446,8 +508,8 @@ impl SchedulingEngine {
         }
 
         // Post-construction compaction: eliminate internal group gaps (e.g. [0, 2, 3] -> [0, 1, 2])
-        // strictly preserving all hard constraints and avoiding new same-day duplicate subjects.
-        Self::compact_group_gaps(ctx, &mut timetable, sorted_slots);
+        // strictly preserving all hard constraints, closed days, and avoiding new same-day duplicate subjects.
+        Self::compact_group_gaps(ctx, &mut timetable, sorted_slots, active_days, prefer_early_days);
 
         Ok(timetable)
     }
@@ -456,6 +518,8 @@ impl SchedulingEngine {
         ctx: &SchedulerContext,
         timetable: &mut [TimetableEntry],
         sorted_slots: &[&TimeSlot],
+        active_days: &[usize],
+        prefer_early_days: bool,
     ) {
         if timetable.is_empty() || sorted_slots.is_empty() || ctx.rooms.is_empty() {
             return;
@@ -509,8 +573,8 @@ impl SchedulingEngine {
                 // then try other days if still gapped.
                 let mut moved = false;
                 let mut try_days = vec![cur_day];
-                for d in 0..SCHEDULE_DAYS.len() {
-                    if d != cur_day {
+                for &d in active_days {
+                    if d != cur_day && (!prefer_early_days || d < cur_day) {
                         try_days.push(d);
                     }
                 }

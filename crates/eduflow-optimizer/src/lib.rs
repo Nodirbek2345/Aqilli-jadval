@@ -43,7 +43,17 @@ impl Optimizer {
     }
 
     pub fn optimize(&self, initial: Vec<TimetableEntry>, ctx: &SchedulerContext, iterations: usize) -> (Vec<TimetableEntry>, OptimizationResult) {
-        if initial.is_empty() || iterations == 0 || (ctx.rooms.is_empty() && ctx.time_slots.is_empty()) {
+        self.optimize_with_options(initial, ctx, iterations, &SCHEDULE_DAYS)
+    }
+
+    pub fn optimize_with_options(
+        &self,
+        initial: Vec<TimetableEntry>,
+        ctx: &SchedulerContext,
+        iterations: usize,
+        active_days: &[DayOfWeek],
+    ) -> (Vec<TimetableEntry>, OptimizationResult) {
+        if initial.is_empty() || iterations == 0 || (ctx.rooms.is_empty() && ctx.time_slots.is_empty()) || active_days.is_empty() {
             let score = self.calculate_score(&initial, ctx);
             return (initial, score);
         }
@@ -100,7 +110,7 @@ impl Optimizer {
                 1 if has_slots => {
                     let idx = rng.gen_range(0..len);
                     let saved = (current[idx].room_id, current[idx].day_of_week, current[idx].slot_id);
-                    current[idx].day_of_week = SCHEDULE_DAYS[rng.gen_range(0..SCHEDULE_DAYS.len())];
+                    current[idx].day_of_week = active_days[rng.gen_range(0..active_days.len())];
                     current[idx].slot_id = ctx.time_slots[rng.gen_range(0..ctx.time_slots.len())].id;
                     (idx, None, saved, None)
                 }
@@ -112,7 +122,7 @@ impl Optimizer {
                         current[idx].room_id = ctx.rooms[rng.gen_range(0..ctx.rooms.len())].id;
                     }
                     if has_slots {
-                        current[idx].day_of_week = SCHEDULE_DAYS[rng.gen_range(0..SCHEDULE_DAYS.len())];
+                        current[idx].day_of_week = active_days[rng.gen_range(0..active_days.len())];
                         current[idx].slot_id = ctx.time_slots[rng.gen_range(0..ctx.time_slots.len())].id;
                     }
                     (idx, None, saved, None)

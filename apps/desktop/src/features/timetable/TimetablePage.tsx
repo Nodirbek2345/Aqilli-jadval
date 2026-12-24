@@ -12,12 +12,37 @@ import { useTerminology } from '../../hooks/useTerminology';
 import { analyzeTimetableConflicts } from '../../lib/conflictResolver';
 import { buildScheduleSnapshot } from '../../lib/scheduleSnapshot';
 import { buildScheduleDoc } from '../../lib/scheduleDoc';
+import {
+  collectBlockedSubjectSlots,
+  collectBlockedTeacherSlots,
+  getNormalizedPairSlots,
+  getSlotLabels,
+} from '../../lib/scheduleConfig';
 
 const DAYS = ['Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba'];
-const SLOTS = ['1-soat\n8:00-8:45', '2-soat\n8:55-9:40', '3-soat\n9:50-10:35', '4-soat\n10:50-11:35', '5-soat\n11:45-12:30', '6-soat\n12:40-13:25', '7-soat\n13:35-14:20'];
 
 export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | 'daily' | 'group' | 'teacher' | 'room' }) {
-  const { lessons, timetable, timetableId, rooms, subjects, teachers, groups, constraints, exportHeader, institutionType, clearTimetable, institutionName } = useDataStore(
+  const {
+    lessons,
+    timetable,
+    timetableId,
+    rooms,
+    subjects,
+    teachers,
+    groups,
+    constraints,
+    exportHeader,
+    institutionType,
+    pairSlots,
+    closedDays,
+    preferEarlyDays,
+    blockedTeacherDays,
+    blockedTeacherPairs,
+    blockedSubjectDays,
+    blockedSubjectPairs,
+    clearTimetable,
+    institutionName,
+  } = useDataStore(
     useShallow((s) => ({
       lessons: s.lessons,
       timetable: s.timetable,
@@ -29,10 +54,38 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
       constraints: s.constraints,
       exportHeader: s.exportHeader,
       institutionType: s.institutionType,
+      pairSlots: s.pairSlots,
+      closedDays: s.closedDays,
+      preferEarlyDays: s.preferEarlyDays,
+      blockedTeacherDays: s.blockedTeacherDays,
+      blockedTeacherPairs: s.blockedTeacherPairs,
+      blockedSubjectDays: s.blockedSubjectDays,
+      blockedSubjectPairs: s.blockedSubjectPairs,
       clearTimetable: s.clearTimetable,
       institutionName: s.institutionName,
     }))
   );
+  const SLOTS = useMemo(() => getSlotLabels(pairSlots), [pairSlots]);
+  const closedDaySet = useMemo(() => new Set(closedDays), [closedDays]);
+  const scheduleOpts = useMemo(() => {
+    const pairCount = getNormalizedPairSlots(pairSlots).length;
+    return {
+      pairCount,
+      closedDays,
+      preferEarlyDays,
+      blockedTeacherSlots: collectBlockedTeacherSlots({
+        blockedTeacherDays,
+        blockedTeacherPairs,
+        constraints,
+        pairCount,
+      }),
+      blockedSubjectSlots: collectBlockedSubjectSlots({
+        blockedSubjectDays,
+        blockedSubjectPairs,
+        pairCount,
+      }),
+    };
+  }, [pairSlots, closedDays, preferEarlyDays, blockedTeacherDays, blockedTeacherPairs, blockedSubjectDays, blockedSubjectPairs, constraints]);
   const { t } = useTerminology();
   const [exporting, setExporting] = useState(false);
   const [exportDropdownOpen, setExportDropdownOpen] = useState(false);
@@ -106,8 +159,8 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
   }, [timetable]);
 
   const conflictAnalysis = useMemo(
-    () => analyzeTimetableConflicts(timetable, lessons, teachers, groups, rooms, subjects, constraints),
-    [timetable, lessons, teachers, groups, rooms, subjects, constraints]
+    () => analyzeTimetableConflicts(timetable, lessons, teachers, groups, rooms, subjects, constraints, scheduleOpts),
+    [timetable, lessons, teachers, groups, rooms, subjects, constraints, scheduleOpts]
   );
 
   const emptyGroupNames = useMemo(() => {
@@ -183,6 +236,13 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
             rooms,
             subjects,
             constraints,
+            pairSlots,
+            closedDays,
+            preferEarlyDays,
+            blockedTeacherDays,
+            blockedTeacherPairs,
+            blockedSubjectDays,
+            blockedSubjectPairs,
           });
           await invoke('export_excel', { id: timetableId || null, path, snapshot });
           alert("Excel fayl muvaffaqiyatli saqlandi! (Umumiy jadval + O'qituvchilar + har bir guruh alohida varaqda)");
@@ -543,9 +603,17 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                         <th className="border p-3 bg-slate-100 dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-300 sticky left-0 z-20 min-w-[120px]">
                           Sinf / Guruh
                         </th>
-                        {DAYS.map((day) => (
-                          <th key={day} colSpan={SLOTS.length} className="border p-3 bg-brand-50 dark:bg-brand-900/30 font-bold text-brand-800 dark:text-brand-200 text-center">
-                            {day}
+                        {DAYS.map((day, dIdx) => (
+                          <th
+                            key={day}
+                            colSpan={SLOTS.length}
+                            className={`border p-3 font-bold text-center ${
+                              closedDaySet.has(dIdx)
+                                ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 line-through'
+                                : 'bg-brand-50 dark:bg-brand-900/30 text-brand-800 dark:text-brand-200'
+                            }`}
+                          >
+                            {day}{closedDaySet.has(dIdx) ? ' (Yopiq)' : ''}
                           </th>
                         ))}
                       </tr>
@@ -587,12 +655,14 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                               return (
                                 <td
                                   key={`${dIndex}-${sIndex}`}
-                                  title={tooltip || `${group.name} — ${DAYS[dIndex]}, ${sIndex + 1}-soat (tahrirlash uchun bosing)`}
+                                  title={tooltip || `${group.name} — ${DAYS[dIndex]}, ${sIndex + 1}-para${closedDaySet.has(dIndex) ? ' (Yopiq)' : ' (tahrirlash uchun bosing)'}`}
                                   onClick={() => navigate(`/timetable/editor?group=${group.id}&day=${dIndex}&slot=${sIndex}`)}
                                   className={`border p-0.5 h-12 text-center relative group/cell cursor-pointer transition-colors ${
                                     hasConflict
                                       ? 'bg-red-50 dark:bg-red-900/30 ring-2 ring-inset ring-red-500'
-                                      : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                                      : closedDaySet.has(dIndex)
+                                        ? 'bg-slate-100/90 dark:bg-slate-800/70'
+                                        : 'hover:bg-slate-100 dark:hover:bg-slate-800'
                                   }`}
                                 >
                                   {cellEntries.length > 0 && (
@@ -672,9 +742,16 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                       <th className="border p-4 bg-slate-100 dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-300 w-32 shadow-sm rounded-tl-lg">
                         Vaqt
                       </th>
-                      {DAYS.map((day) => (
-                        <th key={day} className="border p-4 bg-slate-50 dark:bg-slate-800/50 font-bold text-slate-700 dark:text-slate-200 w-[15%]">
-                          {day}
+                      {DAYS.map((day, dIdx) => (
+                        <th
+                          key={day}
+                          className={`border p-4 font-bold w-[15%] ${
+                            closedDaySet.has(dIdx)
+                              ? 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                              : 'bg-slate-50 dark:bg-slate-800/50 text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          {day}{closedDaySet.has(dIdx) ? ' (Yopiq)' : ''}
                         </th>
                       ))}
                     </tr>
@@ -690,8 +767,19 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                           const cellEntries = getEntries(dayIndex, slotIndex);
                           
                           return (
-                            <td key={`${dayIndex}-${slotIndex}`} className="border p-2 h-[100px] align-top">
-                              {renderCellContent(cellEntries)}
+                            <td
+                              key={`${dayIndex}-${slotIndex}`}
+                              className={`border p-2 h-[100px] align-top ${
+                                closedDaySet.has(dayIndex) ? 'bg-slate-100/80 dark:bg-slate-800/60' : ''
+                              }`}
+                            >
+                              {cellEntries.length === 0 && closedDaySet.has(dayIndex) ? (
+                                <div className="w-full h-full flex items-center justify-center text-[10px] font-semibold text-slate-400">
+                                  Yopiq
+                                </div>
+                              ) : (
+                                renderCellContent(cellEntries)
+                              )}
                             </td>
                           );
                         })}

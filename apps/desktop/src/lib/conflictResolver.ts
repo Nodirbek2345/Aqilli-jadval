@@ -7,6 +7,7 @@ import type {
   Teacher,
   TimetableEntry,
 } from '../stores/useDataStore';
+import { DEFAULT_PAIRS_PER_DAY, type BlockedEntitySlot } from './scheduleConfig';
 
 export const SCHEDULE_DAYS = [
   'Dushanba',
@@ -17,13 +18,24 @@ export const SCHEDULE_DAYS = [
   'Shanba',
 ] as const;
 
-export const SLOTS_PER_DAY = 7;
+export const SLOTS_PER_DAY = DEFAULT_PAIRS_PER_DAY;
+
+export interface ScheduleRuleOptions {
+  pairCount?: number;
+  closedDays?: number[];
+  blockedTeacherSlots?: BlockedEntitySlot[];
+  blockedSubjectSlots?: BlockedEntitySlot[];
+  preferEarlyDays?: boolean;
+}
 
 export type HardConflictKind =
   | 'teacher_overlap'
   | 'room_overlap'
   | 'group_overlap'
-  | 'room_capacity';
+  | 'room_capacity'
+  | 'closed_day'
+  | 'teacher_unavailable'
+  | 'subject_unavailable';
 
 export type SoftConflictKind =
   | 'teacher_gap'
@@ -136,7 +148,8 @@ export function analyzeTimetableConflicts(
   groups: Group[],
   rooms: Room[],
   subjects: Subject[],
-  constraints: Constraint[] = []
+  constraints: Constraint[] = [],
+  options: ScheduleRuleOptions = {}
 ): ConflictAnalysis {
   const criticalConflicts: CriticalConflictItem[] = [];
   const softConflicts: SoftConflictItem[] = [];
@@ -162,6 +175,13 @@ export function analyzeTimetableConflicts(
   const roomMap = new Map(rooms.map((r) => [r.id, r]));
   const subjectNameMap = new Map(subjects.map((s) => [s.id, s.name]));
   const allowedConsecutive = getAllowedConsecutiveSubjectIds(constraints);
+  const closedDaySet = new Set(options.closedDays || []);
+  const blockedTeacherSet = new Set(
+    (options.blockedTeacherSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+  );
+  const blockedSubjectSet = new Set(
+    (options.blockedSubjectSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+  );
 
   // Index entries by (day, slot) for O(N) hard-conflict checks
   const byDaySlot = new Map<string, TimetableEntry[]>();
@@ -178,6 +198,61 @@ export function analyzeTimetableConflicts(
     const lesson = lessonMap.get(e.lessonId);
     if (!lesson) continue;
 
+    // Closed weekday check
+    if (closedDaySet.has(e.day)) {
+      const dayName = SCHEDULE_DAYS[e.day] || `Kun ${e.day + 1}`;
+      const msg = `${dayName} kuni yopiq qilib belgilangan`;
+      pushCellConflict(cellConflicts, e.id, msg);
+      criticalConflicts.push({
+        id: `closed-${e.id}`,
+        kind: 'closed_day',
+        type: 'Yopiq hafta kuniga qo‘yilgan dars',
+        description: `${groupMap.get(lesson.groupId)?.name || 'Guruh'}: ${subjectNameMap.get(lesson.subjectId) || 'Fan'} (${dayName}, ${e.slot + 1}-para)`,
+        day: e.day,
+        slot: e.slot,
+        entryIds: [e.id],
+        groupId: lesson.groupId,
+      });
+    }
+
+    // Blocked teacher check
+    for (const tid of lesson.teacherIds) {
+      if (blockedTeacherSet.has(`${tid}|${e.day}|${e.slot}`)) {
+        const tName = teacherNameMap.get(tid) || "O'qituvchi";
+        const dayName = SCHEDULE_DAYS[e.day] || `Kun ${e.day + 1}`;
+        const msg = `${tName} ${dayName}, ${e.slot + 1}-parada yopilgan`;
+        pushCellConflict(cellConflicts, e.id, msg);
+        criticalConflicts.push({
+          id: `tblock-${e.id}-${tid}`,
+          kind: 'teacher_unavailable',
+          type: "Yopilgan o'qituvchi vaqtiga qo‘yilgan dars",
+          description: msg,
+          day: e.day,
+          slot: e.slot,
+          entryIds: [e.id],
+          groupId: lesson.groupId,
+        });
+      }
+    }
+
+    // Blocked subject check
+    if (blockedSubjectSet.has(`${lesson.subjectId}|${e.day}|${e.slot}`)) {
+      const sName = subjectNameMap.get(lesson.subjectId) || 'Fan';
+      const dayName = SCHEDULE_DAYS[e.day] || `Kun ${e.day + 1}`;
+      const msg = `"${sName}" fani ${dayName}, ${e.slot + 1}-parada yopilgan`;
+      pushCellConflict(cellConflicts, e.id, msg);
+      criticalConflicts.push({
+        id: `sblock-${e.id}`,
+        kind: 'subject_unavailable',
+        type: 'Yopilgan fan vaqtiga qo‘yilgan dars',
+        description: msg,
+        day: e.day,
+        slot: e.slot,
+        entryIds: [e.id],
+        groupId: lesson.groupId,
+      });
+    }
+
     // Room capacity check
     if (e.roomId && e.roomId !== 'no-room') {
       const room = roomMap.get(e.roomId);
@@ -189,7 +264,7 @@ export function analyzeTimetableConflicts(
           id: `cap-${e.id}`,
           kind: 'room_capacity',
           type: "Xona sig'imi yetarli emas",
-          description: `${msg} (${SCHEDULE_DAYS[e.day] || `Kun ${e.day + 1}`}, ${e.slot + 1}-soat)`,
+          description: `${msg} (${SCHEDULE_DAYS[e.day] || `Kun ${e.day + 1}`}, ${e.slot + 1}-para)`,
           day: e.day,
           slot: e.slot,
           entryIds: [e.id],
@@ -268,7 +343,7 @@ export function analyzeTimetableConflicts(
         id: `t-${key}-${tid}`,
         kind: 'teacher_overlap',
         type: "O'qituvchi bandligi to'qnashuvi",
-        description: `${tName} bir vaqtda ${list.length} ta darsda! (${dayName}, ${slot + 1}-soat)`,
+        description: `${tName} bir vaqtda ${list.length} ta darsda! (${dayName}, ${slot + 1}-para)`,
         day,
         slot,
         entryIds: list.map((e) => e.id),
@@ -286,7 +361,7 @@ export function analyzeTimetableConflicts(
         id: `r-${key}-${rid}`,
         kind: 'room_overlap',
         type: "Xona bandligi to'qnashuvi",
-        description: `${rName} da bir vaqtda ${list.length} ta guruh! (${dayName}, ${slot + 1}-soat)`,
+        description: `${rName} da bir vaqtda ${list.length} ta guruh! (${dayName}, ${slot + 1}-para)`,
         day,
         slot,
         entryIds: list.map((e) => e.id),
@@ -315,7 +390,7 @@ export function analyzeTimetableConflicts(
         id: `g-${key}-${gid}`,
         kind: 'group_overlap',
         type: "Guruh bandligi to'qnashuvi",
-        description: `${gName} da bir vaqtda ${collidingIds.size} ta dars to'qnashgan! (${dayName}, ${slot + 1}-soat)`,
+        description: `${gName} da bir vaqtda ${collidingIds.size} ta dars to'qnashgan! (${dayName}, ${slot + 1}-para)`,
         day,
         slot,
         entryIds: Array.from(collidingIds),
@@ -337,7 +412,7 @@ export function analyzeTimetableConflicts(
       id: `tg-${tk}`,
       kind: 'teacher_gap',
       type: "O'qituvchi jadvalida oyna (bo'sh vaqt)",
-      description: `${teacherNameMap.get(tid) || "O'qituvchi"} — ${SCHEDULE_DAYS[day] || `Kun ${day + 1}`}: ${gaps} soat bo'shliq`,
+      description: `${teacherNameMap.get(tid) || "O'qituvchi"} — ${SCHEDULE_DAYS[day] || `Kun ${day + 1}`}: ${gaps} para bo'shliq`,
       count: gaps,
       day,
     });
@@ -356,7 +431,7 @@ export function analyzeTimetableConflicts(
       id: `gg-${gk}`,
       kind: 'group_gap',
       type: "Guruh jadvalida oyna (bo'sh vaqt)",
-      description: `${groupMap.get(gid)?.name || 'Guruh'} — ${SCHEDULE_DAYS[day] || `Kun ${day + 1}`}: ${gaps} soat bo'shliq`,
+      description: `${groupMap.get(gid)?.name || 'Guruh'} — ${SCHEDULE_DAYS[day] || `Kun ${day + 1}`}: ${gaps} para bo'shliq`,
       count: gaps,
       day,
       groupId: gid,
@@ -395,12 +470,12 @@ export function analyzeTimetableConflicts(
   }
   if (teacherGapCount > 0) {
     recommendations.push(
-      `O'qituvchilarda jami ${teacherGapCount} soat oyna bor — darslarni ketma-ket slotlarga zichlashtiring.`
+      `O'qituvchilarda jami ${teacherGapCount} para oyna bor — darslarni ketma-ket paralarga zichlashtiring.`
     );
   }
   if (groupGapCount > 0) {
     recommendations.push(
-      `Guruhlarda jami ${groupGapCount} soat oyna bor — bo'sh soatlarni qisqartirish o'quvchilar uchun qulayroq.`
+      `Guruhlarda jami ${groupGapCount} para oyna bor — bo'sh paralarni qisqartirish o'quvchilar uchun qulayroq.`
     );
   }
 
@@ -434,8 +509,15 @@ function hasHardConflictAt(
   lessonMap: Map<string, Lesson>,
   groupMap: Map<string, Group>,
   roomMap: Map<string, Room>,
-  vacantTeacherIds: Set<string> = new Set()
+  vacantTeacherIds: Set<string> = new Set(),
+  closedDaySet: Set<number> = new Set(),
+  blockedTeacherSet: Set<string> = new Set(),
+  blockedSubjectSet: Set<string> = new Set()
 ): boolean {
+  if (closedDaySet.has(day)) return true;
+  if (blockedSubjectSet.has(`${lesson.subjectId}|${day}|${slot}`)) return true;
+  if (lesson.teacherIds.some((tid) => blockedTeacherSet.has(`${tid}|${day}|${slot}`))) return true;
+
   if (roomId && roomId !== 'no-room') {
     const room = roomMap.get(roomId);
     const group = groupMap.get(lesson.groupId);
@@ -501,7 +583,8 @@ export function findBestPlacement(
   groups: Group[],
   rooms: Room[],
   constraints: Constraint[] = [],
-  teachers: Teacher[] = []
+  teachers: Teacher[] = [],
+  options: ScheduleRuleOptions = {}
 ): PlacementSuggestion | null {
   const lessonMap = new Map(lessons.map((l) => [l.id, l]));
   const groupMap = new Map(groups.map((g) => [g.id, g]));
@@ -509,6 +592,16 @@ export function findBestPlacement(
   const vacantTeacherIds = new Set(
     teachers.filter((t) => t.name.trim().toLowerCase() === 'vakant').map((t) => t.id)
   );
+  const closedDaySet = new Set(options.closedDays || []);
+  const blockedTeacherSet = new Set(
+    (options.blockedTeacherSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+  );
+  const blockedSubjectSet = new Set(
+    (options.blockedSubjectSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+  );
+  const pairCount = Math.max(1, options.pairCount || SLOTS_PER_DAY);
+  const preferEarlyDays = options.preferEarlyDays !== false;
+
   const lesson = lessonMap.get(entry.lessonId);
   if (!lesson) return null;
 
@@ -536,15 +629,33 @@ export function findBestPlacement(
   let bestScore = Infinity;
 
   for (let day = 0; day < SCHEDULE_DAYS.length; day++) {
-    for (let slot = 0; slot < SLOTS_PER_DAY; slot++) {
+    if (closedDaySet.has(day)) continue;
+    for (let slot = 0; slot < pairCount; slot++) {
       if (day === entry.day && slot === entry.slot) {
         // Only consider staying if a different valid room solves a room/capacity conflict
         for (const roomId of candidateRooms) {
           if (roomId === entry.roomId) continue;
-          if (!hasHardConflictAt(lesson, day, slot, roomId, excludeIds, timetable, lessonMap, groupMap, roomMap, vacantTeacherIds)) {
+          if (
+            !hasHardConflictAt(
+              lesson,
+              day,
+              slot,
+              roomId,
+              excludeIds,
+              timetable,
+              lessonMap,
+              groupMap,
+              roomMap,
+              vacantTeacherIds,
+              closedDaySet,
+              blockedTeacherSet,
+              blockedSubjectSet
+            )
+          ) {
             const soft = softPenaltyAt(lesson, day, slot, entry.id, timetable, lessonMap, allowedConsecutive);
-            if (soft.penalty < bestScore) {
-              bestScore = soft.penalty;
+            const score = soft.penalty + (preferEarlyDays ? day * 0.4 : 0);
+            if (score < bestScore) {
+              bestScore = score;
               best = { day, slot, roomId, softPenalty: soft.penalty, sameDayDuplicate: soft.sameDayDuplicate };
             }
             break;
@@ -556,7 +667,23 @@ export function findBestPlacement(
       // Check room-independent conflict first for speed
       let pickedRoom: string | null = null;
       for (const roomId of candidateRooms) {
-        if (!hasHardConflictAt(lesson, day, slot, roomId, excludeIds, timetable, lessonMap, groupMap, roomMap, vacantTeacherIds)) {
+        if (
+          !hasHardConflictAt(
+            lesson,
+            day,
+            slot,
+            roomId,
+            excludeIds,
+            timetable,
+            lessonMap,
+            groupMap,
+            roomMap,
+            vacantTeacherIds,
+            closedDaySet,
+            blockedTeacherSet,
+            blockedSubjectSet
+          )
+        ) {
           pickedRoom = roomId;
           break;
         }
@@ -564,8 +691,8 @@ export function findBestPlacement(
       if (!pickedRoom) continue;
 
       const soft = softPenaltyAt(lesson, day, slot, entry.id, timetable, lessonMap, allowedConsecutive);
-      // Small tie-break for earlier slots so schedules stay compact
-      const score = soft.penalty + slot * 0.05;
+      // Small tie-break for earlier days & slots so schedules stay compact and front-loaded
+      const score = soft.penalty + (preferEarlyDays ? day * 0.4 : 0) + slot * 0.05;
       if (score < bestScore) {
         bestScore = score;
         best = {
@@ -589,9 +716,19 @@ export function autoResolveConflicts(
   groups: Group[],
   rooms: Room[],
   subjects: Subject[],
-  constraints: Constraint[] = []
+  constraints: Constraint[] = [],
+  options: ScheduleRuleOptions = {}
 ): AutoResolveResult {
-  const before = analyzeTimetableConflicts(timetable, lessons, teachers, groups, rooms, subjects, constraints);
+  const before = analyzeTimetableConflicts(
+    timetable,
+    lessons,
+    teachers,
+    groups,
+    rooms,
+    subjects,
+    constraints,
+    options
+  );
   const beforeSoft = before.teacherGapCount + before.groupGapCount + before.sameDayDuplicateCount;
 
   if (timetable.length === 0) {
@@ -614,13 +751,29 @@ export function autoResolveConflicts(
   const vacantTeacherIds = new Set(
     teachers.filter((t) => t.name.trim().toLowerCase() === 'vakant').map((t) => t.id)
   );
+  const closedDaySet = new Set(options.closedDays || []);
+  const blockedTeacherSet = new Set(
+    (options.blockedTeacherSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+  );
+  const blockedSubjectSet = new Set(
+    (options.blockedSubjectSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+  );
   const allowedConsecutive = getAllowedConsecutiveSubjectIds(constraints);
   const movedIds = new Set<string>();
 
   // Phase 1: Resolve hard conflicts (direct move first, then safe 2-entry swap)
   const MAX_HARD_PASSES = 3;
   for (let pass = 0; pass < MAX_HARD_PASSES; pass++) {
-    const analysis = analyzeTimetableConflicts(working, lessons, teachers, groups, rooms, subjects, constraints);
+    const analysis = analyzeTimetableConflicts(
+      working,
+      lessons,
+      teachers,
+      groups,
+      rooms,
+      subjects,
+      constraints,
+      options
+    );
     if (analysis.criticalConflicts.length === 0) break;
 
     let improved = false;
@@ -637,7 +790,16 @@ export function autoResolveConflicts(
       const entry = working[idx];
 
       // 1a. Try direct conflict-free move
-      const suggestion = findBestPlacement(entry, working, lessons, groups, rooms, constraints, teachers);
+      const suggestion = findBestPlacement(
+        entry,
+        working,
+        lessons,
+        groups,
+        rooms,
+        constraints,
+        teachers,
+        options
+      );
       if (suggestion) {
         working[idx] = { ...entry, day: suggestion.day, slot: suggestion.slot, roomId: suggestion.roomId };
         movedIds.add(entry.id);
@@ -646,8 +808,16 @@ export function autoResolveConflicts(
       }
 
       // 1b. Try swapping (day, slot) with another entry if it strictly reduces hard conflicts
-      const curHard = analyzeTimetableConflicts(working, lessons, teachers, groups, rooms, subjects, constraints)
-        .criticalConflicts.length;
+      const curHard = analyzeTimetableConflicts(
+        working,
+        lessons,
+        teachers,
+        groups,
+        rooms,
+        subjects,
+        constraints,
+        options
+      ).criticalConflicts.length;
       const lessonA = lessonMap.get(entry.lessonId);
       if (!lessonA) continue;
 
@@ -670,12 +840,48 @@ export function autoResolveConflicts(
         working[j].slot = aSlot;
 
         const excl = new Set([working[idx].id, working[j].id]);
-        const conflictA = hasHardConflictAt(lessonA, bDay, bSlot, working[idx].roomId, excl, working, lessonMap, groupMap, roomMap, vacantTeacherIds);
-        const conflictB = hasHardConflictAt(lessonB, aDay, aSlot, working[j].roomId, excl, working, lessonMap, groupMap, roomMap, vacantTeacherIds);
+        const conflictA = hasHardConflictAt(
+          lessonA,
+          bDay,
+          bSlot,
+          working[idx].roomId,
+          excl,
+          working,
+          lessonMap,
+          groupMap,
+          roomMap,
+          vacantTeacherIds,
+          closedDaySet,
+          blockedTeacherSet,
+          blockedSubjectSet
+        );
+        const conflictB = hasHardConflictAt(
+          lessonB,
+          aDay,
+          aSlot,
+          working[j].roomId,
+          excl,
+          working,
+          lessonMap,
+          groupMap,
+          roomMap,
+          vacantTeacherIds,
+          closedDaySet,
+          blockedTeacherSet,
+          blockedSubjectSet
+        );
 
         if (!conflictA && !conflictB) {
-          const nextHard = analyzeTimetableConflicts(working, lessons, teachers, groups, rooms, subjects, constraints)
-            .criticalConflicts.length;
+          const nextHard = analyzeTimetableConflicts(
+            working,
+            lessons,
+            teachers,
+            groups,
+            rooms,
+            subjects,
+            constraints,
+            options
+          ).criticalConflicts.length;
           if (nextHard < bestSwapHard) {
             bestSwapHard = nextHard;
             bestSwapIdx = j;
@@ -708,7 +914,16 @@ export function autoResolveConflicts(
   }
 
   // Phase 2: Relocate same-day duplicate subjects & gaps without introducing hard conflicts
-  const afterHardPhase = analyzeTimetableConflicts(working, lessons, teachers, groups, rooms, subjects, constraints);
+  const afterHardPhase = analyzeTimetableConflicts(
+    working,
+    lessons,
+    teachers,
+    groups,
+    rooms,
+    subjects,
+    constraints,
+    options
+  );
   if (afterHardPhase.criticalConflicts.length === 0) {
     for (let i = 0; i < working.length; i++) {
       const entry = working[i];
@@ -717,7 +932,16 @@ export function autoResolveConflicts(
       const curSoft = softPenaltyAt(lesson, entry.day, entry.slot, entry.id, working, lessonMap, allowedConsecutive);
       if (curSoft.penalty <= 0) continue;
 
-      const suggestion = findBestPlacement(entry, working, lessons, groups, rooms, constraints, teachers);
+      const suggestion = findBestPlacement(
+        entry,
+        working,
+        lessons,
+        groups,
+        rooms,
+        constraints,
+        teachers,
+        options
+      );
       if (suggestion && suggestion.softPenalty + 0.1 < curSoft.penalty) {
         working[i] = { ...entry, day: suggestion.day, slot: suggestion.slot, roomId: suggestion.roomId };
         movedIds.add(entry.id);
@@ -725,7 +949,16 @@ export function autoResolveConflicts(
     }
   }
 
-  const after = analyzeTimetableConflicts(working, lessons, teachers, groups, rooms, subjects, constraints);
+  const after = analyzeTimetableConflicts(
+    working,
+    lessons,
+    teachers,
+    groups,
+    rooms,
+    subjects,
+    constraints,
+    options
+  );
   const afterSoft = after.teacherGapCount + after.groupGapCount + after.sameDayDuplicateCount;
 
   // Never return a worse timetable than we started with

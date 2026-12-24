@@ -186,7 +186,7 @@ impl ExportEngine {
             }
             for s_pos in 0..num_slots {
                 let col = (1 + d_idx * num_slots + s_pos) as u16;
-                master.write_with_format(3, col, format!("{}-s", s_pos + 1), &subheader_format)?;
+                master.write_with_format(3, col, format!("{}-p", s_pos + 1), &subheader_format)?;
                 master.set_column_width(col, 11)?;
             }
         }
@@ -274,9 +274,9 @@ impl ExportEngine {
                                 let grp = group_map.get(&lesson.group_id).map(|g| g.name.as_str()).unwrap_or("");
                                 let rm = room_map.get(&e.room_id).map(|r| r.name.as_str()).unwrap_or("");
                                 if rm.is_empty() {
-                                    format!("{}-s: {} ({})", s_pos + 1, subj, grp)
+                                    format!("{}-p: {} ({})", s_pos + 1, subj, grp)
                                 } else {
-                                    format!("{}-s: {} ({}, {})", s_pos + 1, subj, grp, rm)
+                                    format!("{}-p: {} ({}, {})", s_pos + 1, subj, grp, rm)
                                 }
                             })
                             .collect::<Vec<_>>()
@@ -303,7 +303,7 @@ impl ExportEngine {
             ws.merge_range(0, 0, 0, 6, format!("Dars Jadvali — {}", group.name).as_str(), &title_format)?;
             ws.set_row_height(0, 26)?;
 
-            ws.write_with_format(2, 0, "Soat", &header_format)?;
+            ws.write_with_format(2, 0, "Para", &header_format)?;
             ws.set_column_width(0, 16)?;
             for (d_idx, day) in DAYS.iter().enumerate() {
                 let col = (d_idx + 1) as u16;
@@ -313,7 +313,7 @@ impl ExportEngine {
 
             for (s_pos, ts) in sorted_slots.iter().enumerate() {
                 let row = (3 + s_pos) as u32;
-                let slot_label = format!("{}-soat\n{}-{}", s_pos + 1, ts.start_time, ts.end_time);
+                let slot_label = format!("{}-para\n{}-{}", s_pos + 1, ts.start_time, ts.end_time);
                 ws.write_with_format(row, 0, &slot_label, &group_col_format)?;
                 let mut max_lines = 2usize;
 

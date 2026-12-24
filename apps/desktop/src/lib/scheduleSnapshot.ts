@@ -2,11 +2,18 @@ import type {
   Constraint,
   Group,
   Lesson,
+  PairSlotConfig,
   Room,
   Subject,
   Teacher,
   TimetableEntry,
 } from '../stores/useDataStore';
+import {
+  collectBlockedSubjectSlots,
+  collectBlockedTeacherSlots,
+  getNormalizedPairSlots,
+  type BlockedEntitySlot,
+} from './scheduleConfig';
 
 export interface LiveScheduleSnapshot {
   entries: {
@@ -47,6 +54,11 @@ export interface LiveScheduleSnapshot {
     type: string;
   }[];
   consecutiveSubjectIds: string[];
+  slotTimes: PairSlotConfig[];
+  closedDays: number[];
+  blockedTeacherSlots: BlockedEntitySlot[];
+  blockedSubjectSlots: BlockedEntitySlot[];
+  preferEarlyDays: boolean;
 }
 
 export function buildScheduleSnapshot(data: {
@@ -57,7 +69,16 @@ export function buildScheduleSnapshot(data: {
   rooms: Room[];
   subjects: Subject[];
   constraints: Constraint[];
+  pairSlots?: PairSlotConfig[];
+  closedDays?: number[];
+  preferEarlyDays?: boolean;
+  blockedTeacherDays?: Record<string, number[]>;
+  blockedTeacherPairs?: Record<string, string[]>;
+  blockedSubjectDays?: Record<string, number[]>;
+  blockedSubjectPairs?: Record<string, string[]>;
 }): LiveScheduleSnapshot {
+  const slotTimes = getNormalizedPairSlots(data.pairSlots);
+  const pairCount = slotTimes.length;
   return {
     entries: data.timetable.map((e) => ({
       id: e.id,
@@ -99,5 +120,19 @@ export function buildScheduleSnapshot(data: {
     consecutiveSubjectIds: data.constraints
       .filter((c) => c.isActive && c.type === 'consecutive_lessons' && c.params?.subjectId)
       .map((c) => c.params.subjectId),
+    slotTimes,
+    closedDays: data.closedDays || [],
+    blockedTeacherSlots: collectBlockedTeacherSlots({
+      blockedTeacherDays: data.blockedTeacherDays,
+      blockedTeacherPairs: data.blockedTeacherPairs,
+      constraints: data.constraints,
+      pairCount,
+    }),
+    blockedSubjectSlots: collectBlockedSubjectSlots({
+      blockedSubjectDays: data.blockedSubjectDays,
+      blockedSubjectPairs: data.blockedSubjectPairs,
+      pairCount,
+    }),
+    preferEarlyDays: data.preferEarlyDays !== false,
   };
 }

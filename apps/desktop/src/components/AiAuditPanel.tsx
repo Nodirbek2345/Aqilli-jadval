@@ -24,6 +24,13 @@ export const AiAuditPanel: React.FC<AiAuditPanelProps> = ({ timetableId }) => {
       rooms: s.rooms,
       subjects: s.subjects,
       constraints: s.constraints,
+      pairSlots: s.pairSlots,
+      closedDays: s.closedDays,
+      preferEarlyDays: s.preferEarlyDays,
+      blockedTeacherDays: s.blockedTeacherDays,
+      blockedTeacherPairs: s.blockedTeacherPairs,
+      blockedSubjectDays: s.blockedSubjectDays,
+      blockedSubjectPairs: s.blockedSubjectPairs,
     }))
   );
 
@@ -54,7 +61,7 @@ export const AiAuditPanel: React.FC<AiAuditPanelProps> = ({ timetableId }) => {
             Sun&apos;iy Intellekt Tahlili (AI Audit)
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Barcha guruhlar kesimida 8 ta qattiq va 6 ta yumshoq qoida bo&apos;yicha tekshiruv
+            Barcha guruhlar kesimida 9 ta qattiq va 7 ta yumshoq qoida bo&apos;yicha tekshiruv
           </p>
         </div>
         <button

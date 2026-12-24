@@ -658,6 +658,41 @@ impl ConstraintRule for SubjectSpreadRule {
     }
 }
 
+/// Soft rule that prefers placing lessons on earlier weekdays (Monday -> Saturday),
+/// keeping late days lighter or completely free when weekly load fits earlier in the week.
+pub struct EarlyWeekPreferenceRule {
+    pub weight: f64,
+}
+
+impl ConstraintRule for EarlyWeekPreferenceRule {
+    fn evaluate(&self, entry: &TimetableEntry, _timetable: &[TimetableEntry], _args: &serde_json::Value) -> EvaluationResult {
+        let day_idx = entry.day_of_week.to_i32().clamp(0, 6);
+        if day_idx > 0 && self.weight > 0.0 {
+            return EvaluationResult::SoftViolation(ConflictContext {
+                rule_id: "early_week_preference".into(),
+                description: format!("Lesson placed on day {} instead of earlier in the week.", day_idx + 1),
+                lesson_ids: vec![entry.lesson_id],
+                teacher_ids: vec![],
+                group_id: None,
+                room_id: None,
+                day: Some(entry.day_of_week),
+                time_interval: None,
+                candidate_slot_id: Some(entry.slot_id),
+                conflicting_lesson_ids: vec![],
+                conflicting_teacher_ids: vec![],
+                conflicting_group_id: None,
+                conflicting_room_id: None,
+                severity: Severity::Info,
+                penalty: Some((day_idx as f64) * self.weight),
+                rejection_reason: None,
+                affected_resource: Some(ResourceType::Group),
+                suggested_action: Some("Move lesson to an earlier day if open.".into()),
+            });
+        }
+        EvaluationResult::Valid
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -120,6 +120,18 @@ export interface ExportHeaderConfig {
   methodistName: string;
 }
 
+export interface PairSlotConfig {
+  start: string;
+  end: string;
+}
+
+const DEFAULT_PAIR_SLOTS: PairSlotConfig[] = [
+  { start: '08:00', end: '09:20' },
+  { start: '09:30', end: '10:50' },
+  { start: '11:00', end: '12:20' },
+  { start: '12:30', end: '13:50' },
+];
+
 // ============ Store ============
 
 interface DataState {
@@ -141,6 +153,13 @@ interface DataState {
   academicYear: string;
   geminiApiKey: string;
   exportHeader: ExportHeaderConfig;
+  pairSlots: PairSlotConfig[];
+  closedDays: number[];
+  preferEarlyDays: boolean;
+  blockedTeacherDays: Record<string, number[]>;
+  blockedTeacherPairs: Record<string, string[]>;
+  blockedSubjectDays: Record<string, number[]>;
+  blockedSubjectPairs: Record<string, string[]>;
 
   // Teachers
   addTeacher: (t: Omit<Teacher, 'id' | 'createdAt'>) => void;
@@ -216,6 +235,14 @@ interface DataState {
   setAcademicYear: (year: string) => void;
   setGeminiApiKey: (key: string) => void;
   setExportHeader: (header: Partial<ExportHeaderConfig>) => void;
+  setPairSlots: (slots: PairSlotConfig[]) => void;
+  toggleClosedDay: (day: number) => void;
+  setClosedDays: (days: number[]) => void;
+  setPreferEarlyDays: (val: boolean) => void;
+  toggleTeacherBlockedDay: (teacherId: string, day: number) => void;
+  toggleTeacherBlockedPair: (teacherId: string, day: number, slot: number) => void;
+  toggleSubjectBlockedDay: (subjectId: string, day: number) => void;
+  toggleSubjectBlockedPair: (subjectId: string, day: number, slot: number) => void;
 
   // Import & Clear
   importData: (data: { teachers?: Omit<Teacher, 'id' | 'createdAt'>[] | any[]; groups?: Omit<Group, 'id' | 'createdAt'>[] | any[]; subjects?: Omit<Subject, 'id' | 'createdAt'>[] | any[]; rooms?: Omit<Room, 'id' | 'createdAt'>[] | any[]; lessons?: Omit<Lesson, 'id' | 'createdAt'>[] | any[] }) => void;
@@ -257,6 +284,13 @@ export const useDataStore = create<DataState>()(
         methodistTitle: 'O‘quv metodik bo‘lim boshlig‘i:',
         methodistName: '________________',
       },
+      pairSlots: DEFAULT_PAIR_SLOTS,
+      closedDays: [],
+      preferEarlyDays: true,
+      blockedTeacherDays: {},
+      blockedTeacherPairs: {},
+      blockedSubjectDays: {},
+      blockedSubjectPairs: {},
 
       // Teachers
       addTeacher: (t) => set((s) => ({
@@ -269,10 +303,14 @@ export const useDataStore = create<DataState>()(
         const remainingLessons = s.lessons
           .map(l => ({ ...l, teacherIds: l.teacherIds.filter(t => t !== id) }))
           .filter(l => l.teacherIds.length > 0);
-          
+        const { [id]: _d, ...restTDays } = s.blockedTeacherDays;
+        const { [id]: _p, ...restTPairs } = s.blockedTeacherPairs;
+
         return {
           teachers: s.teachers.filter((t) => t.id !== id),
           lessons: remainingLessons,
+          blockedTeacherDays: restTDays,
+          blockedTeacherPairs: restTPairs,
         };
       }),
       clearTeachers: () => set({ teachers: [], lessons: [] }),
@@ -308,10 +346,16 @@ export const useDataStore = create<DataState>()(
       updateSubject: (id, data) => set((s) => ({
         subjects: s.subjects.map((sub) => (sub.id === id ? { ...sub, ...data } : sub)),
       })),
-      deleteSubject: (id) => set((s) => ({
-        subjects: s.subjects.filter((sub) => sub.id !== id),
-        lessons: s.lessons.filter((l) => l.subjectId !== id),
-      })),
+      deleteSubject: (id) => set((s) => {
+        const { [id]: _d, ...restSDays } = s.blockedSubjectDays;
+        const { [id]: _p, ...restSPairs } = s.blockedSubjectPairs;
+        return {
+          subjects: s.subjects.filter((sub) => sub.id !== id),
+          lessons: s.lessons.filter((l) => l.subjectId !== id),
+          blockedSubjectDays: restSDays,
+          blockedSubjectPairs: restSPairs,
+        };
+      }),
       clearSubjects: () => set({ subjects: [], lessons: [] }),
 
       // Rooms
@@ -469,6 +513,14 @@ export const useDataStore = create<DataState>()(
           institutionName: state.institutionName,
           institutionType: state.institutionType,
           academicYear: state.academicYear,
+          exportHeader: state.exportHeader,
+          pairSlots: state.pairSlots,
+          closedDays: state.closedDays,
+          preferEarlyDays: state.preferEarlyDays,
+          blockedTeacherDays: state.blockedTeacherDays,
+          blockedTeacherPairs: state.blockedTeacherPairs,
+          blockedSubjectDays: state.blockedSubjectDays,
+          blockedSubjectPairs: state.blockedSubjectPairs,
         };
         const json = JSON.stringify(backupData);
         const sizeKb = (new Blob([json]).size / 1024).toFixed(1);
@@ -502,6 +554,14 @@ export const useDataStore = create<DataState>()(
             institutionName: data.institutionName || '',
             institutionType: data.institutionType || 'school',
             academicYear: data.academicYear || '',
+            exportHeader: data.exportHeader || get().exportHeader,
+            pairSlots: Array.isArray(data.pairSlots) && data.pairSlots.length > 0 ? data.pairSlots : DEFAULT_PAIR_SLOTS,
+            closedDays: Array.isArray(data.closedDays) ? data.closedDays : [],
+            preferEarlyDays: typeof data.preferEarlyDays === 'boolean' ? data.preferEarlyDays : true,
+            blockedTeacherDays: data.blockedTeacherDays || {},
+            blockedTeacherPairs: data.blockedTeacherPairs || {},
+            blockedSubjectDays: data.blockedSubjectDays || {},
+            blockedSubjectPairs: data.blockedSubjectPairs || {},
           });
         }
       },
@@ -517,6 +577,39 @@ export const useDataStore = create<DataState>()(
       setExportHeader: (header) => set((s) => ({
         exportHeader: { ...s.exportHeader, ...header },
       })),
+      setPairSlots: (slots) => set({ pairSlots: slots.length > 0 ? slots : DEFAULT_PAIR_SLOTS }),
+      toggleClosedDay: (day) => set((s) => {
+        const has = s.closedDays.includes(day);
+        const next = has ? s.closedDays.filter((d) => d !== day) : [...s.closedDays, day].sort((a, b) => a - b);
+        if (next.length >= 6) return s; // Never close all 6 days
+        return { closedDays: next };
+      }),
+      setClosedDays: (days) => set({
+        closedDays: [...new Set(days)].filter((d) => d >= 0 && d <= 5).slice(0, 5).sort((a, b) => a - b),
+      }),
+      setPreferEarlyDays: (val) => set({ preferEarlyDays: val }),
+      toggleTeacherBlockedDay: (teacherId, day) => set((s) => {
+        const cur = s.blockedTeacherDays[teacherId] || [];
+        const next = cur.includes(day) ? cur.filter((d) => d !== day) : [...cur, day].sort((a, b) => a - b);
+        return { blockedTeacherDays: { ...s.blockedTeacherDays, [teacherId]: next } };
+      }),
+      toggleTeacherBlockedPair: (teacherId, day, slot) => set((s) => {
+        const key = `${day}-${slot}`;
+        const cur = s.blockedTeacherPairs[teacherId] || [];
+        const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
+        return { blockedTeacherPairs: { ...s.blockedTeacherPairs, [teacherId]: next } };
+      }),
+      toggleSubjectBlockedDay: (subjectId, day) => set((s) => {
+        const cur = s.blockedSubjectDays[subjectId] || [];
+        const next = cur.includes(day) ? cur.filter((d) => d !== day) : [...cur, day].sort((a, b) => a - b);
+        return { blockedSubjectDays: { ...s.blockedSubjectDays, [subjectId]: next } };
+      }),
+      toggleSubjectBlockedPair: (subjectId, day, slot) => set((s) => {
+        const key = `${day}-${slot}`;
+        const cur = s.blockedSubjectPairs[subjectId] || [];
+        const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
+        return { blockedSubjectPairs: { ...s.blockedSubjectPairs, [subjectId]: next } };
+      }),
 
       // Import
       importData: (data) => set((s) => ({
@@ -558,6 +651,10 @@ export const useDataStore = create<DataState>()(
         timetableId: null,
         timetable: [],
         conflicts: [],
+        blockedTeacherDays: {},
+        blockedTeacherPairs: {},
+        blockedSubjectDays: {},
+        blockedSubjectPairs: {},
       }),
 
     }),

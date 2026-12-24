@@ -1,17 +1,89 @@
-import { UserCog, Users, LayoutTemplate, Network, Wand2 } from 'lucide-react';
-
-
-
-import { useState } from 'react';
+import { UserCog, Users, LayoutTemplate, Network, Wand2, CalendarOff, Lock, Unlock } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { useDataStore } from '../../stores/useDataStore';
 import { Plus, Trash2, ShieldAlert } from 'lucide-react';
+import {
+  SCHEDULE_DAY_LABELS,
+  SCHEDULE_DAY_SHORT,
+  countOpenSlotsForEntity,
+  getNormalizedPairSlots,
+} from '../../lib/scheduleConfig';
+
+function GlobalClosedDaysBar({
+  closedDays,
+  onToggle,
+}: {
+  closedDays: number[];
+  onToggle: (day: number) => void;
+}) {
+  return (
+    <div className="mb-5 p-4 bg-card border rounded-xl shadow-sm flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-2.5">
+        <CalendarOff className="w-5 h-5 text-rose-500 shrink-0" />
+        <div>
+          <div className="text-sm font-bold text-slate-900 dark:text-white">
+            Yopiq hafta kunlari (barcha guruhlar uchun)
+          </div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            Qaysi kun bosilib &quot;Yopiq&quot; bo&apos;lsa, o&apos;sha kunga umuman jadval qo&apos;yilmaydi
+          </div>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {SCHEDULE_DAY_LABELS.map((label, dayIdx) => {
+          const isClosed = closedDays.includes(dayIdx);
+          return (
+            <button
+              key={label}
+              type="button"
+              onClick={() => onToggle(dayIdx)}
+              title={`${label} — ${isClosed ? 'ochish uchun bosing' : 'yopish uchun bosing'}`}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                isClosed
+                  ? 'bg-rose-100 border-rose-400 text-rose-700 dark:bg-rose-900/35 dark:border-rose-700 dark:text-rose-300'
+                  : 'bg-emerald-50 border-emerald-300 text-emerald-700 dark:bg-emerald-900/20 dark:border-emerald-800 dark:text-emerald-300'
+              }`}
+            >
+              {SCHEDULE_DAY_SHORT[dayIdx]} {isClosed ? '✕' : '✓'}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export function TeacherConstraintsPage() {
-  const { teachers, constraints, addConstraint, toggleConstraint, deleteConstraint } = useDataStore();
+  const {
+    teachers,
+    lessons,
+    constraints,
+    pairSlots,
+    closedDays,
+    blockedTeacherDays,
+    blockedTeacherPairs,
+    toggleClosedDay,
+    toggleTeacherBlockedDay,
+    toggleTeacherBlockedPair,
+    addConstraint,
+    toggleConstraint,
+    deleteConstraint,
+  } = useDataStore();
   const [isAdding, setIsAdding] = useState(false);
   const [selectedTeacher, setSelectedTeacher] = useState('');
   const [constraintType, setConstraintType] = useState('max_hours_per_day');
   const [paramValue, setParamValue] = useState('');
+
+  const pairCount = getNormalizedPairSlots(pairSlots).length;
+  const teacherHours = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const l of lessons) {
+      for (const tid of l.teacherIds) {
+        map.set(tid, (map.get(tid) || 0) + l.weeklyHours);
+      }
+    }
+    return map;
+  }, [lessons]);
 
   const teacherConstraints = constraints.filter(c => c.type === 'teacher_unavailable' || c.type === 'max_hours_per_day');
 
@@ -57,6 +129,123 @@ export function TeacherConstraintsPage() {
           Yangi qoida
         </button>
       </div>
+
+      <GlobalClosedDaysBar closedDays={closedDays} onToggle={toggleClosedDay} />
+
+      {/* Teacher × Day / Para Lock Matrix */}
+      {teachers.length > 0 && (
+        <div className="mb-6 bg-card border rounded-xl shadow-sm overflow-hidden">
+          <div className="px-5 py-3.5 border-b bg-muted/40 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Lock className="w-4 h-4 text-brand-500" />
+                O&apos;qituvchi kunlari va paralarini yopish jadvali
+              </h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Kun nomini bossangiz butun kun yopiladi; 1..{pairCount} para tugmasini bossangiz faqat shu para yopiladi.
+              </p>
+            </div>
+            <div className="flex items-center gap-3 text-[11px] font-medium text-muted-foreground">
+              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-emerald-500/80 inline-block" /> Ochiq</span>
+              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-rose-500/80 inline-block" /> Yopiq</span>
+              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-slate-300 dark:bg-slate-600 inline-block" /> Global yopiq kun</span>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse min-w-[780px]">
+              <thead>
+                <tr className="bg-muted/30">
+                  <th className="text-left px-4 py-2.5 font-semibold border-b border-r min-w-[180px]">O&apos;qituvchi</th>
+                  <th className="text-center px-2 py-2.5 font-semibold border-b border-r w-28">Ochiq / Yuklama</th>
+                  {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
+                    const globalClosed = closedDays.includes(dIdx);
+                    return (
+                      <th key={day} className={`text-center px-2 py-2 font-semibold border-b border-r ${globalClosed ? 'bg-slate-100 dark:bg-slate-800/80 text-slate-400 line-through' : ''}`}>
+                        {day}
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {teachers.map((t) => {
+                  const load = teacherHours.get(t.id) || 0;
+                  const openCount = countOpenSlotsForEntity({
+                    entityId: t.id,
+                    blockedDays: blockedTeacherDays,
+                    blockedPairs: blockedTeacherPairs,
+                    closedDays,
+                    pairCount,
+                  });
+                  const overloaded = load > openCount;
+                  const dayBlocks = new Set(blockedTeacherDays[t.id] || []);
+                  const pairBlocks = new Set(blockedTeacherPairs[t.id] || []);
+
+                  return (
+                    <tr key={t.id} className="hover:bg-muted/20">
+                      <td className="px-4 py-2 font-medium border-r">{t.name}</td>
+                      <td className={`px-2 py-2 text-center border-r font-bold tabular-nums ${overloaded ? 'text-red-600 bg-red-50/70 dark:bg-red-900/20' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                        {openCount}p / {load}p
+                        {overloaded && <div className="text-[10px] font-semibold">Yetarli emas!</div>}
+                      </td>
+                      {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
+                        const globalClosed = closedDays.includes(dIdx);
+                        const wholeClosed = dayBlocks.has(dIdx);
+                        return (
+                          <td
+                            key={day}
+                            className={`px-1.5 py-1.5 border-r align-middle ${globalClosed ? 'bg-slate-100/80 dark:bg-slate-800/60' : ''}`}
+                          >
+                            {globalClosed ? (
+                              <div className="text-[10px] text-center text-slate-400 font-medium">Yopiq kun</div>
+                            ) : (
+                              <div className="flex flex-col gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleTeacherBlockedDay(t.id, dIdx)}
+                                  className={`w-full py-0.5 rounded text-[10px] font-bold flex items-center justify-center gap-1 transition-colors ${
+                                    wholeClosed
+                                      ? 'bg-rose-500 text-white hover:bg-rose-600'
+                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:border-emerald-800 dark:text-emerald-300'
+                                  }`}
+                                >
+                                  {wholeClosed ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
+                                  {wholeClosed ? 'Yopiq' : 'Kun ochiq'}
+                                </button>
+                                <div className="grid grid-cols-4 gap-0.5">
+                                  {Array.from({ length: pairCount }).map((_, sIdx) => {
+                                    const pBlocked = wholeClosed || pairBlocks.has(`${dIdx}-${sIdx}`);
+                                    return (
+                                      <button
+                                        key={sIdx}
+                                        type="button"
+                                        disabled={wholeClosed}
+                                        onClick={() => toggleTeacherBlockedPair(t.id, dIdx, sIdx)}
+                                        title={`${t.name} — ${day}, ${sIdx + 1}-para`}
+                                        className={`py-0.5 rounded text-[9px] font-bold transition-colors ${
+                                          pBlocked
+                                            ? 'bg-rose-500/85 text-white'
+                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-emerald-100'
+                                        } ${wholeClosed ? 'opacity-60 cursor-not-allowed' : ''}`}
+                                      >
+                                        {sIdx + 1}p
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {isAdding && (
         <div className="mb-6 p-5 bg-card border rounded-xl shadow-sm flex flex-col md:flex-row gap-4 items-end animate-in slide-in-from-top-2">
@@ -458,10 +647,39 @@ export function RoomConstraintsPage() {
   );
 }
 export function SubjectConstraintsPage() {
-  const { subjects, constraints, addConstraint, toggleConstraint, deleteConstraint } = useDataStore();
+  const {
+    subjects,
+    lessons,
+    constraints,
+    pairSlots,
+    closedDays,
+    blockedSubjectDays,
+    blockedSubjectPairs,
+    toggleClosedDay,
+    toggleSubjectBlockedDay,
+    toggleSubjectBlockedPair,
+    addConstraint,
+    toggleConstraint,
+    deleteConstraint,
+  } = useDataStore();
   const [isAdding, setIsAdding] = useState(false);
   const [selectedSubject, setSelectedSubject] = useState('');
   const [constraintType, setConstraintType] = useState('consecutive_lessons');
+
+  const pairCount = getNormalizedPairSlots(pairSlots).length;
+  const subjectMaxGroupHours = useMemo(() => {
+    const byGS = new Map<string, number>();
+    for (const l of lessons) {
+      const k = `${l.groupId}|${l.subjectId}`;
+      byGS.set(k, (byGS.get(k) || 0) + l.weeklyHours);
+    }
+    const maxBySubject = new Map<string, number>();
+    for (const [k, h] of byGS) {
+      const sid = k.split('|')[1];
+      maxBySubject.set(sid, Math.max(maxBySubject.get(sid) || 0, h));
+    }
+    return maxBySubject;
+  }, [lessons]);
 
   const subjectConstraints = constraints.filter(c => c.type === 'consecutive_lessons' || (c.type === 'custom' && c.params?.subjectId));
 
@@ -493,7 +711,7 @@ export function SubjectConstraintsPage() {
             Fan Bog'liqliklari
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Fanlarning o'zaro joylashishi va ketma-ketlik qoidalari
+            Fanlarni kerakli kun/paralarda yopish va ketma-ketlik qoidalari
           </p>
         </div>
         <button 
@@ -504,6 +722,123 @@ export function SubjectConstraintsPage() {
           Yangi qoida
         </button>
       </div>
+
+      <GlobalClosedDaysBar closedDays={closedDays} onToggle={toggleClosedDay} />
+
+      {/* Subject × Day / Para Lock Matrix */}
+      {subjects.length > 0 && (
+        <div className="mb-6 bg-card border rounded-xl shadow-sm overflow-hidden">
+          <div className="px-5 py-3.5 border-b bg-muted/40 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Lock className="w-4 h-4 text-brand-500" />
+                Fan kunlari va paralarini yopish jadvali
+              </h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Belgilangan kun yoki parada bu fan hech bir guruhga qo&apos;yilmaydi va qolgan ochiq kunlarga joylanadi.
+              </p>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse min-w-[780px]">
+              <thead>
+                <tr className="bg-muted/30">
+                  <th className="text-left px-4 py-2.5 font-semibold border-b border-r min-w-[180px]">Fan</th>
+                  <th className="text-center px-2 py-2.5 font-semibold border-b border-r w-28">Ochiq / Max dars</th>
+                  {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
+                    const globalClosed = closedDays.includes(dIdx);
+                    return (
+                      <th key={day} className={`text-center px-2 py-2 font-semibold border-b border-r ${globalClosed ? 'bg-slate-100 dark:bg-slate-800/80 text-slate-400 line-through' : ''}`}>
+                        {day}
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {subjects.map((sub) => {
+                  const maxLoad = subjectMaxGroupHours.get(sub.id) || 0;
+                  const openCount = countOpenSlotsForEntity({
+                    entityId: sub.id,
+                    blockedDays: blockedSubjectDays,
+                    blockedPairs: blockedSubjectPairs,
+                    closedDays,
+                    pairCount,
+                  });
+                  const overloaded = maxLoad > openCount;
+                  const dayBlocks = new Set(blockedSubjectDays[sub.id] || []);
+                  const pairBlocks = new Set(blockedSubjectPairs[sub.id] || []);
+
+                  return (
+                    <tr key={sub.id} className="hover:bg-muted/20">
+                      <td className="px-4 py-2 font-medium border-r">
+                        <span className="inline-flex items-center gap-2">
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: sub.color }} />
+                          <span>{sub.name}</span>
+                        </span>
+                      </td>
+                      <td className={`px-2 py-2 text-center border-r font-bold tabular-nums ${overloaded ? 'text-red-600 bg-red-50/70 dark:bg-red-900/20' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                        {openCount}p / {maxLoad}p
+                        {overloaded && <div className="text-[10px] font-semibold">Yetarli emas!</div>}
+                      </td>
+                      {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
+                        const globalClosed = closedDays.includes(dIdx);
+                        const wholeClosed = dayBlocks.has(dIdx);
+                        return (
+                          <td
+                            key={day}
+                            className={`px-1.5 py-1.5 border-r align-middle ${globalClosed ? 'bg-slate-100/80 dark:bg-slate-800/60' : ''}`}
+                          >
+                            {globalClosed ? (
+                              <div className="text-[10px] text-center text-slate-400 font-medium">Yopiq kun</div>
+                            ) : (
+                              <div className="flex flex-col gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleSubjectBlockedDay(sub.id, dIdx)}
+                                  className={`w-full py-0.5 rounded text-[10px] font-bold flex items-center justify-center gap-1 transition-colors ${
+                                    wholeClosed
+                                      ? 'bg-rose-500 text-white hover:bg-rose-600'
+                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:border-emerald-800 dark:text-emerald-300'
+                                  }`}
+                                >
+                                  {wholeClosed ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
+                                  {wholeClosed ? 'Yopiq' : 'Kun ochiq'}
+                                </button>
+                                <div className="grid grid-cols-4 gap-0.5">
+                                  {Array.from({ length: pairCount }).map((_, sIdx) => {
+                                    const pBlocked = wholeClosed || pairBlocks.has(`${dIdx}-${sIdx}`);
+                                    return (
+                                      <button
+                                        key={sIdx}
+                                        type="button"
+                                        disabled={wholeClosed}
+                                        onClick={() => toggleSubjectBlockedPair(sub.id, dIdx, sIdx)}
+                                        title={`${sub.name} — ${day}, ${sIdx + 1}-para`}
+                                        className={`py-0.5 rounded text-[9px] font-bold transition-colors ${
+                                          pBlocked
+                                            ? 'bg-rose-500/85 text-white'
+                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-emerald-100'
+                                        } ${wholeClosed ? 'opacity-60 cursor-not-allowed' : ''}`}
+                                      >
+                                        {sIdx + 1}p
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {isAdding && (
         <div className="mb-6 p-5 bg-card border rounded-xl shadow-sm flex flex-col md:flex-row gap-4 items-end animate-in slide-in-from-top-2">

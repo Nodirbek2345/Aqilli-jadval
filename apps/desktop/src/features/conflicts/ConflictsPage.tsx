@@ -19,24 +19,71 @@ import {
   autoResolveConflicts,
   type AutoResolveResult,
 } from '../../lib/conflictResolver';
+import {
+  collectBlockedSubjectSlots,
+  collectBlockedTeacherSlots,
+  getNormalizedPairSlots,
+} from '../../lib/scheduleConfig';
 
 export function ConflictsPage() {
-  const { timetable, lessons, teachers, groups, rooms, subjects, constraints, setTimetable } =
-    useDataStore(
-      useShallow((s) => ({
-        timetable: s.timetable,
-        lessons: s.lessons,
-        teachers: s.teachers,
-        groups: s.groups,
-        rooms: s.rooms,
-        subjects: s.subjects,
-        constraints: s.constraints,
-        setTimetable: s.setTimetable,
-      }))
-    );
+  const {
+    timetable,
+    lessons,
+    teachers,
+    groups,
+    rooms,
+    subjects,
+    constraints,
+    pairSlots,
+    closedDays,
+    preferEarlyDays,
+    blockedTeacherDays,
+    blockedTeacherPairs,
+    blockedSubjectDays,
+    blockedSubjectPairs,
+    setTimetable,
+  } = useDataStore(
+    useShallow((s) => ({
+      timetable: s.timetable,
+      lessons: s.lessons,
+      teachers: s.teachers,
+      groups: s.groups,
+      rooms: s.rooms,
+      subjects: s.subjects,
+      constraints: s.constraints,
+      pairSlots: s.pairSlots,
+      closedDays: s.closedDays,
+      preferEarlyDays: s.preferEarlyDays,
+      blockedTeacherDays: s.blockedTeacherDays,
+      blockedTeacherPairs: s.blockedTeacherPairs,
+      blockedSubjectDays: s.blockedSubjectDays,
+      blockedSubjectPairs: s.blockedSubjectPairs,
+      setTimetable: s.setTimetable,
+    }))
+  );
 
   const navigate = useNavigate();
   const [resolveSummary, setResolveSummary] = useState<AutoResolveResult | null>(null);
+
+  const scheduleOpts = useMemo(() => {
+    const pairCount = getNormalizedPairSlots(pairSlots).length;
+    return {
+      pairCount,
+      closedDays,
+      preferEarlyDays,
+      blockedTeacherSlots: collectBlockedTeacherSlots({
+        blockedTeacherDays,
+        blockedTeacherPairs,
+        constraints,
+        pairCount,
+      }),
+      blockedSubjectSlots: collectBlockedSubjectSlots({
+        blockedSubjectDays,
+        blockedSubjectPairs,
+        pairCount,
+      }),
+    };
+  }, [pairSlots, closedDays, preferEarlyDays, blockedTeacherDays, blockedTeacherPairs, blockedSubjectDays, blockedSubjectPairs, constraints]);
 
   const analysis = useMemo(
     () =>
@@ -47,9 +94,10 @@ export function ConflictsPage() {
         groups,
         rooms,
         subjects,
-        constraints
+        constraints,
+        scheduleOpts
       ),
-    [timetable, lessons, teachers, groups, rooms, subjects, constraints]
+    [timetable, lessons, teachers, groups, rooms, subjects, constraints, scheduleOpts]
   );
 
   const { criticalConflicts, softConflicts, recommendations, qualityScore } = analysis;
@@ -64,7 +112,8 @@ export function ConflictsPage() {
       groups,
       rooms,
       subjects,
-      constraints
+      constraints,
+      scheduleOpts
     );
     if (result.movedCount > 0) {
       setTimetable(result.entries);

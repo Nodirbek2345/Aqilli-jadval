@@ -465,6 +465,59 @@ impl ConstraintRule for SpecialRoomRequirementRule {
     }
 }
 
+pub struct SubjectAvailabilityRule {
+    pub lessons: HashMap<Uuid, Lesson>,
+    pub time_slots: HashMap<Uuid, TimeSlot>,
+    pub unavailable_slots: HashMap<Uuid, Vec<(eduflow_domain::value_objects::day_of_week::DayOfWeek, Uuid)>>,
+}
+
+impl ConstraintRule for SubjectAvailabilityRule {
+    fn evaluate(&self, entry: &TimetableEntry, _timetable: &[TimetableEntry], _args: &serde_json::Value) -> EvaluationResult {
+        let entry_lesson = match self.lessons.get(&entry.lesson_id) {
+            Some(l) => l,
+            None => return EvaluationResult::Valid,
+        };
+        let entry_slot = match self.time_slots.get(&entry.slot_id) {
+            Some(s) => s,
+            None => return EvaluationResult::Valid,
+        };
+
+        let entry_start = entry_slot.slot_number;
+        let entry_end = entry_start + entry_lesson.duration_slots;
+
+        if let Some(unavailables) = self.unavailable_slots.get(&entry_lesson.subject_id) {
+            for slot in self.time_slots.values() {
+                if slot.slot_number >= entry_start
+                    && slot.slot_number < entry_end
+                    && unavailables.iter().any(|(d, s)| d == &entry.day_of_week && s == &slot.id)
+                {
+                    return EvaluationResult::HardViolation(eduflow_domain::entities::conflict::ConflictContext {
+                        rule_id: "subject_availability".into(),
+                        description: format!("Subject {} is blocked at this day/pair.", entry_lesson.subject_id),
+                        lesson_ids: vec![entry.lesson_id],
+                        teacher_ids: vec![],
+                        group_id: Some(entry_lesson.group_id),
+                        room_id: None,
+                        day: Some(entry.day_of_week),
+                        time_interval: None,
+                        candidate_slot_id: Some(entry.slot_id),
+                        conflicting_lesson_ids: vec![],
+                        conflicting_teacher_ids: vec![],
+                        conflicting_group_id: None,
+                        conflicting_room_id: None,
+                        severity: eduflow_domain::entities::conflict::Severity::Critical,
+                        penalty: None,
+                        rejection_reason: Some("Subject unavailable".into()),
+                        affected_resource: Some(eduflow_domain::entities::conflict::ResourceType::Subject),
+                        suggested_action: Some("Choose an open day/pair for this subject.".into()),
+                    });
+                }
+            }
+        }
+        EvaluationResult::Valid
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

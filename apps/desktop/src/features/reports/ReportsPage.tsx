@@ -3,9 +3,10 @@ import { useShallow } from 'zustand/react/shallow';
 import { useDataStore } from '../../stores/useDataStore';
 import { BarChart3, Users, BookOpen, DoorOpen, Clock, TrendingUp, TrendingDown, LayoutDashboard } from 'lucide-react';
 import { useTerminology } from '../../hooks/useTerminology';
+import { getMaxWeekSlots, getNormalizedPairSlots } from '../../lib/scheduleConfig';
 
 export function ReportsPage() {
-  const { teachers, groupsCount, subjectsCount, rooms, lessons, timetable } = useDataStore(
+  const { teachers, groupsCount, subjectsCount, rooms, lessons, timetable, pairSlots, closedDays } = useDataStore(
     useShallow((s) => ({
       teachers: s.teachers,
       groupsCount: s.groups.length,
@@ -13,9 +14,15 @@ export function ReportsPage() {
       rooms: s.rooms,
       lessons: s.lessons,
       timetable: s.timetable,
+      pairSlots: s.pairSlots,
+      closedDays: s.closedDays,
     }))
   );
   const { t } = useTerminology();
+  const maxWeekSlots = useMemo(
+    () => getMaxWeekSlots(closedDays, getNormalizedPairSlots(pairSlots).length),
+    [closedDays, pairSlots]
+  );
 
   const totalHours = useMemo(() => lessons.reduce((sum, l) => sum + l.weeklyHours, 0), [lessons]);
 
@@ -47,14 +54,14 @@ export function ReportsPage() {
     for (const e of timetable) {
       countByRoom.set(e.roomId, (countByRoom.get(e.roomId) || 0) + 1);
     }
-    const maxSlots = 42;
+    const maxSlots = Math.max(1, maxWeekSlots);
     return rooms
       .map((r) => {
         const count = countByRoom.get(r.id) || 0;
-        return { id: r.id, name: r.name, count, percent: Math.round((count / maxSlots) * 100) };
+        return { id: r.id, name: r.name, count, max: maxSlots, percent: Math.round((count / maxSlots) * 100) };
       })
       .sort((a, b) => b.percent - a.percent);
-  }, [rooms, timetable]);
+  }, [rooms, timetable, maxWeekSlots]);
 
   const noData = teachers.length === 0 && groupsCount === 0;
 
@@ -131,7 +138,7 @@ export function ReportsPage() {
                 </div>
                 <div>
                   <div className="text-3xl font-black text-slate-800 dark:text-white tabular-nums">{totalHours}</div>
-                  <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Jami soat</div>
+                  <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Jami para</div>
                 </div>
               </div>
             </div>
@@ -147,7 +154,7 @@ export function ReportsPage() {
                     <BarChart3 className="w-5 h-5 text-brand-600" /> O'qituvchilar yuklamasi
                   </h3>
                   <div className="px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    Haftalik soatlar
+                    Haftalik paralar
                   </div>
                 </div>
                 
@@ -157,7 +164,7 @@ export function ReportsPage() {
                       <div className="flex items-center justify-between">
                         <span className="font-semibold text-slate-800 dark:text-slate-200">{t.name}</span>
                         <div className="flex items-center gap-2 text-sm">
-                          <span className="font-bold">{t.hours}</span> / <span className="text-muted-foreground">{t.max} soat</span>
+                          <span className="font-bold">{t.hours}</span> / <span className="text-muted-foreground">{t.max} para</span>
                         </div>
                       </div>
                       <div className="flex items-center gap-3">
@@ -200,7 +207,7 @@ export function ReportsPage() {
                       <div className="flex items-center justify-between">
                         <span className="font-semibold text-slate-800 dark:text-slate-200">{r.name}</span>
                         <div className="flex items-center gap-2 text-sm">
-                          <span className="font-bold">{r.count}</span> <span className="text-muted-foreground">ta dars</span>
+                          <span className="font-bold">{r.count}</span> / <span className="text-muted-foreground">{r.max} para</span>
                         </div>
                       </div>
                       <div className="flex items-center gap-3">

@@ -1,22 +1,86 @@
 import { useShallow } from 'zustand/react/shallow';
 import { useThemeStore } from '../../stores/useThemeStore';
 import { useDataStore } from '../../stores/useDataStore';
-import { Building2, Settings, SunMoon, Sun, Moon, Building, Trash2, AlertTriangle } from 'lucide-react';
+import {
+  Building2,
+  Settings,
+  SunMoon,
+  Sun,
+  Moon,
+  Building,
+  Trash2,
+  AlertTriangle,
+  Clock,
+  CalendarOff,
+  CalendarCheck,
+  Plus,
+  Minus,
+} from 'lucide-react';
 import { useState } from 'react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import {
+  DEFAULT_PARA_SLOTS,
+  PRESET_0830_PARA_SLOTS,
+  SCHEDULE_DAY_LABELS,
+  getNormalizedPairSlots,
+  getOpenDayIndices,
+} from '../../lib/scheduleConfig';
 
 export function SettingsPage() {
   const { theme, setTheme } = useThemeStore();
-  const { institutionName, academicYear, setInstitutionName, setAcademicYear, clearAllData } = useDataStore(
+  const {
+    institutionName,
+    academicYear,
+    setInstitutionName,
+    setAcademicYear,
+    clearAllData,
+    pairSlots,
+    closedDays,
+    preferEarlyDays,
+    setPairSlots,
+    toggleClosedDay,
+    setPreferEarlyDays,
+  } = useDataStore(
     useShallow((s) => ({
       institutionName: s.institutionName,
       academicYear: s.academicYear,
       setInstitutionName: s.setInstitutionName,
       setAcademicYear: s.setAcademicYear,
       clearAllData: s.clearAllData,
+      pairSlots: s.pairSlots,
+      closedDays: s.closedDays,
+      preferEarlyDays: s.preferEarlyDays,
+      setPairSlots: s.setPairSlots,
+      toggleClosedDay: s.toggleClosedDay,
+      setPreferEarlyDays: s.setPreferEarlyDays,
     }))
   );
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const activePairSlots = getNormalizedPairSlots(pairSlots);
+  const openDaysCount = getOpenDayIndices(closedDays).length;
+
+  const updatePairTime = (idx: number, field: 'start' | 'end', value: string) => {
+    const next = activePairSlots.map((p, i) => (i === idx ? { ...p, [field]: value } : p));
+    setPairSlots(next);
+  };
+
+  const addPairSlot = () => {
+    if (activePairSlots.length >= 8) return;
+    const last = activePairSlots[activePairSlots.length - 1];
+    const [hStr, mStr] = (last?.end || '13:50').split(':');
+    const startMin = Number(hStr) * 60 + Number(mStr) + 10;
+    const endMin = startMin + 80;
+    const fmt = (mins: number) => {
+      const clamped = Math.min(23 * 60 + 59, mins);
+      return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
+    };
+    setPairSlots([...activePairSlots, { start: fmt(startMin), end: fmt(endMin) }]);
+  };
+
+  const removePairSlot = () => {
+    if (activePairSlots.length <= 1) return;
+    setPairSlots(activePairSlots.slice(0, -1));
+  };
   return (
     <div className="h-full flex flex-col gap-6 max-w-4xl mx-auto w-full relative">
       <div>
@@ -68,6 +132,140 @@ export function SettingsPage() {
               <span className="font-bold">Qorong'i rejim</span>
             </button>
           </div>
+        </section>
+
+        <hr className="border-slate-200 dark:border-slate-800" />
+
+        {/* Schedule Time & Weekday Settings */}
+        <section>
+          <div className="flex items-center justify-between flex-wrap gap-3 mb-6">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400 rounded-xl">
+                <Clock className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-xl font-bold">Dars vaqtlari (80 daqiqalik para)</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Kuniga {activePairSlots.length} para · Haftasiga {openDaysCount} ochiq kun × {activePairSlots.length} para = {openDaysCount * activePairSlots.length} para
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setPairSlots(DEFAULT_PARA_SLOTS)}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100"
+              >
+                08:00 dan (4 para × 80 daq)
+              </button>
+              <button
+                type="button"
+                onClick={() => setPairSlots(PRESET_0830_PARA_SLOTS)}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100"
+              >
+                08:30 dan (4 para × 80 daq)
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+            {activePairSlots.map((slot, idx) => (
+              <div
+                key={idx}
+                className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-2"
+              >
+                <div className="text-xs font-bold text-indigo-600 dark:text-indigo-400">{idx + 1}-para</div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="time"
+                    value={slot.start}
+                    onChange={(e) => updatePairTime(idx, 'start', e.target.value)}
+                    className="w-full px-2 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                  <span className="text-xs text-slate-400">–</span>
+                  <input
+                    type="time"
+                    value={slot.end}
+                    onChange={(e) => updatePairTime(idx, 'end', e.target.value)}
+                    className="w-full px-2 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 mb-6">
+            <button
+              type="button"
+              onClick={addPairSlot}
+              disabled={activePairSlots.length >= 8}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+            >
+              <Plus className="w-3.5 h-3.5" /> Para qo&apos;shish
+            </button>
+            <button
+              type="button"
+              onClick={removePairSlot}
+              disabled={activePairSlots.length <= 1}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+            >
+              <Minus className="w-3.5 h-3.5" /> Oxirgisini olib tashlash
+            </button>
+          </div>
+
+          {/* Closed Weekdays */}
+          <div className="space-y-3 mb-6">
+            <div className="flex items-center gap-2">
+              <CalendarOff className="w-4 h-4 text-rose-500" />
+              <label className="text-sm font-bold text-slate-700 dark:text-slate-300">
+                Ish kunlari (kerakli hafta kunlarini yopish)
+              </label>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Yopilgan kunlarga hech bir guruhga dars qo&apos;yilmaydi — AI jadval faqat ochiq kunlarga tuziladi. Kamida 1 kun ochiq qolishi kerak.
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+              {SCHEDULE_DAY_LABELS.map((label, dayIdx) => {
+                const isClosed = closedDays.includes(dayIdx);
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => toggleClosedDay(dayIdx)}
+                    className={`flex flex-col items-center justify-center p-3 rounded-xl border-2 text-xs font-bold transition-all ${
+                      isClosed
+                        ? 'border-rose-400 bg-rose-50 dark:bg-rose-900/25 text-rose-700 dark:text-rose-300'
+                        : 'border-emerald-400/70 bg-emerald-50/70 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <span className="text-[10px] font-medium mt-0.5 opacity-80">
+                      {isClosed ? 'Yopiq' : 'Ochiq'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Prefer Early Days Toggle */}
+          <label className="flex items-start gap-3 p-4 rounded-xl border border-indigo-200 dark:border-indigo-900/50 bg-indigo-50/50 dark:bg-indigo-900/15 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={preferEarlyDays}
+              onChange={(e) => setPreferEarlyDays(e.target.checked)}
+              className="mt-0.5 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <div>
+              <div className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                <CalendarCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                Haftaning dastlabki kunlariga joylashtirish
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Yoqilgan bo&apos;lsa, darslar avval Dushanba, Seshanba, Chorshanba... kunlariga (kuniga {activePairSlots.length} paragacha) joylanadi va haftaning oxirgi kunlari imkon qadar bo&apos;sh qoladi. Bir fan bir kunda takrorlanmasligi saqlanadi.
+              </p>
+            </div>
+          </label>
         </section>
 
         <hr className="border-slate-200 dark:border-slate-800" />
