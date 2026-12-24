@@ -1,0 +1,291 @@
+import { useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useShallow } from 'zustand/react/shallow';
+import { X, FileSpreadsheet, Printer, Image as ImageIcon, Loader2 } from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
+import { save } from '@tauri-apps/plugin-dialog';
+import { writeFile } from '@tauri-apps/plugin-fs';
+import { useDataStore } from '../stores/useDataStore';
+import { buildScheduleDoc } from '../lib/scheduleDoc';
+import { ScheduleSheet } from './ScheduleSheet';
+
+export function OfficialExportModal({
+  isOpen,
+  onClose,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+}) {
+  const store = useDataStore(
+    useShallow((s) => ({
+      groups: s.groups,
+      lessons: s.lessons,
+      teachers: s.teachers,
+      subjects: s.subjects,
+      rooms: s.rooms,
+      timetable: s.timetable,
+      institutionType: s.institutionType,
+      exportHeader: s.exportHeader,
+      setExportHeader: s.setExportHeader,
+    }))
+  );
+
+  const [scope, setScope] = useState<'ALL' | string>('ALL');
+  const [showApproval, setShowApproval] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+
+  const doc = useMemo(
+    () =>
+      buildScheduleDoc({
+        groups: store.groups,
+        lessons: store.lessons,
+        teachers: store.teachers,
+        subjects: store.subjects,
+        rooms: store.rooms,
+        timetable: store.timetable,
+        header: store.exportHeader,
+        institutionType: store.institutionType,
+        targetGroupId: scope === 'ALL' ? undefined : scope,
+        minPairs: 4,
+      }),
+    [
+      store.groups,
+      store.lessons,
+      store.teachers,
+      store.subjects,
+      store.rooms,
+      store.timetable,
+      store.exportHeader,
+      store.institutionType,
+      scope,
+    ]
+  );
+
+  const flatGroups = useMemo(() => doc.sheets.flatMap((s) => s.groups), [doc]);
+
+  if (!isOpen) return null;
+
+  const handleExportXlsx = async () => {
+    setBusy('xlsx');
+    try {
+      const path = await save({
+        defaultPath: 'jadval-namunaviy.xlsx',
+        filters: [{ name: 'Excel', extensions: ['xlsx'] }],
+      });
+      if (!path) return;
+      await invoke('export_schedule_xlsx', { doc, path });
+      alert(
+        `Namunaviy Excel fayl saqlandi! (${doc.sheets.length} ta kurs varag‘i, ${flatGroups.length} ta guruh beti)`
+      );
+    } catch (err: any) {
+      alert('Excel eksportda xatolik:\n' + (err?.message || String(err)));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handlePrintPdf = () => {
+    document.body.classList.add('official-print-mode');
+    const cleanup = () => {
+      document.body.classList.remove('official-print-mode');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    setTimeout(() => {
+      window.print();
+      // Fallback cleanup for environments where afterprint does not fire
+      setTimeout(cleanup, 1500);
+    }, 60);
+  };
+
+  const handleExportPng = async () => {
+    if (!previewRef.current) return;
+    setBusy('png');
+    try {
+      const path = await save({
+        defaultPath: scope === 'ALL' ? 'jadval-barcha.png' : 'jadval-guruh.png',
+        filters: [{ name: 'PNG Image', extensions: ['png'] }],
+      });
+      if (!path) return;
+
+      const [{ default: html2canvas }] = await Promise.all([import('html2canvas')]);
+      const canvas = await html2canvas(previewRef.current, {
+        scale: 2,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+      });
+      const blob = await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error('PNG yaratib bo‘lmadi'))),
+          'image/png'
+        )
+      );
+      await writeFile(path, new Uint8Array(await blob.arrayBuffer()));
+      alert('PNG rasm muvaffaqiyatli saqlandi!');
+    } catch (err: any) {
+      alert('PNG eksportda xatolik:\n' + (err?.message || String(err)));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <>
+      <div
+        className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 no-print"
+        onClick={onClose}
+      >
+        <div
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl w-full max-w-6xl h-[92vh] flex flex-col overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Header */}
+          <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 shrink-0">
+            <div>
+              <h3 className="font-bold text-base text-slate-900 dark:text-white">
+                Namunaviy Eksport (A4 portrait · Times New Roman · Telegram PNG)
+              </h3>
+              <p className="text-xs text-slate-500">
+                Bitta ScheduleDoc modelidan Excel, PDF/Print va PNG chiziladi ({doc.sheets.length} varaq,{' '}
+                {flatGroups.length} guruh)
+              </p>
+            </div>
+            <button onClick={onClose} className="p-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg">
+              <X className="w-5 h-5 text-slate-500" />
+            </button>
+          </div>
+
+          <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
+            {/* Controls sidebar */}
+            <div className="w-full lg:w-80 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 p-4 space-y-3.5 overflow-y-auto shrink-0">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Guruhlar ko&apos;lami</label>
+                <select
+                  value={scope}
+                  onChange={(e) => setScope(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border rounded-lg bg-background"
+                >
+                  <option value="ALL">Barcha guruhlar ({store.groups.length} ta)</option>
+                  {store.groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name} ({g.grade}-kurs/sinf)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs cursor-pointer p-2.5 rounded-lg border bg-muted/30">
+                <input
+                  type="checkbox"
+                  checked={showApproval}
+                  onChange={(e) => setShowApproval(e.target.checked)}
+                  className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+                />
+                <span>“Tasdiqlayman” va imzo qismi (Telegram PNG uchun o&apos;chirish mumkin)</span>
+              </label>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">Direktor satri</label>
+                <textarea
+                  rows={2}
+                  value={store.exportHeader.directorLine}
+                  onChange={(e) => store.setExportHeader({ directorLine: e.target.value })}
+                  className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-background"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">Sana satri</label>
+                <input
+                  type="text"
+                  value={store.exportHeader.dateLine}
+                  onChange={(e) => store.setExportHeader({ dateLine: e.target.value })}
+                  className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-background"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">Metodist / bo‘lim boshlig‘i lavozimi</label>
+                <input
+                  type="text"
+                  value={store.exportHeader.methodistTitle}
+                  onChange={(e) => store.setExportHeader({ methodistTitle: e.target.value })}
+                  className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-background"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">Metodist ismi</label>
+                <input
+                  type="text"
+                  value={store.exportHeader.methodistName}
+                  onChange={(e) => store.setExportHeader({ methodistName: e.target.value })}
+                  className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-background"
+                />
+              </div>
+
+              <div className="pt-2 space-y-2">
+                <button
+                  type="button"
+                  onClick={handleExportXlsx}
+                  disabled={!!busy || flatGroups.length === 0}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+                >
+                  {busy === 'xlsx' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <FileSpreadsheet className="w-4 h-4" />
+                  )}
+                  Namunaviy Excel (.xlsx)
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintPdf}
+                  disabled={!!busy || flatGroups.length === 0}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+                >
+                  <Printer className="w-4 h-4" /> PDF / Chop etish (A4 Portrait)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportPng}
+                  disabled={!!busy || flatGroups.length === 0}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+                >
+                  {busy === 'png' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ImageIcon className="w-4 h-4" />
+                  )}
+                  Rasm (PNG — Telegram uchun)
+                </button>
+              </div>
+            </div>
+
+            {/* Live A4 Preview */}
+            <div className="flex-1 overflow-auto bg-slate-200 dark:bg-slate-950 p-6">
+              <div ref={previewRef} className="flex flex-col gap-6 items-center bg-white py-4 px-2 mx-auto w-fit">
+                {flatGroups.map((g, idx) => (
+                  <div key={`${g.title}-${idx}`} className="shadow-sm border border-slate-300 bg-white p-4">
+                    <ScheduleSheet group={g} header={doc.header} showApproval={showApproval} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Dedicated clean print portal (only visible when body.official-print-mode is active) */}
+      {createPortal(
+        <div className="official-print-portal">
+          {flatGroups.map((g, idx) => (
+            <ScheduleSheet key={`print-${g.title}-${idx}`} group={g} header={doc.header} showApproval={showApproval} />
+          ))}
+        </div>,
+        document.body
+      )}
+    </>
+  );
+}

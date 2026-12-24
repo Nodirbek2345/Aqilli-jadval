@@ -44,14 +44,14 @@ function classifyUpdateError(err: unknown): { message: string; detail: string; s
   if (lower.includes('404') || lower.includes('not found') || lower.includes('latest.json')) {
     return {
       message:
-        "GitHub'da yangilanish manifest fayli (latest.json) topilmadi (HTTP 404). Yangi relizni qo'lda yuklab olishingiz mumkin.",
+        "Serverda yangilanish manifest fayli (latest.json) topilmadi (HTTP 404). Yangi relizni qo'lda yuklab olishingiz mumkin.",
       detail: raw,
       showReleaseLink: true,
     };
   }
   if (lower.includes('signature') || lower.includes('pubkey') || lower.includes('minisign') || lower.includes('verify')) {
     return {
-      message: "Yangilanish imzosi tasdiqlanmadi. Yangi versiyani GitHub'dan qo'lda o'rnating.",
+      message: "Yangilanish imzosi tasdiqlanmadi. Yangi versiyani qo'lda o'rnating.",
       detail: raw,
       showReleaseLink: true,
     };
@@ -72,7 +72,7 @@ function classifyUpdateError(err: unknown): { message: string; detail: string; s
     lower.includes('connection')
   ) {
     return {
-      message: "Internet aloqasi yoki GitHub'ga ulanishda muammo yuz berdi. Aloqani tekshirib qayta urinib ko'ring.",
+      message: "Internet aloqasi yoki serverga ulanishda muammo yuz berdi. Aloqani tekshirib qayta urinib ko'ring.",
       detail: raw,
       showReleaseLink: true,
     };
@@ -223,7 +223,7 @@ export function UpdatePage() {
 
           {updateStatus === 'checking' && (
             <p className="text-sm text-blue-600 dark:text-blue-400 max-w-md mx-auto mb-6 font-medium">
-              Yangi versiyalar qidirilmoqda... GitHub bilan bog&apos;lanmoqda...
+              Yangi versiyalar tekshirilmoqda...
             </p>
           )}
 
@@ -245,7 +245,7 @@ export function UpdatePage() {
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-800 dark:text-red-200 underline underline-offset-2 hover:opacity-80 ml-7"
                 >
-                  GitHub Releases sahifasini ochish <ExternalLink className="w-3.5 h-3.5" />
+                  Yuklab olish sahifasini ochish <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               )}
             </div>

@@ -3,7 +3,8 @@ use tauri::State;
 use uuid::Uuid;
 use crate::state::AppState;
 use crate::error::AppError;
-use std::collections::HashMap;
+use crate::commands::timetable::{build_domain_from_snapshot, LiveScheduleSnapshot, TOTAL_WEEK_SLOTS};
+use std::collections::{HashMap, HashSet};
 
 use eduflow_database::repositories::{
     timetable_repo::TimetableRepository,
@@ -14,11 +15,16 @@ use eduflow_database::repositories::{
     time_slot_repo::TimeSlotRepository,
 };
 use eduflow_constraints::rules::hard::*;
-use eduflow_constraints::evaluator::ConstraintRule;
+use eduflow_constraints::rules::soft::{
+    GroupGapRule, MaxConsecutiveLessonsRule, RoomCapacityEfficiencyRule,
+    RoomDistributionBalanceRule, SubjectSpreadRule, TeacherGapRule,
+};
+use eduflow_constraints::evaluator::{ConstraintRule, EvaluationResult};
 use eduflow_scheduler::SchedulerContext;
 use eduflow_constraints::scoring::ScoringEngine;
 
 use eduflow_domain::entities::audit::FactualAuditReport;
+use eduflow_domain::entities::conflict::ConflictContext;
 use eduflow_ai::audit::generate_audit_explanation;
 
 #[derive(Debug, Serialize)]
@@ -32,25 +38,48 @@ pub struct AiAuditResult {
     pub summary: Option<String>,
     pub key_issues: Vec<String>,
     pub positive_aspects: Vec<String>,
-    // Suggested actions could be mapped if needed
 }
 
 #[tauri::command]
 pub async fn run_ai_audit(
-    timetable_id: Uuid,
+    timetable_id: Option<String>,
     api_key: Option<String>,
+    snapshot: Option<LiveScheduleSnapshot>,
     state: State<'_, AppState>,
 ) -> Result<AiAuditResult, AppError> {
-    let repo = TimetableRepository::new(&state.pool);
-    let timetable = repo.get_by_id(timetable_id).await?.ok_or_else(|| AppError::not_found("Timetable not found"))?;
-    let entries = repo.list_entries(timetable_id).await?;
+    let (entries, lessons, rooms, groups, subjects, time_slots, allow_consecutive_subjects) =
+        if let Some(snap) = snapshot {
+            let dom = build_domain_from_snapshot(&snap);
+            (
+                dom.entries,
+                dom.lessons,
+                dom.rooms,
+                dom.groups,
+                dom.subjects,
+                dom.time_slots,
+                dom.allow_consecutive_subjects,
+            )
+        } else {
+            let raw_id = timetable_id
+                .ok_or_else(|| AppError::Validation("Jadval ID yoki snapshot yuborilmadi".into()))?;
+            let parsed_id = Uuid::parse_str(&raw_id)
+                .map_err(|_| AppError::Validation("Noto'g'ri Timetable ID".into()))?;
 
-    let inst_id = timetable.institution_id;
-    let lessons = LessonRepository::new(&state.pool).list_by_institution(inst_id).await?;
-    let rooms = RoomRepository::new(&state.pool).list_by_institution(inst_id).await?;
-    let groups = GroupRepository::new(&state.pool).list_by_institution(inst_id).await?;
-    let subjects = SubjectRepository::new(&state.pool).list_by_institution(inst_id).await?;
-    let time_slots = TimeSlotRepository::new(&state.pool).list_by_institution(inst_id).await?;
+            let repo = TimetableRepository::new(&state.pool);
+            let timetable = repo
+                .get_by_id(parsed_id)
+                .await?
+                .ok_or_else(|| AppError::not_found("Timetable not found"))?;
+            let entries = repo.list_entries(parsed_id).await?;
+
+            let inst_id = timetable.institution_id;
+            let lessons = LessonRepository::new(&state.pool).list_by_institution(inst_id).await?;
+            let rooms = RoomRepository::new(&state.pool).list_by_institution(inst_id).await?;
+            let groups = GroupRepository::new(&state.pool).list_by_institution(inst_id).await?;
+            let subjects = SubjectRepository::new(&state.pool).list_by_institution(inst_id).await?;
+            let time_slots = TimeSlotRepository::new(&state.pool).list_by_institution(inst_id).await?;
+            (entries, lessons, rooms, groups, subjects, time_slots, HashSet::new())
+        };
 
     let mut lesson_map = HashMap::new();
     for l in &lessons { lesson_map.insert(l.id, l.clone()); }
@@ -75,28 +104,77 @@ pub async fn run_ai_audit(
         Box::new(SpecialRoomRequirementRule { lessons: lesson_map.clone(), rooms: room_map.clone(), subjects: subject_map.clone() }),
     ];
 
-    let ctx = SchedulerContext { lessons, rooms, time_slots, hard_constraints, soft_constraints: vec![], soft_configs: vec![] };
+    let soft_constraints: Vec<Box<dyn ConstraintRule>> = vec![
+        Box::new(MaxConsecutiveLessonsRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), max_consecutive: 4, weight: 1.5 }),
+        Box::new(TeacherGapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), weight: 2.0 }),
+        Box::new(GroupGapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), weight: 2.5 }),
+        Box::new(RoomCapacityEfficiencyRule { lessons: lesson_map.clone(), rooms: room_map.clone(), groups: group_map.clone(), weight: 0.5 }),
+        Box::new(RoomDistributionBalanceRule { rooms: room_map.clone(), weight: 0.5 }),
+        Box::new(SubjectSpreadRule { lessons: lesson_map.clone(), allow_consecutive_subjects, weight: 3.0 }),
+    ];
+
+    let total_rooms = rooms.len();
+    let ctx = SchedulerContext {
+        lessons,
+        rooms,
+        time_slots,
+        hard_constraints,
+        soft_constraints,
+        soft_configs: vec![],
+    };
 
     let score = ScoringEngine::calculate_score(&entries, &ctx.hard_constraints, &ctx.soft_constraints);
 
-    // Build the deterministic Factual Audit Report
+    // Collect deduplicated factual conflict details (capped for AI prompt hygiene).
+    let mut conflict_details: Vec<ConflictContext> = Vec::new();
+    let mut conflict_strings: Vec<String> = Vec::new();
+    let mut seen_keys: HashSet<String> = HashSet::new();
+
+    for entry in &entries {
+        for rule in &ctx.hard_constraints {
+            if let EvaluationResult::HardViolation(c) = rule.evaluate(entry, &entries, &serde_json::Value::Null) {
+                let key = format!("H|{}|{}", c.rule_id, c.description);
+                if seen_keys.insert(key) {
+                    conflict_strings.push(c.description.clone());
+                    if conflict_details.len() < 25 {
+                        conflict_details.push(c);
+                    }
+                }
+            }
+        }
+    }
+    if conflict_details.len() < 25 {
+        for entry in &entries {
+            for rule in &ctx.soft_constraints {
+                if let EvaluationResult::SoftViolation(c) = rule.evaluate(entry, &entries, &serde_json::Value::Null) {
+                    let key = format!("S|{}|{}", c.rule_id, c.description);
+                    if seen_keys.insert(key) && conflict_details.len() < 25 {
+                        conflict_details.push(c);
+                    }
+                }
+            }
+        }
+    }
+
+    let total_possible_room_slots = (total_rooms as i32 * TOTAL_WEEK_SLOTS).max(1) as f64;
+    let real_room_utilization = ((entries.len() as f64 / total_possible_room_slots) * 100.0).clamp(0.0, 100.0);
+
     let factual_report = FactualAuditReport {
         hard_conflicts: score.hard_conflicts_count as i32,
         soft_violations: score.soft_violations_count as i32,
         quality_score: score.overall_quality,
-        room_utilization: 0.0, // TODO: calculate from room_time_utilization
-        teacher_workload_balance: 0.0, // TODO: calculate from TeacherGapRule / etc
-        conflict_details: vec![], // TODO: map score.hard_conflicts properly if needed
+        room_utilization: real_room_utilization,
+        teacher_workload_balance: score.teacher_balance_score,
+        conflict_details,
     };
 
-    // Ask AI Provider for explanation
     let ai_explanation = generate_audit_explanation(&factual_report, api_key).await;
 
     let mut result = AiAuditResult {
         quality: score.overall_quality,
         hard_conflicts: score.hard_conflicts_count as i32,
         soft_violations: score.soft_violations_count as i32,
-        conflicts: vec![], // mapped strings
+        conflicts: conflict_strings,
         explanation: None,
         summary: None,
         key_issues: vec![],
@@ -109,7 +187,9 @@ pub async fn run_ai_audit(
         result.key_issues = exp.key_issues;
         result.positive_aspects = exp.positive_aspects;
     } else {
-        result.explanation = Some("Sun'iy intellekt xizmati mavjud emas. Deterministic baholash ko'rsatilmoqda.".to_string());
+        result.explanation = Some(
+            "Sun'iy intellekt xizmati mavjud emas. Deterministic baholash ko'rsatilmoqda.".to_string(),
+        );
     }
 
     Ok(result)

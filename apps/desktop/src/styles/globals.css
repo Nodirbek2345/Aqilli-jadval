@@ -91,3 +91,89 @@
   user-select: none;
   -webkit-user-select: none;
 }
+
+/* Official ScheduleSheet layout (from EKSPORT_YECHIMI.md) */
+.schedule-sheet {
+  background: #fff;
+  color: #000;
+  width: 190mm;
+  margin: 0 auto;
+  font: 10pt/1.05 "Times New Roman", serif;
+}
+.schedule-sheet table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.schedule-sheet th,
+.schedule-sheet td {
+  border: 1px solid #000;
+  text-align: center;
+  vertical-align: middle;
+  white-space: pre-line;
+  height: 19pt;
+  padding: 1px 3px;
+  color: #000;
+  background: #fff;
+}
+.schedule-sheet .title-cell {
+  font-weight: 700;
+  font-size: 11pt;
+  height: 22pt;
+}
+.schedule-sheet .head-h {
+  font-weight: 700;
+}
+.schedule-sheet .head-v {
+  height: 54pt;
+  font-weight: 700;
+}
+.schedule-sheet .v {
+  display: inline-block;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+.schedule-sheet .approve {
+  text-align: right;
+  white-space: pre-line;
+  margin-bottom: 8pt;
+  font-size: 10.5pt;
+}
+.schedule-sheet footer {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 10pt;
+  font-size: 10.5pt;
+}
+.official-print-portal {
+  display: none;
+}
+
+@media print {
+  body.official-print-mode > #root,
+  body.official-print-mode .no-print {
+    display: none !important;
+  }
+  body.official-print-mode {
+    background: #fff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  body.official-print-mode .official-print-portal {
+    display: block !important;
+    visibility: visible !important;
+  }
+  body.official-print-mode .official-print-portal * {
+    visibility: visible !important;
+  }
+  body.official-print-mode .schedule-sheet {
+    page-break-after: always;
+    break-after: page;
+    width: 100%;
+    margin: 0;
+  }
+  body.official-print-mode .schedule-sheet:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}

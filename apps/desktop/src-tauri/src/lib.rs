@@ -75,6 +75,7 @@ pub fn run() {
             commands::timetable::publish_timetable,
             commands::timetable::validate_for_export,
             commands::timetable::export_excel,
+            commands::timetable::export_schedule_xlsx,
             commands::audit::run_ai_audit,
             commands::simulation::simulate_entry_move,
             commands::constraints::list_constraints,

@@ -100,7 +100,7 @@ impl ConstraintRule for GroupOverlapRule {
                         let is_split = matches!(
                             (&entry_lesson.teaching_mode, &existing_lesson.teaching_mode),
                             (eduflow_domain::entities::lesson::TeachingMode::SplitTeaching, eduflow_domain::entities::lesson::TeachingMode::SplitTeaching)
-                        );
+                        ) && entry_lesson.subject_id == existing_lesson.subject_id;
                         if !is_split {
                             return EvaluationResult::HardViolation(eduflow_domain::entities::conflict::ConflictContext {
                                 rule_id: "group_overlap".into(),

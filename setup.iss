@@ -1,5 +1,5 @@
 #define MyAppName "Aqlli Jadval"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.1.4"
 #define MyAppPublisher "EduFlow"
 #define MyAppExeName "eduflow-desktop.exe"
 #define MyAppIcon "apps\desktop\src-tauri\icons\icon.ico"

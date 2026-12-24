@@ -92,7 +92,11 @@ export function getAllowedConsecutiveSubjectIds(constraints: Constraint[]): Set<
 }
 
 function canShareGroupSlot(a: Lesson, b: Lesson): boolean {
-  return a.teachingMode === 'SplitTeaching' && b.teachingMode === 'SplitTeaching';
+  return (
+    a.teachingMode === 'SplitTeaching' &&
+    b.teachingMode === 'SplitTeaching' &&
+    a.subjectId === b.subjectId
+  );
 }
 
 function pushCellConflict(map: Map<string, string[]>, entryId: string, msg: string) {
@@ -222,8 +226,8 @@ export function analyzeTimetableConflicts(
     }
   }
 
-  // Detect overlaps inside each (day, slot) bucket
-  for (const [key, entries] of byDaySlot) {
+    // Detect overlaps inside each (day, slot) bucket
+    for (const [key, entries] of byDaySlot) {
     if (entries.length < 2) continue;
     const [day, slot] = key.split('-').map(Number);
     const dayName = SCHEDULE_DAYS[day] || `Kun ${day + 1}`;
@@ -236,6 +240,9 @@ export function analyzeTimetableConflicts(
       const lesson = lessonMap.get(e.lessonId);
       if (lesson) {
         for (const tid of lesson.teacherIds) {
+          const tName = teacherNameMap.get(tid) || '';
+          // EKSPORT_YECHIMI.md §6: "Vakant" is not a real teacher clash
+          if (tName.trim().toLowerCase() === 'vakant') continue;
           const list = byTeacher.get(tid);
           if (list) list.push(e);
           else byTeacher.set(tid, [e]);
@@ -426,7 +433,8 @@ function hasHardConflictAt(
   timetable: TimetableEntry[],
   lessonMap: Map<string, Lesson>,
   groupMap: Map<string, Group>,
-  roomMap: Map<string, Room>
+  roomMap: Map<string, Room>,
+  vacantTeacherIds: Set<string> = new Set()
 ): boolean {
   if (roomId && roomId !== 'no-room') {
     const room = roomMap.get(roomId);
@@ -440,7 +448,13 @@ function hasHardConflictAt(
     const other = lessonMap.get(e.lessonId);
     if (!other) continue;
     if (other.groupId === lesson.groupId && !canShareGroupSlot(lesson, other)) return true;
-    if (lesson.teacherIds.some((tid) => other.teacherIds.includes(tid))) return true;
+    if (
+      lesson.teacherIds.some(
+        (tid) => !vacantTeacherIds.has(tid) && other.teacherIds.includes(tid)
+      )
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -486,11 +500,15 @@ export function findBestPlacement(
   lessons: Lesson[],
   groups: Group[],
   rooms: Room[],
-  constraints: Constraint[] = []
+  constraints: Constraint[] = [],
+  teachers: Teacher[] = []
 ): PlacementSuggestion | null {
   const lessonMap = new Map(lessons.map((l) => [l.id, l]));
   const groupMap = new Map(groups.map((g) => [g.id, g]));
   const roomMap = new Map(rooms.map((r) => [r.id, r]));
+  const vacantTeacherIds = new Set(
+    teachers.filter((t) => t.name.trim().toLowerCase() === 'vakant').map((t) => t.id)
+  );
   const lesson = lessonMap.get(entry.lessonId);
   if (!lesson) return null;
 
@@ -523,7 +541,7 @@ export function findBestPlacement(
         // Only consider staying if a different valid room solves a room/capacity conflict
         for (const roomId of candidateRooms) {
           if (roomId === entry.roomId) continue;
-          if (!hasHardConflictAt(lesson, day, slot, roomId, excludeIds, timetable, lessonMap, groupMap, roomMap)) {
+          if (!hasHardConflictAt(lesson, day, slot, roomId, excludeIds, timetable, lessonMap, groupMap, roomMap, vacantTeacherIds)) {
             const soft = softPenaltyAt(lesson, day, slot, entry.id, timetable, lessonMap, allowedConsecutive);
             if (soft.penalty < bestScore) {
               bestScore = soft.penalty;
@@ -538,7 +556,7 @@ export function findBestPlacement(
       // Check room-independent conflict first for speed
       let pickedRoom: string | null = null;
       for (const roomId of candidateRooms) {
-        if (!hasHardConflictAt(lesson, day, slot, roomId, excludeIds, timetable, lessonMap, groupMap, roomMap)) {
+        if (!hasHardConflictAt(lesson, day, slot, roomId, excludeIds, timetable, lessonMap, groupMap, roomMap, vacantTeacherIds)) {
           pickedRoom = roomId;
           break;
         }
@@ -593,6 +611,9 @@ export function autoResolveConflicts(
   const lessonMap = new Map(lessons.map((l) => [l.id, l]));
   const groupMap = new Map(groups.map((g) => [g.id, g]));
   const roomMap = new Map(rooms.map((r) => [r.id, r]));
+  const vacantTeacherIds = new Set(
+    teachers.filter((t) => t.name.trim().toLowerCase() === 'vakant').map((t) => t.id)
+  );
   const allowedConsecutive = getAllowedConsecutiveSubjectIds(constraints);
   const movedIds = new Set<string>();
 
@@ -616,7 +637,7 @@ export function autoResolveConflicts(
       const entry = working[idx];
 
       // 1a. Try direct conflict-free move
-      const suggestion = findBestPlacement(entry, working, lessons, groups, rooms, constraints);
+      const suggestion = findBestPlacement(entry, working, lessons, groups, rooms, constraints, teachers);
       if (suggestion) {
         working[idx] = { ...entry, day: suggestion.day, slot: suggestion.slot, roomId: suggestion.roomId };
         movedIds.add(entry.id);
@@ -649,8 +670,8 @@ export function autoResolveConflicts(
         working[j].slot = aSlot;
 
         const excl = new Set([working[idx].id, working[j].id]);
-        const conflictA = hasHardConflictAt(lessonA, bDay, bSlot, working[idx].roomId, excl, working, lessonMap, groupMap, roomMap);
-        const conflictB = hasHardConflictAt(lessonB, aDay, aSlot, working[j].roomId, excl, working, lessonMap, groupMap, roomMap);
+        const conflictA = hasHardConflictAt(lessonA, bDay, bSlot, working[idx].roomId, excl, working, lessonMap, groupMap, roomMap, vacantTeacherIds);
+        const conflictB = hasHardConflictAt(lessonB, aDay, aSlot, working[j].roomId, excl, working, lessonMap, groupMap, roomMap, vacantTeacherIds);
 
         if (!conflictA && !conflictB) {
           const nextHard = analyzeTimetableConflicts(working, lessons, teachers, groups, rooms, subjects, constraints)
@@ -696,7 +717,7 @@ export function autoResolveConflicts(
       const curSoft = softPenaltyAt(lesson, entry.day, entry.slot, entry.id, working, lessonMap, allowedConsecutive);
       if (curSoft.penalty <= 0) continue;
 
-      const suggestion = findBestPlacement(entry, working, lessons, groups, rooms, constraints);
+      const suggestion = findBestPlacement(entry, working, lessons, groups, rooms, constraints, teachers);
       if (suggestion && suggestion.softPenalty + 0.1 < curSoft.penalty) {
         working[i] = { ...entry, day: suggestion.day, slot: suggestion.slot, roomId: suggestion.roomId };
         movedIds.add(entry.id);

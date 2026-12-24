@@ -113,6 +113,13 @@ export interface AutoRule {
   active: boolean;
 }
 
+export interface ExportHeaderConfig {
+  directorLine: string;
+  dateLine: string;
+  methodistTitle: string;
+  methodistName: string;
+}
+
 // ============ Store ============
 
 interface DataState {
@@ -133,6 +140,7 @@ interface DataState {
   institutionType: 'school' | 'college' | 'university';
   academicYear: string;
   geminiApiKey: string;
+  exportHeader: ExportHeaderConfig;
 
   // Teachers
   addTeacher: (t: Omit<Teacher, 'id' | 'createdAt'>) => void;
@@ -143,6 +151,7 @@ interface DataState {
   // Groups
   addGroup: (g: Omit<Group, 'id' | 'createdAt'>) => void;
   updateGroup: (id: string, g: Partial<Group>) => void;
+  updateGroupsBulk: (ids: string[], g: Partial<Pick<Group, 'studentCount' | 'grade' | 'shift'>>) => void;
   deleteGroup: (id: string) => void;
   clearGroups: () => void;
 
@@ -160,6 +169,9 @@ interface DataState {
 
   // Lessons
   addLesson: (l: Omit<Lesson, 'id' | 'createdAt'>) => void;
+  addLessonsBulk: (items: Omit<Lesson, 'id' | 'createdAt'>[]) => number;
+  updateLesson: (id: string, data: Partial<Omit<Lesson, 'id' | 'createdAt'>>) => void;
+  copyGroupLessons: (sourceGroupId: string, targetGroupIds: string[], skipSameSubject?: boolean) => { added: number; skipped: number };
   deleteLesson: (id: string) => void;
   clearLessons: () => void;
 
@@ -203,6 +215,7 @@ interface DataState {
   setInstitutionType: (type: 'school' | 'college' | 'university') => void;
   setAcademicYear: (year: string) => void;
   setGeminiApiKey: (key: string) => void;
+  setExportHeader: (header: Partial<ExportHeaderConfig>) => void;
 
   // Import & Clear
   importData: (data: { teachers?: Omit<Teacher, 'id' | 'createdAt'>[] | any[]; groups?: Omit<Group, 'id' | 'createdAt'>[] | any[]; subjects?: Omit<Subject, 'id' | 'createdAt'>[] | any[]; rooms?: Omit<Room, 'id' | 'createdAt'>[] | any[]; lessons?: Omit<Lesson, 'id' | 'createdAt'>[] | any[] }) => void;
@@ -238,6 +251,12 @@ export const useDataStore = create<DataState>()(
       institutionType: 'school',
       academicYear: '2024-2025',
       geminiApiKey: '',
+      exportHeader: {
+        directorLine: 'Direktor:\n________________',
+        dateLine: '«___» __________ 202__ yil',
+        methodistTitle: 'O‘quv metodik bo‘lim boshlig‘i:',
+        methodistName: '________________',
+      },
 
       // Teachers
       addTeacher: (t) => set((s) => ({
@@ -265,6 +284,12 @@ export const useDataStore = create<DataState>()(
       updateGroup: (id, data) => set((s) => ({
         groups: s.groups.map((g) => (g.id === id ? { ...g, ...data } : g)),
       })),
+      updateGroupsBulk: (ids, data) => set((s) => {
+        const idSet = new Set(ids);
+        return {
+          groups: s.groups.map((g) => (idSet.has(g.id) ? { ...g, ...data } : g)),
+        };
+      }),
       deleteGroup: (id) => set((s) => ({
         groups: s.groups.filter((g) => g.id !== id),
         lessons: s.lessons.filter((l) => l.groupId !== id),
@@ -305,6 +330,61 @@ export const useDataStore = create<DataState>()(
       addLesson: (l) => set((s) => ({
         lessons: [...s.lessons, { ...l, id: uid(), createdAt: now() }],
       })),
+      addLessonsBulk: (items) => {
+        if (items.length === 0) return 0;
+        const ts = now();
+        const created = items.map((l) => ({ ...l, id: uid(), createdAt: ts }));
+        set((s) => ({ lessons: [...s.lessons, ...created] }));
+        return created.length;
+      },
+      updateLesson: (id, data) => set((s) => ({
+        lessons: s.lessons.map((l) => (l.id === id ? { ...l, ...data } : l)),
+      })),
+      copyGroupLessons: (sourceGroupId, targetGroupIds, skipSameSubject = true) => {
+        const state = get();
+        const sourceLessons = state.lessons.filter((l) => l.groupId === sourceGroupId);
+        if (sourceLessons.length === 0 || targetGroupIds.length === 0) {
+          return { added: 0, skipped: 0 };
+        }
+        const existingByGroupSubject = new Set<string>();
+        const existingExact = new Set<string>();
+        for (const l of state.lessons) {
+          existingByGroupSubject.add(`${l.groupId}|${l.subjectId}`);
+          const tKey = [...l.teacherIds].sort().join(',');
+          existingExact.add(`${l.groupId}|${l.subjectId}|${tKey}`);
+        }
+        const ts = now();
+        const additions: Lesson[] = [];
+        let skipped = 0;
+        for (const targetId of targetGroupIds) {
+          if (targetId === sourceGroupId) continue;
+          for (const src of sourceLessons) {
+            const gsKey = `${targetId}|${src.subjectId}`;
+            const tKey = [...src.teacherIds].sort().join(',');
+            const exactKey = `${targetId}|${src.subjectId}|${tKey}`;
+            if ((skipSameSubject && existingByGroupSubject.has(gsKey)) || (!skipSameSubject && existingExact.has(exactKey))) {
+              skipped++;
+              continue;
+            }
+            additions.push({
+              id: uid(),
+              subjectId: src.subjectId,
+              teacherIds: [...src.teacherIds],
+              groupId: targetId,
+              weeklyHours: src.weeklyHours,
+              workloadMode: src.workloadMode,
+              teachingMode: src.teachingMode,
+              createdAt: ts,
+            });
+            existingByGroupSubject.add(gsKey);
+            existingExact.add(exactKey);
+          }
+        }
+        if (additions.length > 0) {
+          set((s) => ({ lessons: [...s.lessons, ...additions] }));
+        }
+        return { added: additions.length, skipped };
+      },
       deleteLesson: (id) => set((s) => ({
         lessons: s.lessons.filter((l) => l.id !== id),
       })),
@@ -434,6 +514,9 @@ export const useDataStore = create<DataState>()(
       setInstitutionType: (type) => set({ institutionType: type }),
       setAcademicYear: (year) => set({ academicYear: year }),
       setGeminiApiKey: (key) => set({ geminiApiKey: key }),
+      setExportHeader: (header) => set((s) => ({
+        exportHeader: { ...s.exportHeader, ...header },
+      })),
 
       // Import
       importData: (data) => set((s) => ({

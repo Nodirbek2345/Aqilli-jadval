@@ -320,6 +320,7 @@ export function TimetableEditorPage() {
   const [notice, setNotice] = useState<{ kind: 'warn' | 'ok'; text: string } | null>(null);
   const [showPanel, setShowPanel] = useState(true);
   const [panelFilter, setPanelFilter] = useState('');
+  const [editorView, setEditorView] = useState<'single' | 'all'>('single');
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Sync deep-link query params from ConflictsPage
@@ -430,10 +431,19 @@ export function TimetableEditorPage() {
         }
         const other = lessonMap.get(e.lessonId);
         if (!other) continue;
-        if (lesson.teacherIds?.some((t) => other.teacherIds?.includes(t))) {
+        if (
+          lesson.teacherIds?.some(
+            (t) =>
+              (teacherMap.get(t)?.name || '').trim().toLowerCase() !== 'vakant' &&
+              other.teacherIds?.includes(t)
+          )
+        ) {
           w.push(`O'qituvchi konflikti: shu vaqtda "${subjectMap.get(other.subjectId)?.name}" darsida band`);
         }
-        const bothSplit = lesson.teachingMode === 'SplitTeaching' && other.teachingMode === 'SplitTeaching';
+        const bothSplit =
+          lesson.teachingMode === 'SplitTeaching' &&
+          other.teachingMode === 'SplitTeaching' &&
+          lesson.subjectId === other.subjectId;
         if (other.groupId === lesson.groupId && !bothSplit) {
           w.push('Sinf/guruh konflikti: shu vaqtda boshqa dars bor');
         }
@@ -513,8 +523,8 @@ export function TimetableEditorPage() {
   const activeModalConflicts = activeModalEntry ? analysis.cellConflicts.get(activeModalEntry.id) || [] : [];
   const activeModalSuggestion = useMemo(() => {
     if (!activeModalEntry || activeModalConflicts.length === 0) return null;
-    return findBestPlacement(activeModalEntry, timetable, lessons, groups, rooms, constraints);
-  }, [activeModalEntry, activeModalConflicts.length, timetable, lessons, groups, rooms, constraints]);
+    return findBestPlacement(activeModalEntry, timetable, lessons, groups, rooms, constraints, teachers);
+  }, [activeModalEntry, activeModalConflicts.length, timetable, lessons, groups, rooms, constraints, teachers]);
 
   const handleApplySuggestion = useCallback(() => {
     if (!activeModalEntry || !activeModalSuggestion) return;
@@ -559,6 +569,33 @@ export function TimetableEditorPage() {
         required: l.weeklyHours,
       }));
   }, [selectedGroupId, lessons, subjectMap, lessonPlacedCounts]);
+
+  const groupPlacedSummary = useMemo(() => {
+    const req = new Map<string, number>();
+    const plc = new Map<string, number>();
+    for (const g of groups) {
+      req.set(g.id, 0);
+      plc.set(g.id, 0);
+    }
+    for (const l of lessons) {
+      req.set(l.groupId, (req.get(l.groupId) || 0) + l.weeklyHours);
+      plc.set(l.groupId, (plc.get(l.groupId) || 0) + (lessonPlacedCounts.get(l.id) || 0));
+    }
+    return { req, plc };
+  }, [groups, lessons, lessonPlacedCounts]);
+
+  const allGroupsCellMap = useMemo(() => {
+    const map = new Map<string, (typeof timetable)>();
+    for (const e of timetable) {
+      const l = lessonMap.get(e.lessonId);
+      if (!l) continue;
+      const k = `${l.groupId}|${e.day}|${e.slot}`;
+      const list = map.get(k);
+      if (list) list.push(e);
+      else map.set(k, [e]);
+    }
+    return map;
+  }, [timetable, lessonMap]);
 
   const cellKey = (d: number, s: number) => `${d}-${s}`;
 
@@ -631,27 +668,171 @@ export function TimetableEditorPage() {
         </div>
       )}
 
-      {/* Group selector */}
-      <div className="flex items-center gap-3 bg-card p-2.5 rounded-xl border shadow-sm">
-        <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Sinf / Guruh:</label>
-        <select
-          value={selectedGroupId}
-          onChange={(e) => setSelectedGroupId(e.target.value)}
-          className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-1.5 text-xs font-medium min-w-[180px]"
-        >
-          {groups.map((g) => (
-            <option key={g.id} value={g.id}>
-              {g.name}
-            </option>
-          ))}
-        </select>
-        <span className="ml-auto text-[11px] text-slate-400 hidden sm:inline">
-          Darsni sudrab ko&apos;chiring yoki katak ustiga bosing
-        </span>
+      {/* Group selector + view toggle + coverage pills */}
+      <div className="flex flex-wrap items-center gap-2 bg-card p-2.5 rounded-xl border shadow-sm">
+        <div className="flex items-center rounded-lg border border-border overflow-hidden shrink-0">
+          <button
+            type="button"
+            onClick={() => setEditorView('single')}
+            className={`px-3 py-1.5 text-xs font-semibold transition-colors ${
+              editorView === 'single'
+                ? 'bg-brand-600 text-white'
+                : 'bg-background text-muted-foreground hover:bg-muted'
+            }`}
+          >
+            Bitta guruh
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditorView('all')}
+            className={`px-3 py-1.5 text-xs font-semibold transition-colors ${
+              editorView === 'all'
+                ? 'bg-brand-600 text-white'
+                : 'bg-background text-muted-foreground hover:bg-muted'
+            }`}
+          >
+            Barcha guruhlar ({groups.length})
+          </button>
+        </div>
+
+        {editorView === 'single' && (
+          <div className="flex items-center gap-1.5 overflow-x-auto flex-1 min-w-0 custom-scrollbar">
+            {groups.map((g) => {
+              const req = groupPlacedSummary.req.get(g.id) || 0;
+              const plc = groupPlacedSummary.plc.get(g.id) || 0;
+              const active = g.id === selectedGroupId;
+              const done = req > 0 && plc >= req;
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => setSelectedGroupId(g.id)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold border whitespace-nowrap transition-colors flex items-center gap-1.5 ${
+                    active
+                      ? 'bg-brand-600 text-white border-brand-600'
+                      : done
+                        ? 'bg-green-50 dark:bg-green-900/15 border-green-200 dark:border-green-800 text-green-700 dark:text-green-300'
+                        : req === 0
+                          ? 'bg-amber-50 dark:bg-amber-900/15 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300'
+                          : 'bg-background border-border text-foreground hover:bg-muted'
+                  }`}
+                >
+                  <span>{g.name}</span>
+                  <span className={`text-[10px] tabular-nums ${active ? 'text-white/85' : 'opacity-75'}`}>
+                    {plc}/{req}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {editorView === 'all' && (
+          <span className="text-xs text-muted-foreground">
+            Istalgan katakka bosib shu guruh va soatni darhol tahrirlang
+          </span>
+        )}
       </div>
 
       {/* Grid + Panel */}
       <div className="flex-1 flex gap-3 overflow-hidden min-h-0">
+        {editorView === 'all' ? (
+          <div className="flex-1 bg-white dark:bg-slate-900 rounded-xl border shadow-sm overflow-auto custom-scrollbar">
+            <div className="min-w-[920px] p-3">
+              <table className="w-full border-collapse text-xs">
+                <thead>
+                  <tr>
+                    <th className="border p-2 bg-slate-100 dark:bg-slate-800 font-bold sticky left-0 z-20 min-w-[96px]">
+                      Guruh
+                    </th>
+                    {SCHEDULE_DAYS.map((day) => (
+                      <th
+                        key={day}
+                        colSpan={SLOTS.length}
+                        className="border p-1.5 bg-brand-50 dark:bg-brand-900/30 font-bold text-brand-800 dark:text-brand-200 text-center"
+                      >
+                        {day}
+                      </th>
+                    ))}
+                  </tr>
+                  <tr>
+                    <th className="border p-1 bg-slate-50 dark:bg-slate-800/50 sticky left-0 z-20 text-[10px] text-slate-400">
+                      Soat
+                    </th>
+                    {SCHEDULE_DAYS.map((_d, di) =>
+                      SLOTS.map((_s, si) => (
+                        <th
+                          key={`${di}-${si}`}
+                          className="border p-0.5 bg-slate-50 dark:bg-slate-800/50 text-[9px] text-slate-500 text-center w-14"
+                        >
+                          {si + 1}
+                        </th>
+                      ))
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {groups.map((g) => (
+                    <tr key={g.id}>
+                      <td className="border p-2 font-bold sticky left-0 bg-white dark:bg-slate-900 z-10 whitespace-nowrap">
+                        <div>{g.name}</div>
+                        <div className="text-[10px] font-normal text-slate-400">
+                          {groupPlacedSummary.plc.get(g.id) || 0}/{groupPlacedSummary.req.get(g.id) || 0}s
+                        </div>
+                      </td>
+                      {SCHEDULE_DAYS.map((_d, di) =>
+                        SLOTS.map((_s, si) => {
+                          const cellEntries = allGroupsCellMap.get(`${g.id}|${di}|${si}`) || [];
+                          const hasConflict = cellEntries.some(
+                            (ce) => (analysis.cellConflicts.get(ce.id)?.length || 0) > 0
+                          );
+                          return (
+                            <td
+                              key={`${di}-${si}`}
+                              onClick={() => {
+                                setSelectedGroupId(g.id);
+                                setEditorView('single');
+                                setEditModal({ day: di, slot: si, entryId: cellEntries[0]?.id });
+                              }}
+                              title={`${g.name} — ${SCHEDULE_DAYS[di]}, ${si + 1}-soat (tahrirlash)`}
+                              className={`border p-0.5 h-11 text-center cursor-pointer transition-colors ${
+                                hasConflict
+                                  ? 'bg-red-50 dark:bg-red-900/30 ring-2 ring-inset ring-red-500'
+                                  : 'hover:bg-brand-50/50 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              {cellEntries.length > 0 && (
+                                <div className="flex flex-col gap-0.5 h-full justify-center">
+                                  {cellEntries.map((ce) => {
+                                    const l = lessonMap.get(ce.lessonId);
+                                    const sub = l ? subjectMap.get(l.subjectId) : null;
+                                    if (!sub) return null;
+                                    return (
+                                      <div
+                                        key={ce.id}
+                                        className="rounded px-0.5 text-[9px] font-bold truncate"
+                                        style={{
+                                          backgroundColor: `${sub.color}22`,
+                                          borderBottom: `2px solid ${sub.color}`,
+                                        }}
+                                      >
+                                        {sub.shortName || sub.name.substring(0, 4)}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </td>
+                          );
+                        })
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
         <div className="flex-1 bg-white dark:bg-slate-900 rounded-xl border shadow-sm overflow-auto custom-scrollbar">
           <div className="min-w-[780px] p-3">
             <table className="w-full border-collapse">
@@ -754,9 +935,10 @@ export function TimetableEditorPage() {
             </table>
           </div>
         </div>
+        )}
 
         {/* Side lesson panel */}
-        {showPanel && (
+        {showPanel && editorView === 'single' && (
           <div className="w-60 bg-white dark:bg-slate-900 rounded-xl border shadow-sm flex flex-col overflow-hidden shrink-0">
             <div className="p-2.5 border-b bg-slate-50 dark:bg-slate-800/50">
               <h3 className="font-bold text-xs text-slate-700 dark:text-slate-300 mb-1.5">Darslar ro&apos;yxati</h3>
