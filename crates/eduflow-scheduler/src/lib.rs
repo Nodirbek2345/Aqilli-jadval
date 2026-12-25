@@ -291,11 +291,16 @@ impl SchedulingEngine {
         let mut best_error: Option<(usize, DomainError)> = None;
         let mut best_complete: Option<((usize, usize, usize), Vec<TimetableEntry>)> = None;
         let mut best_partial: Option<(Vec<TimetableEntry>, Vec<Uuid>)> = None;
-        let attempts = if has_multi_slot_lessons { 12 } else { MAX_ATTEMPTS };
-
         let stagger_slots_for_full_three = opts.max_auto_pairs_per_day == Some(3) && sorted_slots.len() == 3;
         let max_g_load_val = group_load.values().copied().max().unwrap_or(0) as usize;
         let all_three_full = stagger_slots_for_full_three && max_g_load_val == active_days.len() * 3;
+        let attempts = if has_multi_slot_lessons {
+            12
+        } else if all_three_full {
+            96
+        } else {
+            MAX_ATTEMPTS
+        };
 
         for attempt in 0..attempts {
             let mut order: Vec<(usize, &Lesson)> = units.iter().copied().enumerate().collect();
