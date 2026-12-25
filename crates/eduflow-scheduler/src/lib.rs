@@ -160,9 +160,10 @@ impl SchedulingEngine {
             });
         }
 
-        // Precompute teacher and group weekly loads for MRV hardness ranking.
+        // Precompute teacher/group weekly loads and MRV hardness ranking.
         let mut teacher_load: HashMap<Uuid, i32> = HashMap::new();
         let mut group_load: HashMap<Uuid, i32> = HashMap::new();
+        let mut teacher_open_slots: HashMap<Uuid, usize> = HashMap::new();
         for l in &ctx.lessons {
             let hrs = l.hours_per_week.max(0);
             *group_load.entry(l.group_id).or_insert(0) += hrs;
@@ -170,6 +171,43 @@ impl SchedulingEngine {
                 *teacher_load.entry(*tid).or_insert(0) += hrs;
             }
         }
+        // Estimate each teacher's open (day, slot) count so teachers with blocked days are scheduled FIRST.
+        let null_val = serde_json::Value::Null;
+        let first_room_id = ctx.rooms.first().map(|r| r.id).unwrap_or_else(Uuid::nil);
+        for l in &ctx.lessons {
+            for &tid in &l.teacher_ids {
+                if teacher_open_slots.contains_key(&tid) {
+                    continue;
+                }
+                let mut open_cnt = 0usize;
+                for &d_idx in &active_days {
+                    for slot in &sorted_slots {
+                        let probe = TimetableEntry {
+                            id: Uuid::nil(),
+                            timetable_id: Uuid::nil(),
+                            lesson_id: l.id,
+                            room_id: first_room_id,
+                            day_of_week: SCHEDULE_DAYS[d_idx],
+                            slot_id: slot.id,
+                            is_locked: false,
+                            created_at: Utc::now(),
+                            updated_at: Utc::now(),
+                        };
+                        let blocked_by_avail = ctx.hard_constraints.iter().any(|rule| {
+                            matches!(
+                                rule.evaluate(&probe, &[], &null_val),
+                                EvaluationResult::HardViolation(c) if c.rule_id == "teacher_availability"
+                            )
+                        });
+                        if !blocked_by_avail {
+                            open_cnt += 1;
+                        }
+                    }
+                }
+                teacher_open_slots.insert(tid, open_cnt);
+            }
+        }
+        let max_grid = active_days.len() * sorted_slots.len();
 
         // Expand lessons into unit placements (preserving hours_per_week semantics).
         let mut units: Vec<&Lesson> = Vec::new();
@@ -180,14 +218,23 @@ impl SchedulingEngine {
         }
         let total_units = units.len();
 
-        // Pre-rank lessons by MRV hardness.
+        // Pre-rank lessons by MRV hardness (splits, duration, fewest open teacher slots, load).
         let base_key = |l: &Lesson| -> (i32, i32, i32, i32, Uuid) {
             let is_split = if matches!(l.teaching_mode, TeachingMode::SplitTeaching) { 1 } else { 0 };
             let multi_teacher = if l.teacher_ids.len() > 1 { 1 } else { 0 };
-            let max_t_load = l.teacher_ids.iter().filter_map(|t| teacher_load.get(t)).copied().max().unwrap_or(0);
+            let max_t_pressure = l
+                .teacher_ids
+                .iter()
+                .map(|t| {
+                    let load = teacher_load.get(t).copied().unwrap_or(0);
+                    let blocked = max_grid.saturating_sub(teacher_open_slots.get(t).copied().unwrap_or(max_grid)) as i32;
+                    load + blocked * 2
+                })
+                .max()
+                .unwrap_or(0);
             let g_load = group_load.get(&l.group_id).copied().unwrap_or(0);
             // Larger values placed FIRST (descending).
-            (is_split * 2 + multi_teacher, l.duration_slots, max_t_load, g_load, l.id)
+            (is_split * 2 + multi_teacher, l.duration_slots, max_t_pressure, g_load, l.id)
         };
 
         let mut best_error: Option<(usize, DomainError)> = None;
@@ -560,12 +607,205 @@ impl SchedulingEngine {
         }
 
         // Post-construction passes:
-        // 1) Rebalance any 4th+ lesson from overloaded days onto open days with < 3 lessons.
-        // 2) Eliminate internal group gaps (e.g. [0, 1, 3] -> [0, 1, 2]) strictly preserving hard constraints.
+        // 1) If any lessons remained unplaced, run smart 1-swap repair to relocate single blockers.
+        // 2) Rebalance any 4th+ lesson from overloaded days onto open days with < 3 lessons.
+        // 3) Eliminate internal group gaps (e.g. [0, 1, 3] -> [0, 1, 2]) strictly preserving hard constraints.
+        if !unplaced_lesson_ids.is_empty() {
+            Self::repair_unplaced_via_swap(ctx, &mut timetable, &mut unplaced_lesson_ids, sorted_slots, active_days);
+        }
         Self::rebalance_to_three_pairs(ctx, &mut timetable, sorted_slots, active_days);
         Self::compact_group_gaps(ctx, &mut timetable, sorted_slots, active_days, prefer_early_days);
 
         Ok((timetable, unplaced_lesson_ids))
+    }
+
+    fn is_valid_entry(
+        ctx: &SchedulerContext,
+        entry: &TimetableEntry,
+        timetable: &[TimetableEntry],
+    ) -> bool {
+        let null_val = serde_json::Value::Null;
+        ctx.hard_constraints.iter().all(|rule| {
+            matches!(rule.evaluate(entry, timetable, &null_val), EvaluationResult::Valid)
+        })
+    }
+
+    /// Tries to place unplaced lessons either directly (if a freed slot exists) or via a
+    /// safe 1-lesson relocation swap that strictly preserves all hard constraints.
+    fn repair_unplaced_via_swap(
+        ctx: &SchedulerContext,
+        timetable: &mut Vec<TimetableEntry>,
+        unplaced_lesson_ids: &mut Vec<Uuid>,
+        sorted_slots: &[&TimeSlot],
+        active_days: &[usize],
+    ) {
+        if unplaced_lesson_ids.is_empty() || sorted_slots.is_empty() || ctx.rooms.is_empty() {
+            return;
+        }
+        let lesson_map: HashMap<Uuid, &Lesson> = ctx.lessons.iter().map(|l| (l.id, l)).collect();
+        let now = Utc::now();
+
+        for _pass in 0..3 {
+            if unplaced_lesson_ids.is_empty() {
+                break;
+            }
+            let current_ids = std::mem::take(unplaced_lesson_ids);
+            let mut still_unplaced: Vec<Uuid> = Vec::new();
+            let mut placed_any = false;
+
+            for lid in current_ids {
+                let Some(&lesson) = lesson_map.get(&lid) else {
+                    still_unplaced.push(lid);
+                    continue;
+                };
+
+                // Build room order preferring lesson.preferred_room_id.
+                let mut rooms_sorted: Vec<&Room> = ctx.rooms.iter().collect();
+                rooms_sorted.sort_by_key(|r| {
+                    (if lesson.preferred_room_id == Some(r.id) { 0u8 } else { 1u8 }, r.capacity)
+                });
+
+                // Step 1: Direct retry in case an earlier swap opened a slot.
+                let mut placed = false;
+                'direct: for &d_idx in active_days {
+                    let day = SCHEDULE_DAYS[d_idx];
+                    for slot in sorted_slots {
+                        for room in &rooms_sorted {
+                            let cand = TimetableEntry {
+                                id: Uuid::new_v4(),
+                                timetable_id: Uuid::nil(),
+                                lesson_id: lesson.id,
+                                room_id: room.id,
+                                day_of_week: day,
+                                slot_id: slot.id,
+                                is_locked: false,
+                                created_at: now,
+                                updated_at: now,
+                            };
+                            if Self::is_valid_entry(ctx, &cand, timetable) {
+                                timetable.push(cand);
+                                placed = true;
+                                placed_any = true;
+                                break 'direct;
+                            }
+                        }
+                    }
+                }
+                if placed {
+                    continue;
+                }
+
+                // Step 2: Safe 1-lesson swap — find a slot where a single non-split entry blocks `lesson`,
+                // temporarily evict it, verify `lesson` fits there, and relocate the evicted entry elsewhere.
+                'swap: for &d_idx in active_days {
+                    let day = SCHEDULE_DAYS[d_idx];
+                    for slot in sorted_slots {
+                        let mut blockers: Vec<usize> = Vec::new();
+                        for (idx, e) in timetable.iter().enumerate() {
+                            if e.day_of_week != day || e.slot_id != slot.id {
+                                continue;
+                            }
+                            let Some(&bl) = lesson_map.get(&e.lesson_id) else {
+                                continue;
+                            };
+                            let same_group = bl.group_id == lesson.group_id;
+                            let shared_teacher = bl.teacher_ids.iter().any(|t| lesson.teacher_ids.contains(t));
+                            if same_group || shared_teacher {
+                                blockers.push(idx);
+                            }
+                        }
+                        if blockers.len() != 1 {
+                            continue;
+                        }
+                        let b_idx = blockers[0];
+                        let Some(&b_lesson) = lesson_map.get(&timetable[b_idx].lesson_id) else {
+                            continue;
+                        };
+                        if matches!(b_lesson.teaching_mode, TeachingMode::SplitTeaching) {
+                            continue;
+                        }
+
+                        // Evict blocker temporarily and check if `lesson` can take its slot.
+                        let removed = timetable.swap_remove(b_idx);
+                        let mut l_entry: Option<TimetableEntry> = None;
+                        for room in &rooms_sorted {
+                            let cand = TimetableEntry {
+                                id: Uuid::new_v4(),
+                                timetable_id: Uuid::nil(),
+                                lesson_id: lesson.id,
+                                room_id: room.id,
+                                day_of_week: day,
+                                slot_id: slot.id,
+                                is_locked: false,
+                                created_at: now,
+                                updated_at: now,
+                            };
+                            if Self::is_valid_entry(ctx, &cand, timetable) {
+                                l_entry = Some(cand);
+                                break;
+                            }
+                        }
+                        let Some(new_l) = l_entry else {
+                            timetable.push(removed);
+                            continue;
+                        };
+
+                        // Tentatively place `lesson` and look for ANY valid slot for `removed`.
+                        timetable.push(new_l);
+                        let mut b_rooms: Vec<&Room> = ctx.rooms.iter().collect();
+                        b_rooms.sort_by_key(|r| {
+                            (if b_lesson.preferred_room_id == Some(r.id) { 0u8 } else { 1u8 }, r.capacity)
+                        });
+                        let mut relocated_b: Option<TimetableEntry> = None;
+                        'relocate: for &d2_idx in active_days {
+                            let d2 = SCHEDULE_DAYS[d2_idx];
+                            for s2 in sorted_slots {
+                                if d2 == day && s2.id == slot.id {
+                                    continue;
+                                }
+                                for r2 in &b_rooms {
+                                    let cand_b = TimetableEntry {
+                                        id: removed.id,
+                                        timetable_id: removed.timetable_id,
+                                        lesson_id: removed.lesson_id,
+                                        room_id: r2.id,
+                                        day_of_week: d2,
+                                        slot_id: s2.id,
+                                        is_locked: removed.is_locked,
+                                        created_at: removed.created_at,
+                                        updated_at: now,
+                                    };
+                                    if Self::is_valid_entry(ctx, &cand_b, timetable) {
+                                        relocated_b = Some(cand_b);
+                                        break 'relocate;
+                                    }
+                                }
+                            }
+                        }
+
+                        if let Some(new_b) = relocated_b {
+                            timetable.push(new_b);
+                            placed = true;
+                            placed_any = true;
+                            break 'swap;
+                        } else {
+                            // Clean rollback.
+                            timetable.pop();
+                            timetable.push(removed);
+                        }
+                    }
+                }
+
+                if !placed {
+                    still_unplaced.push(lid);
+                }
+            }
+
+            *unplaced_lesson_ids = still_unplaced;
+            if !placed_any {
+                break;
+            }
+        }
     }
 
     fn rebalance_to_three_pairs(

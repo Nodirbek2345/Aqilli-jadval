@@ -7,6 +7,7 @@ import {
   SunMoon,
   Sun,
   Moon,
+  Gem,
   Building,
   Trash2,
   AlertTriangle,
@@ -91,38 +92,64 @@ export function SettingsPage() {
             <div>
               <h3 className="text-xl font-bold">Tashqi ko&apos;rinish</h3>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Dastur shaffof muzli oyna (frosted glass) dizaynida — qorong&apos;i rejimda tutunli grafit oyna uslubi qo&apos;llanadi.
+                3 ta shaffof oyna dizaynidan birini tanlang — muzli yorug&apos;, tutunli qorong&apos;i yoki o&apos;ta shaffof billur oyna.
               </p>
             </div>
           </div>
           
-          <div className="flex flex-wrap gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <button
+              type="button"
               onClick={() => setTheme('light')}
-              className={`flex items-center gap-3 px-6 py-4 rounded-2xl border-2 transition-all duration-300 group hover:shadow-md hover:-translate-y-0.5 ${
-                theme === 'light' 
-                  ? 'border-brand-500 bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 shadow-sm' 
+              className={`flex items-center gap-3 px-5 py-4 rounded-2xl border-2 transition-all duration-300 group hover:shadow-md hover:-translate-y-0.5 text-left ${
+                theme === 'light'
+                  ? 'border-brand-500 bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 shadow-sm'
                   : 'border-slate-200 dark:border-slate-700 bg-white/50 dark:bg-slate-900/50 hover:border-brand-300 dark:hover:border-brand-700 text-slate-600 dark:text-slate-400'
               }`}
             >
-              <div className={`p-2 rounded-xl transition-colors ${theme === 'light' ? 'bg-white dark:bg-slate-800 shadow-sm' : 'bg-slate-100 dark:bg-slate-800 group-hover:bg-white dark:group-hover:bg-slate-700'}`}>
+              <div className={`p-2.5 rounded-xl shrink-0 transition-colors ${theme === 'light' ? 'bg-white dark:bg-slate-800 shadow-sm' : 'bg-slate-100 dark:bg-slate-800 group-hover:bg-white dark:group-hover:bg-slate-700'}`}>
                 <Sun className={`w-5 h-5 ${theme === 'light' ? 'text-amber-500' : 'text-slate-400'}`} />
               </div>
-              <span className="font-bold">Shaffof yorug&apos;</span>
+              <div className="min-w-0">
+                <div className="font-bold leading-tight">Shaffof yorug&apos;</div>
+                <div className="text-[11px] font-medium opacity-75 mt-0.5">Muzli oq oyna</div>
+              </div>
             </button>
 
             <button
+              type="button"
               onClick={() => setTheme('dark')}
-              className={`flex items-center gap-3 px-6 py-4 rounded-2xl border-2 transition-all duration-300 group hover:shadow-md hover:-translate-y-0.5 ${
-                theme === 'dark' 
-                  ? 'border-brand-500 bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 shadow-sm' 
+              className={`flex items-center gap-3 px-5 py-4 rounded-2xl border-2 transition-all duration-300 group hover:shadow-md hover:-translate-y-0.5 text-left ${
+                theme === 'dark'
+                  ? 'border-brand-500 bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 shadow-sm'
                   : 'border-slate-200 dark:border-slate-700 bg-white/50 dark:bg-slate-900/50 hover:border-brand-300 dark:hover:border-brand-700 text-slate-600 dark:text-slate-400'
               }`}
             >
-              <div className={`p-2 rounded-xl transition-colors ${theme === 'dark' ? 'bg-white dark:bg-slate-800 shadow-sm' : 'bg-slate-100 dark:bg-slate-800 group-hover:bg-white dark:group-hover:bg-slate-700'}`}>
+              <div className={`p-2.5 rounded-xl shrink-0 transition-colors ${theme === 'dark' ? 'bg-white dark:bg-slate-800 shadow-sm' : 'bg-slate-100 dark:bg-slate-800 group-hover:bg-white dark:group-hover:bg-slate-700'}`}>
                 <Moon className={`w-5 h-5 ${theme === 'dark' ? 'text-indigo-400' : 'text-slate-400'}`} />
               </div>
-              <span className="font-bold">Shaffof qorong&apos;i</span>
+              <div className="min-w-0">
+                <div className="font-bold leading-tight">Shaffof qorong&apos;i</div>
+                <div className="text-[11px] font-medium opacity-75 mt-0.5">Tutunli grafit oyna</div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTheme('crystal')}
+              className={`flex items-center gap-3 px-5 py-4 rounded-2xl border-2 transition-all duration-300 group hover:shadow-md hover:-translate-y-0.5 text-left ${
+                theme === 'crystal'
+                  ? 'crystal-theme-btn-active text-slate-900'
+                  : 'border-slate-200 dark:border-slate-700 bg-white/50 dark:bg-slate-900/50 hover:border-sky-400/70 text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              <div className="crystal-preview-tile w-10 h-10 rounded-[12px] flex items-center justify-center shrink-0">
+                <Gem className={`w-5 h-5 transition-transform duration-300 group-hover:scale-110 ${theme === 'crystal' ? 'text-slate-900' : 'text-slate-700'}`} />
+              </div>
+              <div className="min-w-0">
+                <div className="font-bold leading-tight">Billur oyna</div>
+                <div className="text-[11px] font-medium opacity-75 mt-0.5">O&apos;ta shaffof suyuq oyna</div>
+              </div>
             </button>
           </div>
         </section>

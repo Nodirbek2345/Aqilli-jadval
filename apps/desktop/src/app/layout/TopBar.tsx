@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, DownloadCloud, Search, Sun, Moon, Sparkles, ArrowRight, X } from 'lucide-react';
+import { Bell, DownloadCloud, Search, Sun, Moon, Gem, Sparkles, ArrowRight, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { useThemeStore } from '../../stores/useThemeStore';
@@ -284,11 +284,33 @@ export const TopBar = memo(function TopBar() {
         <button
           type="button"
           onClick={toggleTheme}
-          className="p-2 text-muted-foreground hover:bg-muted rounded-lg transition-colors"
-          title={theme === 'dark' ? "Yorug' rejim" : "Qorong'i rejim"}
-          aria-label={theme === 'dark' ? "Yorug' rejim" : "Qorong'i rejim"}
+          className={`p-2 rounded-lg transition-colors ${
+            theme === 'crystal'
+              ? 'text-sky-800 hover:bg-white/40'
+              : 'text-muted-foreground hover:bg-muted'
+          }`}
+          title={
+            theme === 'light'
+              ? "Rejim: Shaffof yorug' (keyingi: Shaffof qorong'i)"
+              : theme === 'dark'
+                ? "Rejim: Shaffof qorong'i (keyingi: Billur oyna)"
+                : "Rejim: Billur oyna (keyingi: Shaffof yorug')"
+          }
+          aria-label={
+            theme === 'light'
+              ? "Rejim: Shaffof yorug' (keyingi: Shaffof qorong'i)"
+              : theme === 'dark'
+                ? "Rejim: Shaffof qorong'i (keyingi: Billur oyna)"
+                : "Rejim: Billur oyna (keyingi: Shaffof yorug')"
+          }
         >
-          {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          {theme === 'light' ? (
+            <Sun className="w-4 h-4 text-amber-500" />
+          ) : theme === 'dark' ? (
+            <Moon className="w-4 h-4 text-indigo-300" />
+          ) : (
+            <Gem className="w-4 h-4 text-sky-700" />
+          )}
         </button>
 
         <div ref={notifWrapRef} className="relative">

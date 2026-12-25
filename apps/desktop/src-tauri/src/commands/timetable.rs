@@ -596,6 +596,7 @@ pub struct FrontendUnplacedLesson {
     pub group_name: String,
     pub subject_name: String,
     pub count: usize,
+    pub reason: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -986,7 +987,14 @@ pub async fn generate_timetable(
             })?;
 
         let unplaced_count = unplaced_domain_ids.len();
-        let mut unplaced_counts: HashMap<String, (String, String, usize)> = HashMap::new();
+        let grid_capacity = active_days.len() * ctx.time_slots.len();
+        let mut group_placed_counts: HashMap<Uuid, usize> = HashMap::new();
+        for e in &initial {
+            if let Some(l) = lesson_map.get(&e.lesson_id) {
+                *group_placed_counts.entry(l.group_id).or_insert(0) += 1;
+            }
+        }
+        let mut unplaced_counts: HashMap<String, (String, String, usize, String)> = HashMap::new();
         for dlid in &unplaced_domain_ids {
             if let Some(lesson) = lesson_map.get(dlid) {
                 let orig_id = lesson_origin_map
@@ -1001,19 +1009,26 @@ pub async fn generate_timetable(
                     .get(&lesson.subject_id)
                     .map(|s| s.name.clone())
                     .unwrap_or_else(|| "Fan".to_string());
+                let g_placed = group_placed_counts.get(&lesson.group_id).copied().unwrap_or(0);
+                let reason = if g_placed >= grid_capacity {
+                    format!("Guruhdagi {} ta bo'sh joy to'lgan", grid_capacity)
+                } else {
+                    "O'qituvchi bandligi yoki yopilgan kun/paralar tufayli bo'sh joy qolmadi".to_string()
+                };
                 let entry = unplaced_counts
                     .entry(orig_id)
-                    .or_insert_with(|| (g_name, s_name, 0));
+                    .or_insert_with(|| (g_name, s_name, 0, reason));
                 entry.2 += 1;
             }
         }
         let mut unplaced_lessons: Vec<FrontendUnplacedLesson> = unplaced_counts
             .into_iter()
-            .map(|(lesson_id, (group_name, subject_name, count))| FrontendUnplacedLesson {
+            .map(|(lesson_id, (group_name, subject_name, count, reason))| FrontendUnplacedLesson {
                 lesson_id,
                 group_name,
                 subject_name,
                 count,
+                reason,
             })
             .collect();
         unplaced_lessons.sort_by(|a, b| a.group_name.cmp(&b.group_name).then_with(|| a.subject_name.cmp(&b.subject_name)));

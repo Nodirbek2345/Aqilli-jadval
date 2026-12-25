@@ -136,7 +136,7 @@ export function TimetableGeneratePage() {
     softViolations: number;
     groupsCovered: number;
     unplacedCount: number;
-    unplacedLessons: { lessonId: string; groupName: string; subjectName: string; count: number }[];
+    unplacedLessons: { lessonId: string; groupName: string; subjectName: string; count: number; reason?: string }[];
   } | null>(null);
   const [copyNotice, setCopyNotice] = useState<string>('');
   const [showPairTimes, setShowPairTimes] = useState(false);
@@ -401,7 +401,7 @@ export function TimetableGeneratePage() {
       if (keepPreviousTimetable && timetable.length > 0) {
         archiveCurrentTimetable(oldArchiveName.trim() || undefined);
       }
-      const unplacedLessons: { lessonId: string; groupName: string; subjectName: string; count: number }[] =
+      const unplacedLessons: { lessonId: string; groupName: string; subjectName: string; count: number; reason?: string }[] =
         Array.isArray(result.unplacedLessons) ? result.unplacedLessons : [];
       const unplacedCount: number = result.unplacedCount ?? unplacedLessons.reduce((acc, u) => acc + u.count, 0);
 
@@ -1324,24 +1324,35 @@ export function TimetableGeneratePage() {
                       <AlertTriangle className="w-4 h-4 shrink-0" />
                       {genSummary.unplacedCount} ta dars kuniga {pairCount} parali bo&apos;sh joyga sig&apos;madi (qolganlari to&apos;liq joylashtirildi):
                     </div>
-                    <ul className="space-y-0.5 text-slate-700 dark:text-slate-200 max-h-36 overflow-y-auto pl-5 list-disc">
+                    <ul className="space-y-1 text-slate-700 dark:text-slate-200 max-h-40 overflow-y-auto pl-5 list-disc">
                       {genSummary.unplacedLessons.map((u) => (
                         <li key={`${u.lessonId}-${u.groupName}-${u.subjectName}`}>
                           <strong>{u.groupName}</strong> — {u.subjectName} ({u.count} para)
+                          {u.reason && <span className="text-[11px] opacity-80"> · {u.reason}</span>}
                         </li>
                       ))}
                     </ul>
                     <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                      Istasangiz ularni tahrirlash oynasida qo&apos;lda ko&apos;rib chiqishingiz yoki yopiq kun/paralarni ochishingiz mumkin.
+                      Istasangiz ularni tahrirlash oynasida qo&apos;lda joylashtirishingiz yoki yopiq kun/paralarni ochishingiz mumkin.
                     </p>
                   </div>
                 )}
-                <button
-                  onClick={() => navigate('/timetable/weekly')}
-                  className="flex items-center gap-2 px-6 py-3 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-xl font-bold text-sm"
-                >
-                  Jadvalni ko&apos;rish <ArrowRight className="w-4 h-4" />
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  {genSummary && genSummary.unplacedCount > 0 && (
+                    <button
+                      onClick={() => navigate('/timetable/editor')}
+                      className="flex items-center gap-2 px-5 py-3 bg-brand-600 hover:bg-brand-700 text-white rounded-xl font-bold text-sm"
+                    >
+                      Qo&apos;lda joylashtirish <ArrowRight className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => navigate('/timetable/weekly')}
+                    className="flex items-center gap-2 px-6 py-3 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-xl font-bold text-sm"
+                  >
+                    Jadvalni ko&apos;rish <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             )}
           </div>

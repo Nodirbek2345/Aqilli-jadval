@@ -103,6 +103,84 @@
     --glass-select-bg: #1e2833;
     --glass-select-fg: #f4f8fc;
   }
+
+  /* ── Crystal Mode: Ultra-Transparent Liquid Optical Glass (matches reference tile) ── */
+  .crystal {
+    --background: 207 34% 83%;
+    --foreground: 212 56% 11%;
+    --card: 208 42% 96%;
+    --card-foreground: 212 56% 11%;
+    --popover: 208 42% 96%;
+    --popover-foreground: 212 56% 11%;
+    --primary: 212 78% 42%;
+    --primary-foreground: 210 40% 99%;
+    --secondary: 208 32% 84%;
+    --secondary-foreground: 212 56% 11%;
+    --muted: 208 28% 82%;
+    --muted-foreground: 211 36% 24%;
+    --accent: 208 34% 86%;
+    --accent-foreground: 212 56% 11%;
+    --destructive: 0 76% 48%;
+    --destructive-foreground: 210 40% 99%;
+    --border: 208 32% 38%;
+    --input: 208 34% 40%;
+    --ring: 208 82% 48%;
+
+    --glass-canvas:
+      radial-gradient(ellipse 56% 46% at 14% 12%, rgba(255, 255, 255, 0.88) 0%, rgba(224, 237, 248, 0.42) 44%, transparent 72%),
+      radial-gradient(circle at 68% 36%, rgba(108, 144, 174, 0.36) 0%, rgba(160, 189, 212, 0.18) 38%, transparent 66%),
+      radial-gradient(circle at 12% 88%, rgba(72, 108, 138, 0.38) 0%, transparent 56%),
+      radial-gradient(ellipse 46% 22% at 52% 0%, rgba(255, 212, 170, 0.40) 0%, transparent 70%),
+      radial-gradient(ellipse 42% 20% at 48% 100%, rgba(248, 196, 148, 0.36) 0%, transparent 70%),
+      linear-gradient(128deg, transparent 22%, rgba(255, 255, 255, 0.46) 36%, rgba(136, 168, 196, 0.22) 48%, transparent 62%),
+      linear-gradient(145deg, #d8e5ef 0%, #c0d2e1 44%, #d3e1eb 74%, #aac0d2 100%);
+    --glass-chrome-bg:
+      radial-gradient(ellipse 52% 3px at 50% 0%, rgba(255, 214, 170, 0.82) 0%, transparent 100%),
+      radial-gradient(ellipse 52% 3px at 50% 100%, rgba(248, 198, 150, 0.72) 0%, transparent 100%),
+      linear-gradient(160deg, rgba(244, 250, 255, 0.30) 0%, rgba(182, 206, 226, 0.16) 52%, rgba(214, 231, 245, 0.24) 100%);
+    --glass-panel-bg:
+      radial-gradient(ellipse 46% 3px at 50% 0%, rgba(255, 214, 170, 0.92) 0%, rgba(255, 198, 146, 0.40) 55%, transparent 100%),
+      radial-gradient(ellipse 46% 3px at 50% 100%, rgba(255, 204, 152, 0.84) 0%, rgba(248, 186, 134, 0.34) 55%, transparent 100%),
+      radial-gradient(ellipse 3px 44% at 0% 50%, rgba(255, 255, 255, 0.85) 0%, transparent 100%),
+      radial-gradient(ellipse 3px 44% at 100% 50%, rgba(255, 255, 255, 0.85) 0%, transparent 100%),
+      radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.26) 0%, rgba(210, 228, 242, 0.13) 58%, rgba(132, 164, 190, 0.18) 100%),
+      linear-gradient(155deg, rgba(255, 255, 255, 0.22) 0%, rgba(178, 204, 224, 0.10) 50%, rgba(224, 239, 250, 0.18) 100%);
+    --glass-modal-bg:
+      radial-gradient(ellipse 46% 3px at 50% 0%, rgba(255, 214, 170, 0.94) 0%, rgba(255, 198, 146, 0.42) 58%, transparent 100%),
+      radial-gradient(ellipse 46% 3px at 50% 100%, rgba(255, 204, 152, 0.86) 0%, transparent 100%),
+      linear-gradient(155deg, rgba(244, 250, 255, 0.72) 0%, rgba(202, 220, 235, 0.60) 55%, rgba(222, 236, 246, 0.68) 100%);
+    --glass-input-bg: rgba(255, 255, 255, 0.40);
+    --glass-sticky-bg: rgba(204, 221, 236, 0.88);
+    --glass-head-bg: rgba(176, 201, 221, 0.46);
+    --glass-border: rgba(42, 68, 92, 0.44);
+    --glass-border-outer: rgba(46, 74, 100, 0.36);
+    --glass-shadow:
+      inset 0 1.5px 1px -0.5px rgba(255, 212, 168, 0.68),
+      inset 0 -1.5px 1px -0.5px rgba(248, 196, 150, 0.58),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.78),
+      inset 0 10px 22px -12px rgba(26, 54, 80, 0.24),
+      inset 0 -12px 24px -12px rgba(20, 44, 68, 0.28),
+      inset 10px 0 20px -15px rgba(30, 58, 84, 0.20),
+      inset -10px 0 20px -15px rgba(30, 58, 84, 0.20),
+      0 0 0 1px rgba(38, 64, 88, 0.38),
+      0 14px 34px -8px rgba(24, 48, 72, 0.20);
+    --glass-sub-shadow:
+      inset 0 1px 0 rgba(255, 218, 178, 0.72),
+      inset 0 -1px 0 rgba(248, 200, 154, 0.55),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.68),
+      0 6px 16px -6px rgba(24, 48, 72, 0.16);
+    --glass-modal-shadow:
+      inset 0 2px 1.5px -0.5px rgba(255, 216, 172, 0.78),
+      inset 0 -2px 1.5px -0.5px rgba(248, 198, 152, 0.66),
+      inset 0 0 0 1.5px rgba(255, 255, 255, 0.84),
+      inset 0 12px 26px -14px rgba(22, 48, 74, 0.26),
+      inset 0 -14px 28px -14px rgba(18, 40, 64, 0.30),
+      0 0 0 1px rgba(36, 62, 86, 0.48),
+      0 26px 64px -10px rgba(18, 38, 58, 0.34);
+    --glass-blur: blur(20px) saturate(165%) brightness(1.03);
+    --glass-select-bg: #dce8f2;
+    --glass-select-fg: #0c1b2b;
+  }
 }
 
 @layer base {
@@ -152,6 +230,52 @@
   /* No backdrop-filter on sticky scrolling cells — eliminates WebView2 scroll lag! */
   .glass-sticky {
     background: var(--glass-sticky-bg) !important;
+  }
+
+  /* Miniature sculpted liquid-glass preview tile (Settings page "Billur oyna") */
+  .crystal-preview-tile {
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(circle at 50% 42%, rgba(238, 246, 252, 0.78) 0%, rgba(164, 190, 210, 0.56) 62%, rgba(108, 138, 162, 0.62) 100%);
+    border: 1.5px solid rgba(36, 58, 78, 0.72);
+    box-shadow:
+      inset 0 0 0 1.5px rgba(255, 255, 255, 0.85),
+      inset 0 6px 10px -6px rgba(28, 52, 74, 0.42),
+      inset 0 -6px 10px -6px rgba(18, 40, 62, 0.50),
+      inset 6px 0 9px -6px rgba(24, 48, 70, 0.38),
+      inset -6px 0 9px -6px rgba(24, 48, 70, 0.38),
+      0 4px 12px rgba(24, 46, 68, 0.22);
+  }
+  .crystal-preview-tile::before,
+  .crystal-preview-tile::after {
+    content: '';
+    position: absolute;
+    left: 18%;
+    right: 18%;
+    height: 2px;
+    border-radius: 999px;
+    pointer-events: none;
+  }
+  .crystal-preview-tile::before {
+    top: 0;
+    background: linear-gradient(90deg, transparent, rgba(255, 210, 160, 0.96), transparent);
+  }
+  .crystal-preview-tile::after {
+    bottom: 0;
+    background: linear-gradient(90deg, transparent, rgba(248, 194, 142, 0.92), transparent);
+  }
+  .crystal-theme-btn-active {
+    border-color: rgba(38, 66, 92, 0.62) !important;
+    background:
+      radial-gradient(ellipse 50% 3px at 50% 0%, rgba(255, 212, 166, 0.95) 0%, transparent 100%),
+      radial-gradient(ellipse 50% 3px at 50% 100%, rgba(248, 196, 148, 0.88) 0%, transparent 100%),
+      radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.42) 0%, rgba(186, 210, 228, 0.24) 68%, rgba(132, 164, 190, 0.28) 100%) !important;
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.86),
+      inset 0 8px 18px -12px rgba(22, 48, 72, 0.30),
+      inset 0 -8px 18px -12px rgba(18, 42, 64, 0.34),
+      0 8px 22px -6px rgba(24, 48, 72, 0.26);
   }
 }
 
@@ -318,6 +442,60 @@
   }
   .dark #root main tbody tr:hover {
     background-color: rgba(186, 222, 244, 0.08);
+  }
+  .crystal #root main tbody tr:hover {
+    background-color: rgba(255, 255, 255, 0.22);
+  }
+
+  /* ── Crystal Mode refinements: ultra-transparent inner plates, crisp optical ink & delicate rims ── */
+  .crystal #root button.bg-card:not([data-solid="true"]),
+  .crystal #root button.bg-white[class*="border"]:not([data-solid="true"]) {
+    box-shadow: var(--glass-sub-shadow);
+    border-color: rgba(42, 68, 92, 0.34) !important;
+  }
+  .crystal #root button.bg-card:hover:not([data-solid="true"]),
+  .crystal #root button.bg-white[class*="border"]:hover:not([data-solid="true"]) {
+    background:
+      radial-gradient(ellipse 52% 2px at 50% 0%, rgba(255, 214, 170, 0.92) 0%, transparent 100%),
+      linear-gradient(155deg, rgba(255, 255, 255, 0.42) 0%, rgba(206, 225, 240, 0.26) 100%) !important;
+    border-color: rgba(34, 62, 86, 0.48) !important;
+  }
+  .crystal #root :is(.bg-slate-50, .bg-slate-100, .bg-gray-50, .bg-gray-100):not([data-solid="true"]):not(button.bg-white:not([class*="border"])) {
+    background-color: rgba(255, 255, 255, 0.24) !important;
+    border-color: rgba(44, 72, 98, 0.22);
+  }
+  .crystal #root aside .bg-slate-100 {
+    background-color: rgba(255, 255, 255, 0.30) !important;
+    color: #173049 !important;
+  }
+  .crystal #root .text-slate-400:not([data-solid="true"] *),
+  .crystal #root .text-gray-400:not([data-solid="true"] *) {
+    color: #334e68;
+  }
+  .crystal #root .text-slate-500:not([data-solid="true"] *),
+  .crystal #root .text-gray-500:not([data-solid="true"] *) {
+    color: #243b53;
+  }
+  .crystal #root .text-slate-600:not([data-solid="true"] *),
+  .crystal #root .text-gray-600:not([data-solid="true"] *) {
+    color: #162a40;
+  }
+  .crystal #root .text-slate-700:not([data-solid="true"] *) {
+    color: #0f2136;
+  }
+  .crystal #root main table th,
+  .crystal #root main table td {
+    border-color: rgba(48, 76, 102, 0.22);
+  }
+  .crystal #root input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([data-solid="true"]),
+  .crystal #root select:not([data-solid="true"]),
+  .crystal #root textarea:not([data-solid="true"]) {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.72),
+      inset 0 2px 6px rgba(24, 48, 72, 0.10);
+  }
+  .crystal #root hr {
+    border-color: rgba(46, 74, 100, 0.22);
   }
 
   /* Force crisp solid paper preview inside OfficialExportModal */

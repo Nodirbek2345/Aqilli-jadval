@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { BrowserRouter, useLocation, useNavigate } from 'react-router-dom';
 import { AppRouter } from './app/router';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { useThemeStore } from './stores/useThemeStore';
+import { applyThemeClass, useThemeStore } from './stores/useThemeStore';
 import { useUpdateStore } from './stores/useUpdateStore';
 import { useDataStore } from './stores/useDataStore';
 import {
@@ -41,12 +41,7 @@ export function App() {
   const checkForUpdates = useUpdateStore((s) => s.checkForUpdates);
 
   useEffect(() => {
-    const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
+    applyThemeClass(theme);
   }, [theme]);
 
   useEffect(() => {

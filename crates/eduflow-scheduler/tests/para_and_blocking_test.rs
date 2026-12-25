@@ -547,3 +547,52 @@ fn test_best_effort_handles_25_paras_without_weekly_limit_error() {
     }
     assert_eq!(score.hard_conflicts_count, 0, "Expected 0 hard conflicts, got {}", score.hard_conflicts_count);
 }
+
+#[test]
+fn test_blocked_shared_teachers_placed_cleanly_with_priority_and_swap_repair() {
+    // 8 groups × 9 shared teachers × 2 para = 144 paras across 6×4 slots,
+    // with 3 shared teachers blocked on specific full days (mimicking the real tight schedule).
+    let (ctx, _groups, _time_slots, _lessons, _tids, _sids) = build_para_context(
+        8,
+        9,
+        2,
+        &[],
+        &[
+            (0, DayOfWeek::Monday),
+            (1, DayOfWeek::Wednesday),
+            (2, DayOfWeek::Friday),
+        ],
+        &[],
+        true,
+    );
+
+    let engine = SchedulingEngine::new();
+    let (initial, unplaced) = engine
+        .generate_best_effort_candidate_with_options(
+            &ctx,
+            &ScheduleOptions {
+                closed_days: vec![],
+                prefer_early_days: true,
+            },
+        )
+        .expect("Tight schedule with blocked shared teachers must succeed");
+
+    assert!(
+        unplaced.is_empty(),
+        "Expected 0 unplaced lessons after blocked-slot MRV + swap repair, got {} unplaced",
+        unplaced.len()
+    );
+    assert_eq!(initial.len(), 144, "Expected all 144 lessons placed");
+
+    let active_days = [
+        DayOfWeek::Monday,
+        DayOfWeek::Tuesday,
+        DayOfWeek::Wednesday,
+        DayOfWeek::Thursday,
+        DayOfWeek::Friday,
+        DayOfWeek::Saturday,
+    ];
+    let optimizer = Optimizer::new(42);
+    let (_entries, score) = optimizer.optimize_with_options(initial, &ctx, 200, &active_days);
+    assert_eq!(score.hard_conflicts_count, 0, "Expected 0 hard conflicts, got {}", score.hard_conflicts_count);
+}
