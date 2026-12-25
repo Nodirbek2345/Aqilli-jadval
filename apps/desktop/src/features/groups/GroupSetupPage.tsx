@@ -12,6 +12,8 @@ import {
 
 const card = 'glass-panel rounded-2xl p-4 sm:p-5';
 const field = 'bg-background border border-input rounded-md px-2 py-1.5 text-sm';
+const MULTI_TEACHER_VALUE = '__multi__';
+const EDIT_MULTI_VALUE = '__edit_multi__';
 const open =
   'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:border-emerald-400/40 dark:text-emerald-200';
 const partial =
@@ -404,78 +406,95 @@ export function GroupSetupPage() {
               </tr>
             </thead>
             <tbody className="divide-y">
-              {own.map((l) => (
-                <tr key={l.id}>
-                  <td className="py-2 pr-2">{subjects.find((s) => s.id === l.subjectId)?.name || '?'}</td>
-                  <td className="py-2 pr-2">
-                    {l.teacherIds.length > 1 ? (
-                      <Link to="/lessons" className="underline" title="Bir nechta o'qituvchi: Darslar sahifasida tahrirlang">
-                        {l.teacherIds.map((t) => teachers.find((x) => x.id === t)?.name).join(', ')}
-                      </Link>
-                    ) : (
+              {own.map((l) => {
+                const isMultiTeacher = l.teacherIds.length > 1;
+                const multiLabel = l.teacherIds
+                  .map((tid) => teachers.find((x) => x.id === tid)?.name)
+                  .filter(Boolean)
+                  .join(', ');
+                return (
+                  <tr key={l.id} className="align-middle">
+                    <td className="py-2 pr-2">{subjects.find((s) => s.id === l.subjectId)?.name || '?'}</td>
+                    <td className="py-2 pr-2">
                       <select
-                        className={field}
-                        value={l.teacherIds[0] || ''}
-                        onChange={(e) => e.target.value && updateLesson(l.id, { teacherIds: [e.target.value] })}
-                      >
-                        <option value="">Tanlang...</option>
-                        {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                      </select>
-                    )}
-                  </td>
-                  <td className="py-2 pr-2">
-                    <input
-                      type="number"
-                      min={1}
-                      max={40}
-                      className={`${field} w-20`}
-                      value={l.weeklyHours}
-                      onChange={(e) => updateLesson(l.id, { weeklyHours: clampHours(e.target.value) })}
-                    />
-                  </td>
-                  <td className="py-2 pr-2">
-                    {l.teacherIds.map((tid) => (
-                      <div key={tid} className="flex gap-0.5 mb-0.5">
-                        {SCHEDULE_DAY_SHORT.map((day, d) => (
-                          <button
-                            key={day}
-                            type="button"
-                            disabled={closedDays.includes(d)}
-                            onClick={() => toggleTeacherBlockedDay(tid, d)}
-                            title={`${teachers.find((t) => t.id === tid)?.name} — ${SCHEDULE_DAY_LABELS[d]}`}
-                            className={`w-7 py-0.5 rounded text-[10px] font-bold ${(blockedTeacherDays[tid] || []).includes(d) ? closed : open} disabled:opacity-40`}
-                          >
-                            {day}
-                          </button>
-                        ))}
-                      </div>
-                    ))}
-                  </td>
-                  <td className="py-2 text-right">
-                    {confirmId === l.id ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          deleteLesson(l.id);
-                          setConfirmId('');
+                        className={`${field} w-full max-w-[260px]`}
+                        value={isMultiTeacher ? MULTI_TEACHER_VALUE : (l.teacherIds[0] || '')}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (!val || val === MULTI_TEACHER_VALUE) return;
+                          if (val === EDIT_MULTI_VALUE) {
+                            navigate('/lessons');
+                            return;
+                          }
+                          updateLesson(l.id, { teacherIds: [val] });
                         }}
-                        className="text-xs font-bold text-red-600 dark:text-rose-300"
                       >
-                        O&apos;chirilsinmi?
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmId(l.id)}
-                        title="O'chirish"
-                        className="p-1 hover:text-red-600"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
+                        {isMultiTeacher && (
+                          <option value={MULTI_TEACHER_VALUE}>{multiLabel || `${l.teacherIds.length} o'qituvchi`}</option>
+                        )}
+                        <option value="">Tanlang...</option>
+                        {teachers.map((t) => (
+                          <option key={t.id} value={t.id}>{t.name}</option>
+                        ))}
+                        {isMultiTeacher && (
+                          <option value={EDIT_MULTI_VALUE}>+ Bir nechta o&apos;qituvchini tahrirlash...</option>
+                        )}
+                      </select>
+                    </td>
+                    <td className="py-2 pr-2">
+                      <input
+                        type="number"
+                        min={1}
+                        max={40}
+                        className={`${field} w-20 min-w-[68px]`}
+                        value={l.weeklyHours}
+                        onChange={(e) => updateLesson(l.id, { weeklyHours: clampHours(e.target.value) })}
+                      />
+                    </td>
+                    <td className="py-2 pr-2">
+                      {l.teacherIds.map((tid) => (
+                        <div key={tid} className="flex gap-0.5 mb-0.5 last:mb-0">
+                          {SCHEDULE_DAY_SHORT.map((day, d) => (
+                            <button
+                              key={day}
+                              type="button"
+                              disabled={closedDays.includes(d)}
+                              onClick={() => toggleTeacherBlockedDay(tid, d)}
+                              title={`${teachers.find((t) => t.id === tid)?.name} — ${SCHEDULE_DAY_LABELS[d]}`}
+                              className={`w-7 py-0.5 rounded text-[10px] font-bold ${(blockedTeacherDays[tid] || []).includes(d) ? closed : open} disabled:opacity-40`}
+                            >
+                              {day}
+                            </button>
+                          ))}
+                        </div>
+                      ))}
+                    </td>
+                    <td className="py-2 text-right">
+                      {confirmId === l.id ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            deleteLesson(l.id);
+                            setConfirmId('');
+                          }}
+                          className="text-xs font-bold text-red-600 dark:text-rose-300"
+                        >
+                          O&apos;chirilsinmi?
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmId(l.id)}
+                          title="O'chirish"
+                          className="p-1 hover:text-red-600"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
               {own.length === 0 && (
                 <tr>
                   <td colSpan={5} className="py-6 text-center text-muted-foreground">
