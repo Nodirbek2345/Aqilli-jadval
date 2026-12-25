@@ -56,7 +56,7 @@ export const AiAuditPanel: React.FC<AiAuditPanelProps> = ({ timetableId }) => {
   };
 
   return (
-    <div className="bg-white dark:bg-slate-800 p-5 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 print:hidden">
+    <div className="glass-panel p-5 rounded-xl print:hidden">
       <div className="flex justify-between items-center gap-4">
         <div>
           <h2 className="text-lg font-semibold text-slate-800 dark:text-white">
@@ -84,14 +84,14 @@ export const AiAuditPanel: React.FC<AiAuditPanelProps> = ({ timetableId }) => {
       {result && (
         <div className="space-y-4 mt-4">
           <div className="grid grid-cols-3 gap-4">
-            <div className="bg-gray-50 dark:bg-slate-700/50 p-3.5 rounded-lg text-center">
-              <div className="text-xs text-gray-500 dark:text-gray-400">Sifat darajasi</div>
+            <div className="bg-white/50 dark:bg-white/10 border border-border/50 p-3.5 rounded-lg text-center">
+              <div className="text-xs text-slate-600 dark:text-slate-200 font-medium">Sifat darajasi</div>
               <div className="text-2xl font-bold text-blue-600 dark:text-blue-400">
                 {result.quality.toFixed(1)}%
               </div>
             </div>
-            <div className="bg-gray-50 dark:bg-slate-700/50 p-3.5 rounded-lg text-center">
-              <div className="text-xs text-gray-500 dark:text-gray-400">Jiddiy xatoliklar</div>
+            <div className="bg-white/50 dark:bg-white/10 border border-border/50 p-3.5 rounded-lg text-center">
+              <div className="text-xs text-slate-600 dark:text-slate-200 font-medium">Jiddiy xatoliklar</div>
               <div
                 className={`text-2xl font-bold ${
                   result.hardConflicts > 0
@@ -102,8 +102,8 @@ export const AiAuditPanel: React.FC<AiAuditPanelProps> = ({ timetableId }) => {
                 {result.hardConflicts}
               </div>
             </div>
-            <div className="bg-gray-50 dark:bg-slate-700/50 p-3.5 rounded-lg text-center">
-              <div className="text-xs text-gray-500 dark:text-gray-400">Kichik xatoliklar</div>
+            <div className="bg-white/50 dark:bg-white/10 border border-border/50 p-3.5 rounded-lg text-center">
+              <div className="text-xs text-slate-600 dark:text-slate-200 font-medium">Kichik xatoliklar</div>
               <div className="text-2xl font-bold text-yellow-600 dark:text-yellow-500">
                 {result.softViolations}
               </div>

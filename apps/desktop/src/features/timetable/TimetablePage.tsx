@@ -446,7 +446,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                   Eksport <ChevronDown className="w-3 h-3" />
                 </button>
                 {exportDropdownOpen && (
-                  <div className="absolute right-0 mt-2 w-60 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 py-1 overflow-hidden">
+                  <div className="absolute right-0 mt-2 w-60 glass-modal rounded-xl z-50 py-1 overflow-hidden">
                     <button onClick={() => handleExport('official_preview')} className="flex items-center gap-3 w-full px-4 py-2.5 text-left text-sm hover:bg-brand-50 dark:hover:bg-brand-900/20 transition-colors font-semibold text-brand-700 dark:text-brand-300">
                       <FileText className="w-4 h-4 text-brand-600" /> Namunaviy A4 (PDF/PNG/Excel)
                     </button>
@@ -636,7 +636,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
           <AiAuditPanel timetableId={timetableId || ''} />
 
           {/* Table Container */}
-          <div className="timetable-print-area flex-1 bg-white dark:bg-slate-900 rounded-xl border shadow-sm overflow-auto custom-scrollbar" ref={timetableRef}>
+          <div className="timetable-print-area flex-1 glass-panel rounded-xl overflow-auto custom-scrollbar" ref={timetableRef}>
             <div className="min-w-[800px] p-6">
               
               {/* Print Header */}
@@ -661,7 +661,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                   <table className="w-full table-fixed border-collapse text-sm min-w-[1160px]">
                     <thead>
                       <tr>
-                        <th className="border p-2.5 bg-slate-100 dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-300 sticky left-0 z-20 w-[104px]">
+                        <th className="border p-2.5 glass-sticky font-bold text-slate-800 dark:text-slate-100 sticky left-0 z-20 w-[104px]">
                           Sinf / Guruh
                         </th>
                         {DAYS.map((day, dIdx) => (
@@ -687,7 +687,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                         ))}
                       </tr>
                       <tr>
-                        <th className="border p-1.5 bg-slate-50 dark:bg-slate-800/50 sticky left-0 z-20"></th>
+                        <th className="border p-1.5 glass-sticky sticky left-0 z-20"></th>
                         {DAYS.map((_day, dIndex) => (
                           SLOTS.map((slot, sIndex) => (
                             <th
@@ -708,7 +708,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                           <td
                             onClick={() => navigate(`/groups/${group.id}`)}
                             title={`${group.name} — guruh kunlari va o'qituvchilarini sozlash`}
-                            className="border px-2.5 py-2 font-bold text-slate-800 dark:text-slate-200 sticky left-0 bg-white dark:bg-slate-900 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)] cursor-pointer hover:text-brand-600 dark:hover:text-brand-400 truncate"
+                            className="border px-2.5 py-2 font-bold text-slate-800 dark:text-slate-100 sticky left-0 glass-sticky z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.12)] cursor-pointer hover:text-brand-600 dark:hover:text-brand-400 truncate"
                           >
                             {group.name}
                           </td>
@@ -765,7 +765,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                                       })}
                                     </div>
                                   ) : isClosed && !closedDaySet.has(dIndex) ? (
-                                    <span className="text-[9px] font-semibold text-slate-500 dark:text-slate-400">
+                                    <span className="text-[9px] font-semibold text-slate-600 dark:text-slate-300">
                                       Yopiq
                                     </span>
                                   ) : null}
@@ -786,7 +786,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                   <table className="w-full border-collapse text-sm">
                     <thead>
                       <tr>
-                        <th className="border p-4 bg-slate-100 dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-300 sticky left-0 z-20 min-w-[150px] shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]">
+                        <th className="border p-4 glass-sticky font-bold text-slate-800 dark:text-slate-100 sticky left-0 z-20 min-w-[150px] shadow-[2px_0_5px_-2px_rgba(0,0,0,0.12)]">
                           Sinf / Guruh
                         </th>
                         {SLOTS.map((slot, sIndex) => (
@@ -804,7 +804,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                     <tbody>
                       {groups.map(group => (
                         <tr key={group.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
-                          <td className="border p-4 font-bold text-slate-800 dark:text-slate-200 sticky left-0 bg-white dark:bg-slate-900 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]">
+                          <td className="border p-4 font-bold text-slate-800 dark:text-slate-100 sticky left-0 glass-sticky z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.12)]">
                             {group.name}
                             <div className="text-xs font-normal text-muted-foreground mt-0.5">{group.studentCount} o'quvchi</div>
                           </td>
@@ -874,7 +874,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                               }`}
                             >
                               {cellEntries.length === 0 && (closedDaySet.has(dayIndex) || isSelectedGroupClosed(dayIndex, slotIndex)) ? (
-                                <div className="w-full h-full flex items-center justify-center text-[10px] font-semibold text-slate-400">
+                                <div className="w-full h-full flex items-center justify-center text-[10px] font-semibold text-slate-600 dark:text-slate-300">
                                   Yopiq
                                 </div>
                               ) : (

@@ -212,7 +212,7 @@ export const Sidebar = memo(function Sidebar() {
     <aside
       aria-label="Asosiy menyu"
       className={cn(
-        'flex flex-col h-full bg-white dark:bg-slate-900 border-r border-border shrink-0 relative z-20',
+        'flex flex-col h-full glass-chrome border-r shrink-0 relative z-20',
         sidebarCollapsed ? 'w-[60px]' : 'w-[var(--sidebar-width)]'
       )}
     >
@@ -246,7 +246,7 @@ export const Sidebar = memo(function Sidebar() {
               <div
                 key={item.label}
                 className={cn(
-                  'px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500',
+                  'px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-600/80 dark:text-slate-300/80',
                   idx === 0 ? 'mt-1 mb-0.5' : 'mt-2.5 mb-0.5',
                   sidebarCollapsed && 'text-center px-0'
                 )}
@@ -273,10 +273,10 @@ export const Sidebar = memo(function Sidebar() {
                     'flex items-center w-full gap-2.5 px-2.5 py-1.5 rounded-lg transition-colors duration-150 group relative',
                     sidebarCollapsed && 'justify-center px-0',
                     hasActiveChild
-                      ? 'text-brand-700 dark:text-brand-300 bg-brand-50 dark:bg-brand-900/25 font-semibold'
+                      ? 'text-brand-700 dark:text-brand-200 bg-brand-500/15 dark:bg-brand-400/20 font-semibold border border-brand-400/30'
                       : isOpen && !sidebarCollapsed
-                        ? 'text-slate-800 dark:text-slate-100 bg-slate-100/80 dark:bg-slate-800/70 font-medium'
-                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
+                        ? 'text-slate-900 dark:text-slate-100 bg-white/40 dark:bg-white/10 font-medium'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-white/45 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white'
                   )}
                 >
                   {hasActiveChild && sidebarCollapsed && (
@@ -325,8 +325,8 @@ export const Sidebar = memo(function Sidebar() {
                             cn(
                               'flex items-center gap-2 px-2 py-1.5 rounded-md text-[12.5px] transition-colors duration-150 group/sub',
                               isActive
-                                ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 font-semibold'
-                                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/80 dark:hover:bg-slate-800/50'
+                                ? 'bg-brand-500/15 dark:bg-brand-400/20 text-brand-700 dark:text-brand-200 font-semibold'
+                                : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-white/40 dark:hover:bg-white/10'
                             )
                           }
                         >
@@ -378,10 +378,10 @@ export const Sidebar = memo(function Sidebar() {
                   item.isAlertBadge
                     ? 'bg-red-50 dark:bg-red-950/45 border border-red-400/80 text-red-700 dark:text-red-300 font-semibold animate-update-blink'
                     : isActive
-                      ? 'text-brand-700 dark:text-brand-300 font-semibold bg-brand-50 dark:bg-brand-900/25'
+                      ? 'text-brand-700 dark:text-brand-200 font-semibold bg-brand-500/15 dark:bg-brand-400/20 border border-brand-400/30'
                       : item.isAccent
-                        ? 'text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/25 font-medium'
-                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100 font-medium'
+                        ? 'text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/15 dark:hover:bg-indigo-400/15 font-medium'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-white/45 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white font-medium'
                 )
               }
             >

@@ -61,7 +61,7 @@ export function BackupPage() {
         <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {backups.slice().reverse().map((b) => (
-              <div key={b.id} className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 flex flex-col gap-4 hover:shadow-md hover:border-blue-300 dark:hover:border-blue-900/50 transition-colors group">
+              <div key={b.id} className="glass-panel rounded-2xl p-5 flex flex-col gap-4 hover:shadow-md hover:border-blue-400/60 transition-colors group">
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex items-center gap-4">
                     <div className="w-14 h-14 rounded-2xl bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 border border-blue-100 dark:border-blue-900/50 group-hover:scale-105 transition-transform">

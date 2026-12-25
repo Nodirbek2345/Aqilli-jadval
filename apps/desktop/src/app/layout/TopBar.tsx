@@ -192,7 +192,7 @@ export const TopBar = memo(function TopBar() {
   }, [availableVersion, lessonCount, timetableCount]);
 
   return (
-    <header className="h-[var(--topbar-height)] border-b border-border bg-card flex items-center justify-between px-4 sm:px-5 shrink-0 z-10">
+    <header className="h-[var(--topbar-height)] border-b glass-chrome flex items-center justify-between px-4 sm:px-5 shrink-0 z-10">
       <div className="flex items-center gap-3 min-w-0">
         <h1 className="text-[15px] sm:text-base font-semibold text-foreground truncate">{title}</h1>
       </div>
@@ -226,7 +226,7 @@ export const TopBar = memo(function TopBar() {
         </div>
 
         {searchOpen && query.trim() !== '' && (
-          <div className="absolute left-0 right-0 mt-1.5 bg-card border border-border rounded-lg shadow-lg overflow-hidden z-50">
+          <div className="absolute left-0 right-0 mt-1.5 glass-modal rounded-xl overflow-hidden z-50">
             {searchResults.length > 0 ? (
               <div className="py-1 max-h-72 overflow-y-auto">
                 {searchResults.map((item, i) => (
@@ -312,8 +312,8 @@ export const TopBar = memo(function TopBar() {
           </button>
 
           {showNotifications && (
-            <div className="absolute right-0 mt-1.5 w-72 bg-card border border-border rounded-xl shadow-lg overflow-hidden z-50">
-              <div className="px-4 py-2.5 border-b border-border bg-muted/40">
+            <div className="absolute right-0 mt-1.5 w-72 glass-modal rounded-xl overflow-hidden z-50">
+              <div className="px-4 py-2.5 border-b border-border/60 bg-white/15 dark:bg-white/5">
                 <h3 className="font-semibold text-xs">Holat va xabarnomalar</h3>
               </div>
               {statusNotifications.length > 0 ? (

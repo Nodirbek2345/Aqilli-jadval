@@ -75,12 +75,12 @@ function CellEditModal({
   const getName = (list: any[], id: string) => list.find((x: any) => x.id === id)?.name || '';
 
   return (
-    <div className="fixed inset-0 bg-black/55 flex items-center justify-center z-50" onClick={onClose}>
+    <div className="fixed inset-0 bg-slate-950/45 backdrop-blur-sm flex items-center justify-center z-50" onClick={onClose}>
       <div
-        className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 w-full max-w-lg mx-4 overflow-hidden"
+        className="glass-modal rounded-2xl w-full max-w-lg mx-4 overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between p-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+        <div className="flex items-center justify-between p-4 border-b border-border/60 bg-white/20 dark:bg-white/5">
           <div>
             <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
               {existingEntry ? <Edit3 className="w-4 h-4 text-brand-500" /> : <Plus className="w-4 h-4 text-green-500" />}
@@ -175,7 +175,7 @@ function CellEditModal({
           )}
         </div>
 
-        <div className="flex items-center justify-between p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/30">
+        <div className="flex items-center justify-between p-4 border-t border-border/60 bg-white/15 dark:bg-white/5">
           {existingEntry && onDelete ? (
             <button
               onClick={onDelete}
@@ -850,12 +850,12 @@ export function TimetableEditorPage() {
       {/* Grid + Panel */}
       <div className="flex-1 flex gap-3 overflow-hidden min-h-0">
         {editorView === 'all' ? (
-          <div className="flex-1 bg-white dark:bg-slate-900 rounded-xl border shadow-sm overflow-auto custom-scrollbar">
+          <div className="flex-1 glass-panel rounded-xl overflow-auto custom-scrollbar">
             <div className="min-w-[920px] p-3">
               <table className="w-full border-collapse text-xs">
                 <thead>
                   <tr>
-                    <th className="border p-2 bg-slate-100 dark:bg-slate-800 font-bold sticky left-0 z-20 min-w-[96px]">
+                    <th className="border p-2 glass-sticky font-bold sticky left-0 z-20 min-w-[96px]">
                       Guruh
                     </th>
                     {SCHEDULE_DAYS.map((day, dIdx) => (
@@ -873,7 +873,7 @@ export function TimetableEditorPage() {
                     ))}
                   </tr>
                   <tr>
-                    <th className="border p-1 bg-slate-50 dark:bg-slate-800/50 sticky left-0 z-20 text-[10px] text-slate-400">
+                    <th className="border p-1 glass-sticky sticky left-0 z-20 text-[10px] text-slate-600 dark:text-slate-300">
                       Para
                     </th>
                     {SCHEDULE_DAYS.map((_d, di) =>
@@ -891,9 +891,9 @@ export function TimetableEditorPage() {
                 <tbody>
                   {groups.map((g) => (
                     <tr key={g.id}>
-                      <td className="border p-2 font-bold sticky left-0 bg-white dark:bg-slate-900 z-10 whitespace-nowrap">
+                      <td className="border p-2 font-bold sticky left-0 glass-sticky z-10 whitespace-nowrap shadow-[2px_0_5px_-2px_rgba(0,0,0,0.12)]">
                         <div>{g.name}</div>
-                        <div className="text-[10px] font-normal text-slate-400">
+                        <div className="text-[10px] font-normal text-slate-500 dark:text-slate-300">
                           {groupPlacedSummary.plc.get(g.id) || 0}/{groupPlacedSummary.req.get(g.id) || 0}p
                         </div>
                       </td>
@@ -952,7 +952,7 @@ export function TimetableEditorPage() {
             </div>
           </div>
         ) : (
-        <div className="flex-1 bg-white dark:bg-slate-900 rounded-xl border shadow-sm overflow-auto custom-scrollbar">
+        <div className="flex-1 glass-panel rounded-xl overflow-auto custom-scrollbar">
           <div className="min-w-[780px] p-3">
             <table className="w-full border-collapse">
               <thead>
@@ -1029,7 +1029,7 @@ export function TimetableEditorPage() {
                               </div>
                             ) : (
                               <div className="w-full h-full flex items-center justify-center opacity-0 group-hover/cell:opacity-100">
-                                <Plus className="w-4 h-4 text-slate-300 dark:text-slate-600" />
+                                <Plus className="w-4 h-4 text-slate-500 dark:text-slate-300" />
                               </div>
                             )}
                           </td>
@@ -1082,8 +1082,8 @@ export function TimetableEditorPage() {
 
         {/* Side lesson panel */}
         {showPanel && editorView === 'single' && (
-          <div className="w-60 bg-white dark:bg-slate-900 rounded-xl border shadow-sm flex flex-col overflow-hidden shrink-0">
-            <div className="p-2.5 border-b bg-slate-50 dark:bg-slate-800/50">
+          <div className="w-60 glass-panel rounded-xl flex flex-col overflow-hidden shrink-0">
+            <div className="p-2.5 border-b border-border/60 bg-white/25 dark:bg-white/5">
               <h3 className="font-bold text-xs text-slate-700 dark:text-slate-300 mb-1.5">Darslar ro&apos;yxati</h3>
               <input
                 type="text"
@@ -1117,7 +1117,7 @@ export function TimetableEditorPage() {
                         <div className="font-bold text-slate-800 dark:text-slate-200 truncate">
                           {ls.subject?.shortName || ls.subject?.name || '?'}
                         </div>
-                        <div className="text-[10px] text-slate-400 truncate">
+                        <div className="text-[10px] text-slate-500 dark:text-slate-300 truncate">
                           {ls.lesson.teacherIds
                             ?.map((tid) => teacherMap.get(tid)?.name?.split(' ')[0] || '')
                             .join(', ')}

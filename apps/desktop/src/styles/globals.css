@@ -3,61 +3,282 @@
 @tailwind utilities;
 
 @layer base {
+  /* ── Light Mode: Frosted Ice Glass (crisp high-contrast dark slate ink) ── */
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 221.2 83.2% 53.3%;
+    --background: 212 36% 90%;
+    --foreground: 222 47% 11%;
+    --card: 210 40% 99%;
+    --card-foreground: 222 47% 11%;
+    --popover: 210 40% 99%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 221 83% 50%;
     --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
+    --secondary: 212 34% 92%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 212 30% 90%;
+    --muted-foreground: 215 26% 28%;
+    --accent: 212 34% 90%;
+    --accent-foreground: 222 47% 11%;
+    --destructive: 0 78% 52%;
     --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 221.2 83.2% 53.3%;
-    --radius: 0.5rem;
-    --sidebar-width: 248px;
-    --topbar-height: 52px;
+    --border: 213 28% 76%;
+    --input: 213 26% 74%;
+    --ring: 221 83% 53%;
+    --radius: 0.75rem;
+    --sidebar-width: 252px;
+    --topbar-height: 54px;
+
+    --glass-canvas:
+      radial-gradient(circle at 86% 12%, rgba(255, 255, 255, 0.85) 0%, rgba(212, 232, 248, 0.35) 38%, transparent 62%),
+      radial-gradient(circle at 10% 88%, rgba(147, 180, 214, 0.38) 0%, transparent 55%),
+      linear-gradient(135deg, #d7e2ee 0%, #e7eef6 45%, #c7d7e7 100%);
+    --glass-chrome-bg: linear-gradient(160deg, rgba(255, 255, 255, 0.72) 0%, rgba(235, 243, 251, 0.62) 100%);
+    --glass-panel-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.66) 0%, rgba(238, 245, 252, 0.52) 100%);
+    --glass-modal-bg: linear-gradient(155deg, rgba(252, 254, 255, 0.88) 0%, rgba(234, 242, 250, 0.82) 100%);
+    --glass-input-bg: rgba(255, 255, 255, 0.74);
+    --glass-sticky-bg: rgba(237, 244, 251, 0.92);
+    --glass-head-bg: rgba(226, 236, 247, 0.78);
+    --glass-border: rgba(255, 255, 255, 0.82);
+    --glass-border-outer: rgba(120, 148, 178, 0.36);
+    --glass-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.95),
+      inset 1px 0 0 rgba(255, 255, 255, 0.65),
+      inset 0 -1px 0 rgba(125, 152, 182, 0.22),
+      0 10px 30px rgba(28, 52, 82, 0.10);
+    --glass-modal-shadow:
+      inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
+      inset 1px 0 0 rgba(255, 255, 255, 0.7),
+      inset 0 -1px 0 rgba(120, 148, 178, 0.25),
+      0 24px 60px rgba(15, 23, 42, 0.22);
+    --glass-blur: blur(18px) saturate(145%);
+    --glass-select-bg: #f1f5f9;
+    --glass-select-fg: #0f172a;
   }
 
+  /* ── Dark Mode: Smoked Slate Frosted Glass (matches reference photo) ── */
   .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 217.2 91.2% 59.8%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
+    --background: 212 22% 16%;
+    --foreground: 210 40% 97%;
+    --card: 212 20% 21%;
+    --card-foreground: 210 40% 97%;
+    --popover: 212 22% 19%;
+    --popover-foreground: 210 40% 97%;
+    --primary: 210 92% 66%;
+    --primary-foreground: 222 47% 11%;
+    --secondary: 212 20% 26%;
+    --secondary-foreground: 210 40% 97%;
+    --muted: 212 18% 25%;
+    --muted-foreground: 213 28% 82%;
+    --accent: 210 22% 28%;
     --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
+    --destructive: 0 70% 52%;
     --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 224.3 76.3% 48%;
+    --border: 204 28% 58%;
+    --input: 206 24% 48%;
+    --ring: 205 88% 70%;
+
+    --glass-canvas:
+      radial-gradient(circle at 84% 12%, rgba(182, 218, 236, 0.24) 0%, rgba(110, 148, 172, 0.10) 36%, transparent 60%),
+      radial-gradient(circle at 12% 88%, rgba(76, 108, 134, 0.20) 0%, transparent 55%),
+      linear-gradient(145deg, #2b343e 0%, #1d242c 48%, #26313c 100%);
+    --glass-chrome-bg: linear-gradient(160deg, rgba(136, 162, 184, 0.18) 0%, rgba(34, 44, 54, 0.56) 100%);
+    --glass-panel-bg: linear-gradient(135deg, rgba(164, 190, 210, 0.18) 0%, rgba(54, 68, 82, 0.34) 55%, rgba(88, 114, 134, 0.22) 100%);
+    --glass-modal-bg: linear-gradient(155deg, rgba(64, 79, 94, 0.90) 0%, rgba(30, 39, 49, 0.92) 100%);
+    --glass-input-bg: rgba(24, 32, 42, 0.58);
+    --glass-sticky-bg: rgba(33, 43, 54, 0.94);
+    --glass-head-bg: rgba(58, 74, 90, 0.62);
+    --glass-border: rgba(196, 228, 244, 0.34);
+    --glass-border-outer: rgba(188, 224, 242, 0.28);
+    --glass-shadow:
+      inset 0 1.5px 0 rgba(235, 248, 255, 0.40),
+      inset 1px 0 0 rgba(208, 236, 250, 0.20),
+      inset 0 -1px 0 rgba(10, 16, 24, 0.48),
+      0 14px 36px rgba(0, 0, 0, 0.34);
+    --glass-modal-shadow:
+      inset 0 1.5px 0 rgba(238, 249, 255, 0.46),
+      inset 1px 0 0 rgba(212, 238, 250, 0.24),
+      inset 0 -1px 0 rgba(8, 12, 18, 0.58),
+      0 26px 64px rgba(0, 0, 0, 0.55);
+    --glass-blur: blur(20px) saturate(135%);
+    --glass-select-bg: #1e2833;
+    --glass-select-fg: #f4f8fc;
   }
 }
 
 @layer base {
   * {
-    @apply border-border;
+    border-color: var(--glass-border-outer);
+  }
+  html, body, #root {
+    min-height: 100%;
   }
   body {
-    @apply bg-background text-foreground;
+    color: hsl(var(--foreground));
+    background: var(--glass-canvas);
+    background-attachment: fixed;
     font-family: system-ui, -apple-system, 'Segoe UI', 'Inter', sans-serif;
+  }
+}
+
+@layer components {
+  .app-glass-canvas {
+    background: var(--glass-canvas);
+  }
+
+  .glass-chrome {
+    background: var(--glass-chrome-bg);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border-color: var(--glass-border-outer);
+    box-shadow: var(--glass-shadow);
+  }
+
+  .glass-panel {
+    background: var(--glass-panel-bg);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border: 1px solid var(--glass-border-outer);
+    box-shadow: var(--glass-shadow);
+  }
+
+  .glass-modal {
+    background: var(--glass-modal-bg);
+    -webkit-backdrop-filter: blur(24px) saturate(145%);
+    backdrop-filter: blur(24px) saturate(145%);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-modal-shadow);
+  }
+
+  .glass-sticky {
+    background: var(--glass-sticky-bg) !important;
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+  }
+}
+
+/* ── Universal Screen Glass Layer (excludes A4 official sheets & print) ── */
+@media screen {
+  #root .bg-card:not([data-solid="true"]) {
+    background: var(--glass-panel-bg) !important;
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border-color: var(--glass-border-outer) !important;
+    box-shadow: var(--glass-shadow);
+  }
+
+  #root .bg-popover:not([data-solid="true"]) {
+    background: var(--glass-modal-bg) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(145%);
+    backdrop-filter: blur(24px) saturate(145%);
+    border-color: var(--glass-border) !important;
+    box-shadow: var(--glass-modal-shadow);
+  }
+
+  /* Glassify rounded white/dark containers across every page without touching switches, form inputs, buttons, or A4 sheets */
+  #root [class*="rounded-xl"].bg-white:not(input):not(select):not(textarea):not(button):not([data-solid="true"]),
+  #root [class*="rounded-2xl"].bg-white:not(input):not(select):not(textarea):not(button):not([data-solid="true"]),
+  #root [class*="rounded-3xl"].bg-white:not(input):not(select):not(textarea):not(button):not([data-solid="true"]),
+  #root [class*="rounded-lg"].bg-white:not(input):not(select):not(textarea):not(button):not([data-solid="true"]) {
+    background: var(--glass-panel-bg) !important;
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border-color: var(--glass-border-outer);
+    box-shadow: var(--glass-shadow);
+  }
+
+  /* Solid white hero CTA buttons stay crisp white; bordered surface buttons become frosted glass */
+  #root button.bg-white:not([class*="border"]):not([data-solid="true"]) {
+    background: rgba(255, 255, 255, 0.92) !important;
+    color: #0f172a;
+  }
+  #root button.bg-white[class*="border"]:not([data-solid="true"]) {
+    background: var(--glass-panel-bg) !important;
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    border-color: var(--glass-border-outer);
+  }
+  .dark #root button.bg-white[class*="border"]:not([data-solid="true"]) {
+    color: #f1f5f9;
+  }
+
+  /* Sticky table headers and columns stay legible when scrolling */
+  #root main thead th {
+    background: var(--glass-head-bg);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+  #root main thead th.sticky,
+  #root main tbody td.sticky {
+    background: var(--glass-sticky-bg) !important;
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+  }
+
+  /* Crisp frosted form controls with guaranteed readable options */
+  #root input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([data-solid="true"]),
+  #root select:not([data-solid="true"]),
+  #root textarea:not([data-solid="true"]) {
+    background: var(--glass-input-bg);
+    color: hsl(var(--foreground));
+    border-color: var(--glass-border-outer);
+  }
+  #root input::placeholder,
+  #root textarea::placeholder {
+    color: hsl(var(--muted-foreground) / 0.85);
+  }
+  #root select option,
+  #root select optgroup {
+    background-color: var(--glass-select-bg);
+    color: var(--glass-select-fg);
+  }
+
+  /* High-contrast text guards so labels/captions never vanish over frosted glass */
+  :root:not(.dark) #root .text-slate-400:not([data-solid="true"] *),
+  :root:not(.dark) #root .text-gray-400:not([data-solid="true"] *) {
+    color: #475569;
+  }
+  .dark #root .text-slate-400:not([data-solid="true"] *),
+  .dark #root .text-gray-400:not([data-solid="true"] *) {
+    color: #d6e2ef;
+  }
+  .dark #root .text-slate-500:not([data-solid="true"] *),
+  .dark #root .text-gray-500:not([data-solid="true"] *) {
+    color: #c2d2e3;
+  }
+  .dark #root .text-slate-600:not([data-solid="true"] *):not(button.bg-white *),
+  .dark #root .text-gray-600:not([data-solid="true"] *):not(button.bg-white *) {
+    color: #d6e2ef;
+  }
+  .dark #root .text-slate-700:not([data-solid="true"] *):not(button.bg-white *) {
+    color: #e6eef7;
+  }
+
+  /* Keep table borders delicate & icy instead of harsh solid gray */
+  #root main table th,
+  #root main table td {
+    border-color: rgba(148, 175, 200, 0.30);
+  }
+  .dark #root main table th,
+  .dark #root main table td {
+    border-color: rgba(182, 214, 234, 0.18);
+  }
+
+  /* Subtle frosted hover on table rows */
+  #root main tbody tr:hover {
+    background-color: rgba(255, 255, 255, 0.28);
+  }
+  .dark #root main tbody tr:hover {
+    background-color: rgba(186, 222, 244, 0.08);
+  }
+
+  /* Force crisp solid paper preview inside OfficialExportModal */
+  [data-solid="true"],
+  [data-solid="true"] .bg-white {
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    box-shadow: none;
   }
 }
 
@@ -95,10 +316,10 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  @apply bg-muted-foreground/20 rounded-full;
+  @apply bg-muted-foreground/30 rounded-full;
 }
 ::-webkit-scrollbar-thumb:hover {
-  @apply bg-muted-foreground/40;
+  @apply bg-muted-foreground/50;
 }
 
 /* Prevent text selection on drag */
@@ -165,6 +386,29 @@
 }
 
 @media print {
+  body {
+    background: #fff !important;
+  }
+  .timetable-print-area,
+  .timetable-print-area * {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .timetable-print-area {
+    background: #fff !important;
+    color: #000 !important;
+    box-shadow: none !important;
+  }
+  .glass-chrome,
+  .glass-panel,
+  .glass-modal,
+  .glass-sticky {
+    background: #fff !important;
+    color: #000 !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
   body.official-print-mode > #root,
   body.official-print-mode .no-print {
     display: none !important;

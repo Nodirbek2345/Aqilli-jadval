@@ -31,11 +31,11 @@ export function Modal({ isOpen, onClose, title, children, width = 'max-w-lg' }: 
   return (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-sm"
       onClick={(e) => { if (e.target === overlayRef.current) onClose(); }}
     >
-      <div className={`bg-card border rounded-xl shadow-2xl w-full ${width} mx-4 animate-in zoom-in-95 duration-200`}>
-        <div className="flex items-center justify-between px-6 py-4 border-b">
+      <div className={`glass-modal rounded-2xl w-full ${width} mx-4 animate-in zoom-in-95 duration-200 overflow-hidden`}>
+        <div className="flex items-center justify-between px-6 py-4 border-b border-border/60 bg-white/15 dark:bg-white/5">
           <h3 className="text-lg font-semibold">{title}</h3>
           <button
             onClick={onClose}

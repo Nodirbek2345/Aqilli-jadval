@@ -443,7 +443,7 @@ export function TimetableGeneratePage() {
   };
 
   return (
-    <div className="h-full flex flex-col items-center p-4 sm:p-6 bg-slate-50 dark:bg-slate-900 relative overflow-y-auto">
+    <div className="h-full flex flex-col items-center p-4 sm:p-6 bg-transparent relative overflow-y-auto">
       <div className="max-w-5xl w-full flex flex-col items-center text-center space-y-5 relative z-10 pb-8">
         {/* Header */}
         <div className="space-y-2.5 pt-2">
@@ -462,7 +462,7 @@ export function TimetableGeneratePage() {
 
         {/* Status / Main Action */}
         {!generating ? (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 w-full shadow-md space-y-5">
+          <div className="glass-panel rounded-2xl p-5 sm:p-6 w-full space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3.5">
               <h3 className="font-bold text-base flex items-center gap-2">
                 <ShieldCheck className="w-5 h-5 text-green-500" /> Tizim tayyorgarligi
@@ -519,9 +519,9 @@ export function TimetableGeneratePage() {
             )}
 
             {/* Unified 3-Tab Schedule Controls: Per-Group | Per-Teacher | Global Week */}
-            <div className="text-left rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-slate-50/40 dark:bg-slate-800/20">
+            <div className="text-left rounded-xl border border-border/70 overflow-hidden bg-white/30 dark:bg-slate-900/25">
               {/* Tabs header */}
-              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-slate-100/80 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700">
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-white/35 dark:bg-white/5 border-b border-border/60">
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
@@ -616,7 +616,7 @@ export function TimetableGeneratePage() {
                   {groups.length === 0 ? (
                     <div className="p-6 text-center text-xs text-slate-500">Hali guruhlar kiritilmagan.</div>
                   ) : (
-                    <div className="overflow-x-auto bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <div className="overflow-x-auto bg-white/40 dark:bg-slate-900/30 rounded-xl border border-border/70">
                       <table className="w-full text-xs border-collapse min-w-[740px]">
                         <thead>
                           <tr className="bg-slate-50 dark:bg-slate-800/60">
@@ -768,7 +768,7 @@ export function TimetableGeneratePage() {
                       {teachers.length === 0 ? "Hali o'qituvchilar kiritilmagan." : 'Qidiruv natijasi topilmadi.'}
                     </div>
                   ) : (
-                    <div className="overflow-x-auto max-h-[380px] overflow-y-auto custom-scrollbar bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <div className="overflow-x-auto max-h-[380px] overflow-y-auto custom-scrollbar bg-white/40 dark:bg-slate-900/30 rounded-xl border border-border/70">
                       <table className="w-full text-xs border-collapse min-w-[740px]">
                         <thead className="sticky top-0 z-10">
                           <tr className="bg-slate-50 dark:bg-slate-800">
@@ -993,7 +993,7 @@ export function TimetableGeneratePage() {
             </div>
           </div>
         ) : (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 w-full max-w-3xl shadow-lg relative overflow-hidden">
+          <div className="glass-panel rounded-2xl p-8 w-full max-w-3xl relative overflow-hidden">
             <div className="absolute top-0 left-0 w-full h-1 bg-slate-100 dark:bg-slate-800">
               <div
                 className="h-full bg-gradient-to-r from-brand-500 to-indigo-500 transition-all duration-300 ease-out"
@@ -1090,7 +1090,7 @@ function StepRow({ label, done, active }: { label: string; done: boolean; active
           ? 'text-slate-700 dark:text-slate-300'
           : active
             ? 'text-brand-600 dark:text-brand-400 font-semibold'
-            : 'text-slate-400 dark:text-slate-600'
+            : 'text-slate-500 dark:text-slate-400'
       }`}
     >
       <div

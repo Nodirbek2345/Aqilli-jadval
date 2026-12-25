@@ -153,15 +153,15 @@ export function OfficialExportModal({
   return (
     <>
       <div
-        className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 no-print"
+        className="fixed inset-0 bg-slate-950/55 backdrop-blur-sm z-50 flex items-center justify-center p-4 no-print"
         onClick={onClose}
       >
         <div
-          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl w-full max-w-6xl h-[92vh] flex flex-col overflow-hidden"
+          className="glass-modal rounded-2xl w-full max-w-6xl h-[92vh] flex flex-col overflow-hidden"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
-          <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 shrink-0">
+          <div className="flex items-center justify-between px-5 py-3.5 border-b border-border/60 bg-white/15 dark:bg-white/5 shrink-0">
             <div>
               <h3 className="font-bold text-base text-slate-900 dark:text-white">
                 Namunaviy Eksport (A4 portrait · Times New Roman · Telegram PNG)
@@ -287,8 +287,8 @@ export function OfficialExportModal({
             </div>
 
             {/* Live A4 Preview */}
-            <div className="flex-1 overflow-auto bg-slate-200 dark:bg-slate-950 p-6">
-              <div ref={previewRef} className="flex flex-col gap-6 items-center bg-white py-4 px-2 mx-auto w-fit">
+            <div className="flex-1 overflow-auto bg-slate-900/15 dark:bg-slate-950/55 p-6">
+              <div ref={previewRef} data-solid="true" className="flex flex-col gap-6 items-center bg-white py-4 px-2 mx-auto w-fit shadow-lg">
                 {flatGroups.map((g, idx) => (
                   <div key={`${g.title}-${idx}`} className="shadow-sm border border-slate-300 bg-white p-4">
                     <ScheduleSheet group={g} header={doc.header} />

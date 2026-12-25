@@ -629,14 +629,14 @@ export function ImportPage() {
       {/* Excel Preview & Confirm Modal */}
       {excelPreview && (
         <div
-          className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-slate-950/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
           onClick={() => setExcelPreview(null)}
         >
           <div
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl w-full max-w-xl max-h-[88vh] flex flex-col overflow-hidden"
+            className="glass-modal rounded-2xl w-full max-w-xl max-h-[88vh] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800 bg-emerald-50/70 dark:bg-emerald-950/30">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-border/60 bg-emerald-500/10">
               <div className="flex items-center gap-2.5 min-w-0">
                 <FileSpreadsheet className="w-5 h-5 text-emerald-600 shrink-0" />
                 <div className="min-w-0">
@@ -669,7 +669,7 @@ export function ImportPage() {
                 ].map((c) => (
                   <div
                     key={c.label}
-                    className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50"
+                    className="p-2.5 rounded-xl border border-border/60 bg-white/50 dark:bg-white/10"
                   >
                     <div className="text-xl font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
                       {c.val}
@@ -725,7 +725,7 @@ export function ImportPage() {
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/30">
+            <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-border/60 bg-white/15 dark:bg-white/5">
               <button
                 type="button"
                 onClick={() => setExcelPreview(null)}

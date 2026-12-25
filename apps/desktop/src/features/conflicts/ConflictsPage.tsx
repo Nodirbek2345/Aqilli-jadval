@@ -375,7 +375,7 @@ export function ConflictsPage() {
                   {softConflicts.slice(0, 40).map((c) => (
                     <div
                       key={c.id}
-                      className="p-3 border border-amber-200 dark:border-amber-900/40 rounded-xl bg-white dark:bg-slate-900 flex items-center justify-between gap-3"
+                      className="p-3 border border-amber-300/70 dark:border-amber-700/50 rounded-xl bg-white/50 dark:bg-white/5 flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
                         <p className="font-semibold text-xs text-amber-700 dark:text-amber-400">{c.type}</p>

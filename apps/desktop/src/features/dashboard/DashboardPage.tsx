@@ -208,7 +208,7 @@ export function DashboardPage() {
               </div>
               <div>
                 <h4 className="font-semibold text-sm text-white dark:text-slate-900">AI Assistent</h4>
-                <p className="text-xs text-slate-300 dark:text-slate-600 mt-0.5">Savol bering va maslahat oling</p>
+                <p className="text-xs text-slate-200 dark:text-slate-700 mt-0.5">Savol bering va maslahat oling</p>
               </div>
             </button>
           </div>

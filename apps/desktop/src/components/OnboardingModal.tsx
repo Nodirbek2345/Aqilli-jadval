@@ -44,8 +44,8 @@ export function OnboardingModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/65 p-4">
-      <div className="bg-white dark:bg-slate-900 w-full max-w-2xl rounded-2xl shadow-xl overflow-hidden">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 backdrop-blur-sm p-4">
+      <div className="glass-modal w-full max-w-2xl rounded-2xl overflow-hidden">
         
         {/* Header */}
         <div className="bg-brand-600 p-7 text-center relative overflow-hidden">
@@ -110,7 +110,7 @@ export function OnboardingModal() {
         </div>
 
         {/* Footer */}
-        <div className="p-6 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-100 dark:border-slate-800 flex justify-end">
+        <div className="p-6 bg-white/20 dark:bg-white/5 border-t border-border/60 flex justify-end">
           <button
             onClick={handleSave}
             disabled={name.trim().length < 3}

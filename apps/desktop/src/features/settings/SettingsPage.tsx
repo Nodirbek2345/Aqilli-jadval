@@ -88,7 +88,12 @@ export function SettingsPage() {
             <div className="p-2.5 bg-brand-50 dark:bg-brand-900/20 text-brand-600 dark:text-brand-400 rounded-xl">
               <SunMoon className="w-5 h-5" />
             </div>
-            <h3 className="text-xl font-bold">Tashqi ko'rinish</h3>
+            <div>
+              <h3 className="text-xl font-bold">Tashqi ko&apos;rinish</h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Dastur shaffof muzli oyna (frosted glass) dizaynida — qorong&apos;i rejimda tutunli grafit oyna uslubi qo&apos;llanadi.
+              </p>
+            </div>
           </div>
           
           <div className="flex flex-wrap gap-4">
@@ -103,7 +108,7 @@ export function SettingsPage() {
               <div className={`p-2 rounded-xl transition-colors ${theme === 'light' ? 'bg-white dark:bg-slate-800 shadow-sm' : 'bg-slate-100 dark:bg-slate-800 group-hover:bg-white dark:group-hover:bg-slate-700'}`}>
                 <Sun className={`w-5 h-5 ${theme === 'light' ? 'text-amber-500' : 'text-slate-400'}`} />
               </div>
-              <span className="font-bold">Yorug' rejim</span>
+              <span className="font-bold">Shaffof yorug&apos;</span>
             </button>
 
             <button
@@ -117,7 +122,7 @@ export function SettingsPage() {
               <div className={`p-2 rounded-xl transition-colors ${theme === 'dark' ? 'bg-white dark:bg-slate-800 shadow-sm' : 'bg-slate-100 dark:bg-slate-800 group-hover:bg-white dark:group-hover:bg-slate-700'}`}>
                 <Moon className={`w-5 h-5 ${theme === 'dark' ? 'text-indigo-400' : 'text-slate-400'}`} />
               </div>
-              <span className="font-bold">Qorong'i rejim</span>
+              <span className="font-bold">Shaffof qorong&apos;i</span>
             </button>
           </div>
         </section>

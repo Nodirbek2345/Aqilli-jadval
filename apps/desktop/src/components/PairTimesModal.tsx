@@ -84,7 +84,7 @@ export function PairSlotsEditor({
       </div>
 
       {/* Auto-fill generator bar */}
-      <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40">
+      <div className="p-3 rounded-xl border border-border/70 bg-white/40 dark:bg-white/5">
         <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-2 flex items-center gap-1.5">
           <Wand2 className="w-3.5 h-3.5 text-indigo-500" />
           Tezkor avtomatik to&apos;ldirish (keyin qo&apos;lda o&apos;zgartirish mumkin)
@@ -157,7 +157,7 @@ export function PairSlotsEditor({
               className={`p-3.5 rounded-xl border space-y-2 ${
                 hasIssue
                   ? 'border-red-300 dark:border-red-800 bg-red-50/70 dark:bg-red-900/15'
-                  : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40'
+                  : 'border-border/70 bg-white/40 dark:bg-white/5'
               }`}
             >
               <div className="flex items-center justify-between">
@@ -167,7 +167,7 @@ export function PairSlotsEditor({
                 <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
                   hasIssue
                     ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
-                    : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700'
+                    : 'bg-white/60 dark:bg-white/10 text-slate-600 dark:text-slate-200 border border-border/60'
                 }`}>
                   {duration !== null ? `${duration} daq` : 'Xato'}
                 </span>
@@ -258,12 +258,12 @@ export function PairTimesModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/55 flex items-center justify-center z-50 p-4" onClick={onClose}>
+    <div className="fixed inset-0 bg-slate-950/45 backdrop-blur-sm flex items-center justify-center z-50 p-4" onClick={onClose}>
       <div
-        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden"
+        className="glass-modal rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-border/60 bg-white/15 dark:bg-white/5">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-xl bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400">
               <Clock className="w-5 h-5" />
@@ -290,7 +290,7 @@ export function PairTimesModal({
           <PairSlotsEditor value={draft} onChange={setDraft} compact />
         </div>
 
-        <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/30">
+        <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-border/60 bg-white/15 dark:bg-white/5">
           <button
             type="button"
             onClick={onClose}
