@@ -297,6 +297,7 @@ interface DataState {
   // Backup
   createBackup: () => void;
   restoreBackup: (id: string) => Promise<boolean> | boolean;
+  importBackupPayload: (rawJson: string, label?: string) => Promise<{ ok: boolean; error?: string }>;
   deleteBackup: (id: string) => void;
   setBackupsFromDisk: (metas: DiskBackupMeta[]) => void;
   hydrateFromDisk: (data: Record<string, any>) => void;
@@ -786,8 +787,14 @@ export const useDataStore = create<DataState>()(
             rawData = fromDisk;
           }
           if (!rawData) return false;
-          const data = JSON.parse(rawData);
-          if (!data || typeof data !== 'object') return false;
+          const parsed = JSON.parse(rawData);
+          const data =
+            parsed?.format === 'aqilli-jadval-backup' && parsed?.payload && typeof parsed.payload === 'object'
+              ? parsed.payload
+              : parsed?.state && typeof parsed.state === 'object'
+                ? parsed.state
+                : parsed;
+          if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
 
           // Safety snapshot before restoring so user can always roll back
           if (isTauriRuntime()) {
@@ -808,10 +815,17 @@ export const useDataStore = create<DataState>()(
             specialLessons: Array.isArray(data.specialLessons) ? data.specialLessons : [],
             constraints: Array.isArray(data.constraints) ? data.constraints : [],
             autoRules: Array.isArray(data.autoRules) ? data.autoRules : get().autoRules,
+            timetableId: data.timetableId ?? null,
             timetable: Array.isArray(data.timetable) ? data.timetable : [],
-            institutionName: data.institutionName || '',
-            institutionType: data.institutionType || 'school',
-            academicYear: data.academicYear || '',
+            savedTimetables: Array.isArray(data.savedTimetables) ? data.savedTimetables.slice(-50) : [],
+            activeSavedId: data.activeSavedId ?? null,
+            activeSavedLocked: Boolean(data.activeSavedLocked),
+            importHistory: Array.isArray(data.importHistory) ? data.importHistory.slice(-100) : [],
+            conflicts: Array.isArray(data.conflicts) ? data.conflicts : [],
+            chatMessages: Array.isArray(data.chatMessages) ? data.chatMessages.slice(-200) : [],
+            institutionName: typeof data.institutionName === 'string' ? data.institutionName : '',
+            institutionType: typeof data.institutionType === 'string' ? data.institutionType : 'school',
+            academicYear: typeof data.academicYear === 'string' ? data.academicYear : '',
             exportHeader: data.exportHeader || get().exportHeader,
             pairSlots:
               Array.isArray(data.pairSlots) && data.pairSlots.length > 0
@@ -835,6 +849,127 @@ export const useDataStore = create<DataState>()(
         } catch (err) {
           void reportClientError('restoreBackup', err);
           return false;
+        }
+      },
+      importBackupPayload: async (rawJson, label) => {
+        if (!rawJson || typeof rawJson !== 'string') {
+          return { ok: false, error: "Fayl bo'sh." };
+        }
+        if (rawJson.length > 25 * 1024 * 1024) {
+          return { ok: false, error: 'Fayl hajmi juda katta (25 MB dan oshmasligi kerak).' };
+        }
+        try {
+          const parsed = JSON.parse(rawJson);
+          const data =
+            parsed?.format === 'aqilli-jadval-backup' && parsed?.payload && typeof parsed.payload === 'object'
+              ? parsed.payload
+              : parsed?.state && typeof parsed.state === 'object'
+                ? parsed.state
+                : parsed;
+          if (!data || typeof data !== 'object' || Array.isArray(data)) {
+            return { ok: false, error: "Noto'g'ri zaxira fayl formati." };
+          }
+          const hasRecognizedKey = [
+            'teachers',
+            'groups',
+            'subjects',
+            'lessons',
+            'timetable',
+            'savedTimetables',
+          ].some((k) => Array.isArray(data[k]));
+          if (!hasRecognizedKey) {
+            return {
+              ok: false,
+              error: "Bu fayl Aqlli Jadval zaxira nusxasiga o'xshamaydi.",
+            };
+          }
+
+          // Strip any stray API key from imported file so local key stays intact.
+          const { geminiApiKey: _importedKey, ...cleanImported } = data;
+          const importedJson = JSON.stringify(cleanImported);
+
+          // Save safety snapshot of current PC data before replacing.
+          if (isTauriRuntime()) {
+            const { geminiApiKey: _curKey, ...curSafe } = extractPersistableData(get());
+            await createDiskBackupSafe(
+              `Importdan oldin — ${new Date().toLocaleString('uz-UZ')}`,
+              JSON.stringify(curSafe),
+              'safety'
+            );
+            await createDiskBackupSafe(
+              label ? `Import: ${label}` : `Import — ${new Date().toLocaleString('uz-UZ')}`,
+              importedJson,
+              'manual'
+            );
+          } else {
+            const sizeKb = (new Blob([importedJson]).size / 1024).toFixed(1);
+            set((s) => ({
+              backups: [
+                ...s.backups,
+                {
+                  id: uid(),
+                  name: label ? `Import: ${label}` : `Import — ${new Date().toLocaleString('uz-UZ')}`,
+                  size: `${sizeKb} KB`,
+                  data: importedJson,
+                  createdAt: now(),
+                  kind: 'manual',
+                  diskBacked: false,
+                },
+              ].slice(-10),
+            }));
+          }
+
+          set({
+            teachers: Array.isArray(cleanImported.teachers) ? cleanImported.teachers : [],
+            groups: Array.isArray(cleanImported.groups) ? cleanImported.groups : [],
+            subjects: Array.isArray(cleanImported.subjects) ? cleanImported.subjects : [],
+            rooms: Array.isArray(cleanImported.rooms) ? cleanImported.rooms : [],
+            lessons: Array.isArray(cleanImported.lessons) ? cleanImported.lessons : [],
+            specialLessons: Array.isArray(cleanImported.specialLessons) ? cleanImported.specialLessons : [],
+            constraints: Array.isArray(cleanImported.constraints) ? cleanImported.constraints : [],
+            autoRules: Array.isArray(cleanImported.autoRules) ? cleanImported.autoRules : get().autoRules,
+            timetableId: cleanImported.timetableId ?? null,
+            timetable: Array.isArray(cleanImported.timetable) ? cleanImported.timetable : [],
+            savedTimetables: Array.isArray(cleanImported.savedTimetables)
+              ? cleanImported.savedTimetables.slice(-50)
+              : [],
+            activeSavedId: cleanImported.activeSavedId ?? null,
+            activeSavedLocked: Boolean(cleanImported.activeSavedLocked),
+            importHistory: Array.isArray(cleanImported.importHistory)
+              ? cleanImported.importHistory.slice(-100)
+              : [],
+            conflicts: Array.isArray(cleanImported.conflicts) ? cleanImported.conflicts : [],
+            chatMessages: Array.isArray(cleanImported.chatMessages)
+              ? cleanImported.chatMessages.slice(-200)
+              : [],
+            institutionName: typeof cleanImported.institutionName === 'string' ? cleanImported.institutionName : '',
+            institutionType: typeof cleanImported.institutionType === 'string' ? cleanImported.institutionType : 'school',
+            academicYear: typeof cleanImported.academicYear === 'string' ? cleanImported.academicYear : '',
+            exportHeader: cleanImported.exportHeader || get().exportHeader,
+            pairSlots:
+              Array.isArray(cleanImported.pairSlots) && cleanImported.pairSlots.length > 0
+                ? cleanImported.pairSlots
+                : DEFAULT_PAIR_SLOTS,
+            closedDays: Array.isArray(cleanImported.closedDays) ? cleanImported.closedDays : [],
+            preferEarlyDays:
+              typeof cleanImported.preferEarlyDays === 'boolean' ? cleanImported.preferEarlyDays : true,
+            blockedTeacherDays: cleanImported.blockedTeacherDays || {},
+            blockedTeacherPairs: cleanImported.blockedTeacherPairs || {},
+            blockedSubjectDays: cleanImported.blockedSubjectDays || {},
+            blockedSubjectPairs: cleanImported.blockedSubjectPairs || {},
+            blockedGroupDays: cleanImported.blockedGroupDays || {},
+            blockedGroupPairs: cleanImported.blockedGroupPairs || {},
+          });
+
+          if (isTauriRuntime()) {
+            const fresh = await listDiskBackupsSafe();
+            get().setBackupsFromDisk(fresh);
+          }
+          await flushStateNow(true);
+          return { ok: true };
+        } catch (err) {
+          void reportClientError('importBackupPayload', err);
+          return { ok: false, error: "JSON faylni o'qib bo'lmadi (fayl shikastlangan bo'lishi mumkin)." };
         }
       },
       deleteBackup: (id) => {
