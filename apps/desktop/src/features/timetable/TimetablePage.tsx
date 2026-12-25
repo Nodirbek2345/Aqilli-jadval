@@ -1,7 +1,7 @@
 import { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useDataStore, type TimetableEntry } from '../../stores/useDataStore';
-import { Calendar, Clock, Loader2, Trash2, Printer, FileText, FileSpreadsheet, Image as ImageIcon, ChevronDown, Sparkles, Filter, Users, UserCog, DoorOpen, AlertTriangle, CheckCircle2, Archive, Plus, Lock, Copy } from 'lucide-react';
+import { Calendar, Clock, Loader2, Trash2, Printer, FileText, FileSpreadsheet, Image as ImageIcon, ChevronDown, Sparkles, Filter, Users, UserCog, DoorOpen, AlertTriangle, CheckCircle2, Archive, Plus, Lock, Copy, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeFile } from '@tauri-apps/plugin-fs';
@@ -45,7 +45,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
     blockedSubjectPairs,
     blockedGroupDays,
     blockedGroupPairs,
-    clearTimetable,
+    clearTimetableForGroups,
     institutionName,
     savedTimetables,
     activeSavedId,
@@ -73,7 +73,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
       blockedSubjectPairs: s.blockedSubjectPairs,
       blockedGroupDays: s.blockedGroupDays,
       blockedGroupPairs: s.blockedGroupPairs,
-      clearTimetable: s.clearTimetable,
+      clearTimetableForGroups: s.clearTimetableForGroups,
       institutionName: s.institutionName,
       savedTimetables: s.savedTimetables,
       activeSavedId: s.activeSavedId,
@@ -121,6 +121,10 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
   const [exportDropdownOpen, setExportDropdownOpen] = useState(false);
   const [showOfficialExport, setShowOfficialExport] = useState(false);
   const [showPairTimes, setShowPairTimes] = useState(false);
+  const [showClearModal, setShowClearModal] = useState(false);
+  const [clearSelectedGroupIds, setClearSelectedGroupIds] = useState<string[]>([]);
+  const [clearGroupSearch, setClearGroupSearch] = useState('');
+  const [clearNotice, setClearNotice] = useState('');
 
   const hiddenSlotEntriesCount = useMemo(
     () => timetable.filter((e) => e.slot >= SLOTS.length).length,
@@ -193,6 +197,65 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
     }
     return map;
   }, [timetable]);
+
+  const groupEntryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const e of timetable) {
+      const lesson = lessonMap.get(e.lessonId);
+      if (!lesson) continue;
+      counts.set(lesson.groupId, (counts.get(lesson.groupId) || 0) + 1);
+    }
+    return counts;
+  }, [timetable, lessonMap]);
+
+  const groupsWithEntries = useMemo(
+    () => groups.filter((g) => (groupEntryCounts.get(g.id) || 0) > 0),
+    [groups, groupEntryCounts]
+  );
+
+  const openClearModal = useCallback(() => {
+    setClearGroupSearch('');
+    // In single-group view, pre-select only the currently opened group for fast 1-click clearing.
+    if (viewMode === 'group' && selectedGroupId && (groupEntryCounts.get(selectedGroupId) || 0) > 0) {
+      setClearSelectedGroupIds([selectedGroupId]);
+    } else {
+      setClearSelectedGroupIds([]);
+    }
+    setShowClearModal(true);
+  }, [viewMode, selectedGroupId, groupEntryCounts]);
+
+  const handleConfirmClearGroups = useCallback(() => {
+    if (clearSelectedGroupIds.length === 0) return;
+    const totalWithEntries = groupsWithEntries.length;
+    const removedCount = clearTimetableForGroups(clearSelectedGroupIds);
+    const untouchedCount = Math.max(0, totalWithEntries - clearSelectedGroupIds.length);
+    const clearedNames = clearSelectedGroupIds
+      .map((id) => groupMap.get(id)?.name || 'Guruh')
+      .slice(0, 3)
+      .join(', ');
+    const more = clearSelectedGroupIds.length > 3 ? ` va yana ${clearSelectedGroupIds.length - 3} ta` : '';
+    setShowClearModal(false);
+    setClearSelectedGroupIds([]);
+    if (removedCount > 0) {
+      setClearNotice(
+        `${clearedNames}${more} jadvali tozalandi (${removedCount} para).${
+          untouchedCount > 0 ? ` Qolgan ${untouchedCount} ta guruh o'zgarmadi.` : ''
+        }`
+      );
+      setTimeout(() => setClearNotice(''), 5000);
+    }
+  }, [clearSelectedGroupIds, groupsWithEntries.length, clearTimetableForGroups, groupMap]);
+
+  const filteredClearGroups = useMemo(() => {
+    const q = clearGroupSearch.trim().toLowerCase();
+    if (!q) return groupsWithEntries;
+    return groupsWithEntries.filter((g) => g.name.toLowerCase().includes(q));
+  }, [groupsWithEntries, clearGroupSearch]);
+
+  const clearSelectedParaTotal = useMemo(
+    () => clearSelectedGroupIds.reduce((sum, gid) => sum + (groupEntryCounts.get(gid) || 0), 0),
+    [clearSelectedGroupIds, groupEntryCounts]
+  );
 
   const conflictAnalysis = useMemo(
     () => analyzeTimetableConflicts(timetable, lessons, teachers, groups, rooms, subjects, constraints, scheduleOpts),
@@ -508,7 +571,12 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                 )}
               </div>
 
-              <button onClick={clearTimetable} className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-red-50 hover:text-red-600 hover:border-red-200 dark:hover:bg-red-900/20 dark:hover:border-red-800/50 transition-colors text-slate-600 dark:text-slate-300 font-medium shadow-sm">
+              <button
+                type="button"
+                onClick={openClearModal}
+                className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-red-50 hover:text-red-600 hover:border-red-200 dark:hover:bg-red-900/20 dark:hover:border-red-800/50 transition-colors text-slate-600 dark:text-slate-300 font-medium shadow-sm"
+                title="Tanlangan guruhlarning jadvalini tozalash"
+              >
                 <Trash2 className="w-4 h-4" /> Tozalash
               </button>
             </>
@@ -519,6 +587,23 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
           </button>
         </div>
       </div>
+
+      {clearNotice && (
+        <div className="print:hidden glass-panel rounded-xl px-4 py-2.5 border-emerald-400/50 flex items-center justify-between gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            {clearNotice}
+          </span>
+          <button
+            type="button"
+            onClick={() => setClearNotice('')}
+            aria-label="Yopish"
+            className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {activeSavedLocked && timetable.length > 0 && (
         <div className="print:hidden glass-panel rounded-xl px-4 py-2.5 border-amber-400/50 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -947,6 +1032,161 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
             </div>
           </div>
         </>
+      )}
+
+      {/* Selective Group Timetable Clear Modal */}
+      {showClearModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-sm p-4 print:hidden"
+          onClick={() => setShowClearModal(false)}
+        >
+          <div
+            className="glass-modal rounded-2xl w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 p-4 border-b border-border/60 bg-white/20 dark:bg-white/5 shrink-0">
+              <div>
+                <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
+                  <Trash2 className="w-4 h-4 text-red-600 dark:text-rose-400" />
+                  Qaysi guruhlar jadvali tozalansin?
+                </h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Faqat tanlangan guruhlarning darslari o&apos;chiriladi — qolgan guruhlarniki o&apos;zgarmaydi.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowClearModal(false)}
+                aria-label="Yopish"
+                className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 text-muted-foreground"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3 overflow-y-auto flex-1">
+              {activeSavedLocked && (
+                <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-[11px] font-medium text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                  <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    Arxivdagi asl nusxa himoyalangan — faqat joriy ko&apos;rinishdagi tanlangan guruhlar tozalanadi.
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <input
+                  type="text"
+                  value={clearGroupSearch}
+                  onChange={(e) => setClearGroupSearch(e.target.value)}
+                  placeholder="Guruh qidirish... (masalan: 1-26)"
+                  className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border text-xs"
+                />
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setClearSelectedGroupIds(groupsWithEntries.map((g) => g.id))}
+                    className="font-semibold text-red-600 dark:text-rose-300 hover:underline whitespace-nowrap"
+                  >
+                    Barchasi ({groupsWithEntries.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setClearSelectedGroupIds([])}
+                    className="font-semibold text-slate-500 hover:underline whitespace-nowrap"
+                  >
+                    Bekor
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                {filteredClearGroups.length === 0 ? (
+                  <div className="text-center text-xs text-muted-foreground py-6">
+                    Mos guruh topilmadi.
+                  </div>
+                ) : (
+                  filteredClearGroups.map((g) => {
+                    const checked = clearSelectedGroupIds.includes(g.id);
+                    const count = groupEntryCounts.get(g.id) || 0;
+                    return (
+                      <label
+                        key={g.id}
+                        className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-red-500/15 border-red-400/60 font-semibold text-red-900 dark:text-rose-100'
+                            : 'bg-white/35 dark:bg-white/5 border-border/50 hover:bg-muted/40'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setClearSelectedGroupIds((prev) =>
+                                prev.includes(g.id) ? prev.filter((x) => x !== g.id) : [...prev, g.id]
+                              )
+                            }
+                            className="rounded border-slate-300 text-red-600 focus:ring-red-500 shrink-0"
+                          />
+                          <span>{g.name}</span>
+                        </span>
+                        <span className="text-[11px] font-bold tabular-nums px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 shrink-0">
+                          {count} para
+                        </span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="text-[11px] px-3 py-2 rounded-lg bg-white/30 dark:bg-white/5 border border-border/40 text-slate-700 dark:text-slate-200">
+                {clearSelectedGroupIds.length === 0 ? (
+                  <span>Tozalanadigan guruh(lar)ni belgilang.</span>
+                ) : (
+                  <span>
+                    <strong>{clearSelectedGroupIds.length}</strong> ta guruh (<strong>{clearSelectedParaTotal}</strong> para) tozalanadi
+                    {groupsWithEntries.length - clearSelectedGroupIds.length > 0 ? (
+                      <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
+                        {' '}· qolgan {groupsWithEntries.length - clearSelectedGroupIds.length} ta guruh o&apos;zgarmaydi!
+                      </span>
+                    ) : (
+                      <span className="text-red-700 dark:text-rose-300 font-semibold">
+                        {' '}· barcha guruhlar tozalanadi!
+                      </span>
+                    )}
+                    <span className="block text-[10px] text-muted-foreground mt-0.5">
+                      Tozalashdan oldin avtomatik xavfsizlik zaxirasi (safety backup) saqlanadi.
+                    </span>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 p-4 border-t border-border/60 bg-white/15 dark:bg-white/5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowClearModal(false)}
+                className="px-4 py-2 rounded-xl border border-border/70 bg-card text-xs font-semibold hover:bg-muted transition-colors"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                disabled={clearSelectedGroupIds.length === 0}
+                onClick={handleConfirmClearGroups}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold disabled:opacity-45 transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {clearSelectedGroupIds.length === 0
+                  ? 'Guruh tanlang'
+                  : clearSelectedGroupIds.length === groupsWithEntries.length
+                    ? `Barchasini tozalash (${clearSelectedParaTotal}p)`
+                    : `Tanlangan ${clearSelectedGroupIds.length} ta guruhni tozalash`}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <OfficialExportModal isOpen={showOfficialExport} onClose={() => setShowOfficialExport(false)} />

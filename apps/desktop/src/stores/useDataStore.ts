@@ -276,6 +276,7 @@ interface DataState {
   setTimetableId: (id: string | null) => void;
   setTimetable: (entries: TimetableEntry[]) => void;
   clearTimetable: () => void;
+  clearTimetableForGroups: (groupIds: string[]) => number;
   addTimetableEntry: (entry: Omit<TimetableEntry, 'id'>) => void;
   updateTimetableEntry: (id: string, updates: Partial<TimetableEntry>) => void;
   deleteTimetableEntry: (id: string) => void;
@@ -596,6 +597,48 @@ export const useDataStore = create<DataState>()(
           });
         }
         set({ timetable: [], timetableId: null, conflicts: [] });
+      },
+      clearTimetableForGroups: (groupIds) => {
+        const targetSet = new Set(groupIds);
+        if (targetSet.size === 0) return 0;
+        const state = get();
+        if (state.timetable.length === 0) return 0;
+
+        const lessonGroupMap = new Map(state.lessons.map((l) => [l.id, l.groupId]));
+        const remaining = state.timetable.filter((e) => {
+          const gid = lessonGroupMap.get(e.lessonId);
+          return !gid || !targetSet.has(gid);
+        });
+        const removedCount = state.timetable.length - remaining.length;
+        if (removedCount === 0) return 0;
+
+        if (isTauriRuntime()) {
+          const { geminiApiKey: _omit, ...safeCopy } = extractPersistableData(state);
+          void createDiskBackupSafe(
+            `${targetSet.size} ta guruh jadvalini tozalashdan oldin — ${new Date().toLocaleString('uz-UZ')}`,
+            JSON.stringify(safeCopy),
+            'safety'
+          ).then(async () => {
+            const fresh = await listDiskBackupsSafe();
+            get().setBackupsFromDisk(fresh);
+          });
+        }
+
+        const removedEntryIds = new Set(
+          state.timetable.filter((e) => {
+            const gid = lessonGroupMap.get(e.lessonId);
+            return gid ? targetSet.has(gid) : false;
+          }).map((e) => e.id)
+        );
+
+        set({
+          timetable: remaining,
+          timetableId: remaining.length === 0 ? null : state.timetableId,
+          conflicts: state.conflicts.filter(
+            (c) => !c.entries.some((eid) => removedEntryIds.has(eid))
+          ),
+        });
+        return removedCount;
       },
       addTimetableEntry: (entry) => set((s) => ({
         timetable: [...s.timetable, { ...entry, id: uid() }],
