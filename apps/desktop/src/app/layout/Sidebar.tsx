@@ -453,8 +453,25 @@ export const Sidebar = memo(function Sidebar() {
         })}
       </nav>
 
-      {/* Collapse button */}
-      <div className="p-2 border-t border-border/60 shrink-0">
+      {/* Developer credit & collapse button */}
+      <div className="p-2 border-t border-border/60 shrink-0 space-y-1.5">
+        {!sidebarCollapsed ? (
+          <div className="px-2 py-1 rounded-lg bg-white/30 dark:bg-white/5 border border-border/40 text-center">
+            <p className="text-[9.5px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Dasturchi
+            </p>
+            <p className="text-[11px] font-bold text-slate-700 dark:text-slate-200 truncate">
+              Bekmurodov Nodirbek
+            </p>
+          </div>
+        ) : (
+          <div
+            title="Dasturchi: Bekmurodov Nodirbek"
+            className="text-center text-[9px] font-bold text-slate-500 dark:text-slate-400 select-none"
+          >
+            BN
+          </div>
+        )}
         <button
           type="button"
           onClick={toggleSidebar}

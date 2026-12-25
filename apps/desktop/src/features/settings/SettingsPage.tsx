@@ -14,8 +14,10 @@ import {
   Clock,
   CalendarOff,
   CalendarCheck,
+  Code2,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { getVersion } from '@tauri-apps/api/app';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { PairSlotsEditor } from '../../components/PairTimesModal';
 import {
@@ -56,9 +58,22 @@ export function SettingsPage() {
     }))
   );
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [appVersion, setAppVersion] = useState('');
   const activePairSlots = getNormalizedPairSlots(pairSlots);
   const [pairDraft, setPairDraft] = useState(activePairSlots);
   const openDaysCount = getOpenDayIndices(closedDays).length;
+
+  useEffect(() => {
+    let active = true;
+    getVersion()
+      .then((v) => {
+        if (active) setAppVersion(v);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     setPairDraft(getNormalizedPairSlots(pairSlots));
@@ -287,6 +302,25 @@ export function SettingsPage() {
             </div>
           </div>
 
+        </section>
+
+        {/* About / Developer Credit */}
+        <section className="pt-6 border-t border-slate-200 dark:border-slate-800">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="p-2.5 bg-sky-50 dark:bg-sky-900/20 text-sky-600 dark:text-sky-400 rounded-xl">
+              <Code2 className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-xl font-bold">Dastur haqida</h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Aqlli Jadval {appVersion ? `· v${appVersion}` : ''}
+              </p>
+            </div>
+          </div>
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/40 dark:bg-slate-900/40 flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span className="text-muted-foreground">Dasturchi</span>
+            <span className="font-bold text-foreground">Bekmurodov Nodirbek</span>
+          </div>
         </section>
 
         {/* Danger Zone */}

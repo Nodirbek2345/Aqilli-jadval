@@ -13,8 +13,40 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { useUpdateStore } from '../../stores/useUpdateStore';
+import { getLastWorkRoute } from '../../lib/persistenceBridge';
 
 const RELEASES_URL = 'https://github.com/Nodirbek2345/Aqilli-jadval/releases/latest';
+
+function getRouteLabel(route: string): string {
+  const path = route.split('?')[0];
+  const map: Record<string, string> = {
+    '/': 'Dashboard',
+    '/timetable/weekly': 'Haftalik umumiy jadval',
+    '/timetable/editor': 'Asosiy jadval muharriri',
+    '/timetable/generate': 'Avtomatik jadval (AI)',
+    '/timetable/saved': 'Saqlangan jadvallar',
+    '/timetable/daily': "Kunlik ko'rinish",
+    '/timetable/group': "Guruh bo'yicha jadval",
+    '/timetable/teacher': "O'qituvchi bo'yicha jadval",
+    '/teachers': "O'qituvchilar",
+    '/groups': 'Guruhlar',
+    '/subjects': 'Fanlar',
+    '/lessons': 'Barcha darslar',
+    '/lessons/special': 'Maxsus darslar',
+    '/lessons/workload': 'Dars yuklamasi',
+    '/constraints/teacher': "O'qituvchi qoidalari",
+    '/constraints/group': 'Guruh qoidalari',
+    '/constraints/subject': "Fan bog'liqliklari",
+    '/constraints/auto': 'Avtomatik qoidalar',
+    '/conflicts': 'Tekshiruv (Audit)',
+    '/reports': 'Hisobotlar',
+    '/ai': 'AI Assistent',
+    '/import': 'Import',
+    '/backup': 'Backup',
+    '/settings': 'Sozlamalar',
+  };
+  return map[path] || path;
+}
 
 export function UpdatePage() {
   const [version, setVersion] = useState<string>('Yuklanmoqda...');
@@ -129,6 +161,9 @@ export function UpdatePage() {
               <div className="text-left">
                 <p className="text-sm font-bold">Yangi versiya mavjud: v{updateInfo.version}</p>
                 <p className="text-xs opacity-90">{updateInfo.body || 'Dasturni yangilashingiz mumkin.'}</p>
+                <p className="text-[11px] font-medium mt-1 text-emerald-700 dark:text-emerald-300">
+                  Yangilash tugagach qaytish sahifasi: {getRouteLabel(getLastWorkRoute())}
+                </p>
               </div>
             </div>
           )}
@@ -200,9 +235,9 @@ export function UpdatePage() {
             <Zap className="w-5 h-5" />
           </div>
           <div>
-            <h4 className="font-bold text-sm mb-0.5">Tezkor yangilanish</h4>
+            <h4 className="font-bold text-sm mb-0.5">Ishingiz to&apos;xtagan joydan davom etadi</h4>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Yangi versiya o&apos;rnatilganda saqlangan jadval va o&apos;qituvchilar ma&apos;lumotlari o&apos;chib ketmaydi.
+              Yangilashdan oldin barcha ma&apos;lumotlar avtomatik zaxiralanadi va qayta ochilganda aynan oxirgi ishlagan sahifangizdan davom etadi.
             </p>
           </div>
         </div>
@@ -218,6 +253,11 @@ export function UpdatePage() {
             </p>
           </div>
         </div>
+      </div>
+
+      <div className="text-center text-xs text-muted-foreground pb-2">
+        Aqlli Jadval · Dasturchi:{' '}
+        <span className="font-semibold text-foreground">Bekmurodov Nodirbek</span>
       </div>
     </div>
   );

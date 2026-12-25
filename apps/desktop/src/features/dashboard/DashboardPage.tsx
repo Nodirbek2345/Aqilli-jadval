@@ -38,8 +38,13 @@ export function DashboardPage() {
       <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-brand-600 via-indigo-700 to-purple-800 p-6 sm:p-8 text-white shadow-md border border-brand-500/30">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 border border-white/25 text-xs font-medium text-brand-100 mb-3">
-              <Sparkles className="w-3.5 h-3.5" /> EduFlow AI Version 2.0
+            <div className="inline-flex flex-wrap items-center gap-2 mb-3">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 border border-white/25 text-xs font-medium text-brand-100">
+                <Sparkles className="w-3.5 h-3.5" /> Aqlli Jadval AI
+              </div>
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-xs font-medium text-white/90">
+                Dasturchi: Bekmurodov Nodirbek
+              </div>
             </div>
             <h2 className="text-2xl md:text-3xl font-bold tracking-tight mb-2">Aqlli jadvalga xush kelibsiz!</h2>
             <p className="text-brand-100 max-w-xl text-base font-medium opacity-95">

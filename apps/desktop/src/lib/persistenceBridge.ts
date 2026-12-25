@@ -6,6 +6,8 @@ export const isTauriRuntime = (): boolean =>
 
 const LOCAL_DATA_KEY = 'aqilli-jadval-data';
 const LOCAL_SESSION_KEY = 'aqilli-jadval-session';
+const LOCAL_UPDATE_RESUME_KEY = 'aqilli-jadval-update-resume';
+const UPDATE_RESUME_MAX_AGE_MS = 2 * 60 * 60 * 1000; // 2 soat
 const AUTO_BACKUP_INTERVAL_MS = 10 * 60 * 1000; // 10 daqiqa
 const SAVE_DEBOUNCE_MS = 450;
 const SESSION_DEBOUNCE_MS = 500;
@@ -32,26 +34,48 @@ export interface SessionState {
   cleanExit: boolean;
 }
 
+export interface UpdateResumeMarker {
+  route: string;
+  scrollTop: number;
+  targetVersion: string;
+  savedAt: string;
+}
+
 interface RecoveryStoreState {
   bannerMessage: string | null;
+  bannerKind: 'recovery' | 'update';
   resumeRoute: string | null;
+  resumeScrollTop: number | null;
   resumeConsumed: boolean;
-  setBanner: (msg: string | null) => void;
+  scrollConsumed: boolean;
+  setBanner: (msg: string | null, kind?: 'recovery' | 'update') => void;
   setResumeRoute: (route: string | null) => void;
+  setResumeScroll: (scrollTop: number | null) => void;
   consumeResumeRoute: () => string | null;
+  consumeResumeScroll: () => number | null;
 }
 
 export const useRecoveryStore = create<RecoveryStoreState>((set, get) => ({
   bannerMessage: null,
+  bannerKind: 'recovery',
   resumeRoute: null,
+  resumeScrollTop: null,
   resumeConsumed: false,
-  setBanner: (msg) => set({ bannerMessage: msg }),
-  setResumeRoute: (route) => set({ resumeRoute: route }),
+  scrollConsumed: false,
+  setBanner: (msg, kind = 'recovery') => set({ bannerMessage: msg, bannerKind: kind }),
+  setResumeRoute: (route) => set({ resumeRoute: route, resumeConsumed: false }),
+  setResumeScroll: (scrollTop) => set({ resumeScrollTop: scrollTop, scrollConsumed: false }),
   consumeResumeRoute: () => {
     const cur = get();
     if (cur.resumeConsumed || !cur.resumeRoute) return null;
     set({ resumeConsumed: true });
     return cur.resumeRoute;
+  },
+  consumeResumeScroll: () => {
+    const cur = get();
+    if (cur.scrollConsumed || cur.resumeScrollTop === null) return null;
+    set({ scrollConsumed: true });
+    return cur.resumeScrollTop;
   },
 }));
 
@@ -148,9 +172,114 @@ let autoBackupTimer: ReturnType<typeof setInterval> | null = null;
 let lastSavedJson = '';
 let lastAutoBackupJson = '';
 let lastSavedRoute = '';
+let lastWorkRoute = '/';
+let lastWorkScrollTop = 0;
 let pendingSessionRoute: string | null = null;
 let bridgeInitialized = false;
 let stateGetter: (() => any) | null = null;
+
+function isWorkRoute(route: string): boolean {
+  return isValidAppRoute(route) && !route.startsWith('/update');
+}
+
+export function getLastWorkRoute(): string {
+  return isWorkRoute(lastWorkRoute) ? lastWorkRoute : '/';
+}
+
+export function recordWorkScrollTop(scrollTop: number): void {
+  if (!Number.isFinite(scrollTop) || scrollTop < 0) return;
+  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/update')) return;
+  lastWorkScrollTop = Math.round(scrollTop);
+}
+
+function readUpdateResumeMarker(): UpdateResumeMarker | null {
+  try {
+    const raw = localStorage.getItem(LOCAL_UPDATE_RESUME_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<UpdateResumeMarker>;
+    if (!parsed || typeof parsed.route !== 'string' || !isValidAppRoute(parsed.route)) {
+      return null;
+    }
+    const savedAtMs = parsed.savedAt ? Date.parse(parsed.savedAt) : NaN;
+    if (!Number.isFinite(savedAtMs) || Date.now() - savedAtMs > UPDATE_RESUME_MAX_AGE_MS) {
+      localStorage.removeItem(LOCAL_UPDATE_RESUME_KEY);
+      return null;
+    }
+    return {
+      route: parsed.route,
+      scrollTop: typeof parsed.scrollTop === 'number' && parsed.scrollTop >= 0 ? parsed.scrollTop : 0,
+      targetVersion: typeof parsed.targetVersion === 'string' ? parsed.targetVersion : '',
+      savedAt: parsed.savedAt || new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function hasPendingUpdateResume(): boolean {
+  return readUpdateResumeMarker() !== null;
+}
+
+export function clearUpdateResumeMarker(): void {
+  try {
+    localStorage.removeItem(LOCAL_UPDATE_RESUME_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Safely saves the user's exact active work route, scroll position, app state,
+ * and creates a pre-update safety backup before the updater installs & relaunches.
+ */
+export async function prepareForUpdateRestart(targetVersion: string): Promise<UpdateResumeMarker | null> {
+  const curFullRoute =
+    typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
+  const route = isWorkRoute(curFullRoute) ? curFullRoute : getLastWorkRoute();
+
+  let scrollTop = lastWorkScrollTop;
+  if (typeof document !== 'undefined' && isWorkRoute(curFullRoute)) {
+    const mainEl = document.querySelector('main[data-scroll-container="main"]') as HTMLElement | null;
+    if (mainEl) scrollTop = Math.round(mainEl.scrollTop);
+  }
+
+  const marker: UpdateResumeMarker = {
+    route,
+    scrollTop,
+    targetVersion,
+    savedAt: new Date().toISOString(),
+  };
+
+  try {
+    localStorage.setItem(LOCAL_UPDATE_RESUME_KEY, JSON.stringify(marker));
+    localStorage.setItem(
+      LOCAL_SESSION_KEY,
+      JSON.stringify({ lastRoute: route, savedAt: marker.savedAt, cleanExit: false })
+    );
+  } catch {
+    // ignore quota issues
+  }
+
+  if (isTauriRuntime()) {
+    await invoke('save_session_state', { lastRoute: route, cleanExit: false }).catch(() => {});
+  }
+
+  await flushStateNow(false);
+
+  if (stateGetter && isTauriRuntime()) {
+    const data = extractPersistableData(stateGetter());
+    if (countStateRichness(data) > 0) {
+      const { geminiApiKey: _omit, ...safeCopy } = data;
+      await createDiskBackupSafe(
+        `Yangilanishdan oldingi zaxira${targetVersion ? ` (v${targetVersion})` : ''}`,
+        JSON.stringify(safeCopy),
+        'safety'
+      );
+    }
+  }
+
+  return marker;
+}
 
 export async function flushStateNow(allowEmpty = false): Promise<void> {
   if (saveTimer) {
@@ -235,7 +364,11 @@ function writeSessionRouteNow(route: string): void {
 }
 
 export function scheduleSessionRouteSave(route: string): void {
-  if (!isValidAppRoute(route) || route === lastSavedRoute || route === pendingSessionRoute) return;
+  if (!isValidAppRoute(route)) return;
+  if (isWorkRoute(route)) {
+    lastWorkRoute = route;
+  }
+  if (route === lastSavedRoute || route === pendingSessionRoute) return;
   pendingSessionRoute = route;
   if (sessionTimer) clearTimeout(sessionTimer);
   // Defer both localStorage & IPC writes so menu clicks have zero synchronous I/O on the click frame.
@@ -286,8 +419,20 @@ export async function initPersistenceBridge(opts: {
   const localInfo = readLocalRawState();
   const localRichness = countStateRichness(localInfo.state);
 
-  // Browser-only dev mode fallback: still support local session resume
+  // Browser-only dev mode fallback: still support update & local session resume
   if (!isTauriRuntime()) {
+    const updateMarker = readUpdateResumeMarker();
+    if (updateMarker) {
+      clearUpdateResumeMarker();
+      if (updateMarker.route !== '/') recovery.setResumeRoute(updateMarker.route);
+      if (updateMarker.scrollTop > 0) recovery.setResumeScroll(updateMarker.scrollTop);
+      recovery.setBanner(
+        `Yangilanish o'rnatildi${updateMarker.targetVersion ? ` (v${updateMarker.targetVersion})` : ''}! Ishingiz aynan to'xtagan joyingizdan davom etmoqda.`,
+        'update'
+      );
+      bridgeInitialized = true;
+      return () => {};
+    }
     try {
       const sRaw = localStorage.getItem(LOCAL_SESSION_KEY);
       if (sRaw) {
@@ -366,24 +511,45 @@ export async function initPersistenceBridge(opts: {
     const metas = await listDiskBackupsSafe();
     opts.setBackupsFromDisk(metas);
 
-    // 5. Check last session state for power-loss / unexpected shutdown recovery
-    const prevSession = await invoke<SessionState | null>('load_session_state');
-    if (prevSession && !prevSession.cleanExit && isValidAppRoute(prevSession.lastRoute)) {
-      if (prevSession.lastRoute !== '/') {
-        recovery.setResumeRoute(prevSession.lastRoute);
+    // 5. Check intentional update-restart marker FIRST (never show scary power-loss banner after updating!)
+    const updateMarker = readUpdateResumeMarker();
+    if (updateMarker) {
+      clearUpdateResumeMarker();
+      if (isWorkRoute(updateMarker.route)) {
+        lastWorkRoute = updateMarker.route;
       }
-      if (!useRecoveryStore.getState().bannerMessage) {
-        recovery.setBanner(
-          "Dastur kutilmaganda yopilgan (elektr o'chishi yoki nosozlik). Oxirgi ish holatingiz va ma'lumotlaringiz tiklandi."
-        );
+      if (updateMarker.route !== '/') {
+        recovery.setResumeRoute(updateMarker.route);
+      }
+      if (updateMarker.scrollTop > 0) {
+        recovery.setResumeScroll(updateMarker.scrollTop);
+      }
+      recovery.setBanner(
+        `Yangilanish muvaffaqiyatli o'rnatildi${updateMarker.targetVersion ? ` (v${updateMarker.targetVersion})` : ''}! Ishingiz aynan to'xtagan joyingizdan davom etmoqda.`,
+        'update'
+      );
+    } else {
+      // Otherwise check last session state for power-loss / unexpected shutdown recovery
+      const prevSession = await invoke<SessionState | null>('load_session_state');
+      if (prevSession && !prevSession.cleanExit && isValidAppRoute(prevSession.lastRoute)) {
+        if (prevSession.lastRoute !== '/') {
+          recovery.setResumeRoute(prevSession.lastRoute);
+        }
+        if (!useRecoveryStore.getState().bannerMessage) {
+          recovery.setBanner(
+            "Dastur kutilmaganda yopilgan (elektr o'chishi yoki nosozlik). Oxirgi ish holatingiz va ma'lumotlaringiz tiklandi.",
+            'recovery'
+          );
+        }
       }
     }
 
     // Mark session as active (cleanExit = false) while running
+    const activeRoute = updateMarker?.route && isValidAppRoute(updateMarker.route)
+      ? updateMarker.route
+      : window.location.pathname + window.location.search;
     await invoke('save_session_state', {
-      lastRoute: prevSession && !prevSession.cleanExit && isValidAppRoute(prevSession.lastRoute)
-        ? prevSession.lastRoute
-        : window.location.pathname + window.location.search,
+      lastRoute: activeRoute,
       cleanExit: false,
     }).catch(() => {});
   } catch (err) {

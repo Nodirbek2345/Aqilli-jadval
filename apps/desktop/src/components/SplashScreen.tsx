@@ -121,6 +121,9 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
         <span className="mt-2.5 text-[11px] font-medium text-slate-300/75">
           {phase === 'ready' ? 'Tayyor!' : 'Yuklanmoqda...'}
         </span>
+        <p className="mt-6 text-[11px] font-medium text-sky-200/70 tracking-wide">
+          Dasturchi: Bekmurodov Nodirbek
+        </p>
       </div>
     </div>
   );

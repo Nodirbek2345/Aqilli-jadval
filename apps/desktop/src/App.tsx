@@ -7,6 +7,7 @@ import { applyThemeClass, useThemeStore } from './stores/useThemeStore';
 import { useUpdateStore } from './stores/useUpdateStore';
 import { useDataStore } from './stores/useDataStore';
 import {
+  hasPendingUpdateResume,
   initPersistenceBridge,
   scheduleSessionRouteSave,
   useRecoveryStore,
@@ -18,9 +19,11 @@ function RouteSessionTracker() {
   const location = useLocation();
   const navigate = useNavigate();
   const resumeRoute = useRecoveryStore((s) => s.resumeRoute);
+  const resumeScrollTop = useRecoveryStore((s) => s.resumeScrollTop);
   const consumeResumeRoute = useRecoveryStore((s) => s.consumeResumeRoute);
+  const consumeResumeScroll = useRecoveryStore((s) => s.consumeResumeScroll);
 
-  // Resume exact last route after unexpected shutdown / power loss.
+  // Resume exact last route after update restart or unexpected shutdown / power loss.
   useEffect(() => {
     if (!resumeRoute) return;
     const target = consumeResumeRoute();
@@ -29,7 +32,26 @@ function RouteSessionTracker() {
     }
   }, [resumeRoute, consumeResumeRoute, location.pathname, navigate]);
 
-  // Continuously save current route so power loss can pick up right where user worked.
+  // Restore exact scroll position after update restart once the target page finishes rendering.
+  useEffect(() => {
+    if (resumeScrollTop === null) return;
+    const top = consumeResumeScroll();
+    if (top === null || top <= 0) return;
+    const applyScroll = () => {
+      const mainEl = document.querySelector('main[data-scroll-container="main"]') as HTMLElement | null;
+      if (mainEl) mainEl.scrollTop = top;
+    };
+    const raf = requestAnimationFrame(applyScroll);
+    const t1 = setTimeout(applyScroll, 180);
+    const t2 = setTimeout(applyScroll, 500);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [resumeScrollTop, consumeResumeScroll, location.pathname, location.search]);
+
+  // Continuously save current route so update restart or power loss resumes right where user worked.
   useEffect(() => {
     scheduleSessionRouteSave(location.pathname + location.search);
   }, [location.pathname, location.search]);
@@ -40,7 +62,8 @@ function RouteSessionTracker() {
 export function App() {
   const theme = useThemeStore((s) => s.theme);
   const checkForUpdates = useUpdateStore((s) => s.checkForUpdates);
-  const [showSplash, setShowSplash] = useState(true);
+  // Skip launch splash animation when returning straight from an intentional update restart.
+  const [showSplash, setShowSplash] = useState(() => !hasPendingUpdateResume());
   const handleSplashDone = useCallback(() => setShowSplash(false), []);
 
   useEffect(() => {

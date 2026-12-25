@@ -1,6 +1,11 @@
 import { create } from 'zustand';
 import { check } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
+import {
+  clearUpdateResumeMarker,
+  flushStateNow,
+  prepareForUpdateRestart,
+} from '../lib/persistenceBridge';
 
 export type UpdateStatus =
   | 'idle'
@@ -85,8 +90,10 @@ interface UpdateState {
   errorInfo: UpdateErrorInfo | null;
   manualRestartNeeded: boolean;
   isBusy: boolean;
+  dismissedVersion: string | null;
   checkForUpdates: (silent?: boolean) => Promise<void>;
   downloadAndInstall: () => Promise<void>;
+  dismissToast: () => void;
 }
 
 export const useUpdateStore = create<UpdateState>((set, get) => ({
@@ -97,6 +104,12 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
   errorInfo: null,
   manualRestartNeeded: false,
   isBusy: false,
+  dismissedVersion: null,
+
+  dismissToast: () => {
+    const ver = get().updateInfo?.version || '__dismissed__';
+    set({ dismissedVersion: ver });
+  },
 
   checkForUpdates: async (silent = false) => {
     const cur = get();
@@ -142,16 +155,23 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
     const { updateInfo, isBusy } = get();
     if (!updateInfo || isBusy) return;
 
+    const targetVersion = String(updateInfo.version || '');
+
     set({
       isBusy: true,
       errorInfo: null,
       downloadProgress: null,
       downloadedBytes: 0,
       status: 'downloading',
+      dismissedVersion: null,
     });
 
     let installed = false;
     try {
+      // Save exact active page, scroll position, app state & pre-update safety backup BEFORE
+      // NSIS/MSI updater closes or restarts the app, so work resumes right where the user left off.
+      await prepareForUpdateRestart(targetVersion);
+
       let downloaded = 0;
       let contentLength = 0;
 
@@ -180,6 +200,9 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
       installed = true;
       set({ status: 'done', updateInfo: null });
 
+      // Flush any edits made during download right before relaunching.
+      await flushStateNow(false);
+
       try {
         await relaunch();
       } catch (relaunchErr) {
@@ -191,6 +214,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
       if (installed) {
         set({ status: 'done', updateInfo: null, manualRestartNeeded: true });
       } else {
+        clearUpdateResumeMarker();
         set({ errorInfo: classifyUpdateError(e), status: 'error' });
       }
     } finally {
