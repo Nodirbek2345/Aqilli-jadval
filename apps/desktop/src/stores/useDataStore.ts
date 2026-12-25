@@ -247,6 +247,8 @@ interface DataState {
   toggleSubjectBlockedPair: (subjectId: string, day: number, slot: number) => void;
   toggleGroupBlockedDay: (groupId: string, day: number) => void;
   toggleGroupBlockedPair: (groupId: string, day: number, slot: number) => void;
+  clearGroupBlocks: () => void;
+  clearTeacherBlocks: () => void;
 
   // Import & Clear
   importData: (data: { teachers?: Omit<Teacher, 'id' | 'createdAt'>[] | any[]; groups?: Omit<Group, 'id' | 'createdAt'>[] | any[]; subjects?: Omit<Subject, 'id' | 'createdAt'>[] | any[]; rooms?: Omit<Room, 'id' | 'createdAt'>[] | any[]; lessons?: Omit<Lesson, 'id' | 'createdAt'>[] | any[] }) => void;
@@ -647,6 +649,8 @@ export const useDataStore = create<DataState>()(
         const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
         return { blockedGroupPairs: { ...s.blockedGroupPairs, [groupId]: next } };
       }),
+      clearGroupBlocks: () => set({ blockedGroupDays: {}, blockedGroupPairs: {} }),
+      clearTeacherBlocks: () => set({ blockedTeacherDays: {}, blockedTeacherPairs: {} }),
 
       // Import
       importData: (data) => set((s) => ({

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Clock,
   Sparkles,
@@ -11,9 +12,16 @@ import {
   Zap,
   AlertTriangle,
   Copy,
+  Users,
+  UserCog,
+  CalendarOff,
+  Lock,
+  Unlock,
+  RotateCcw,
+  ExternalLink,
+  Search,
 } from 'lucide-react';
 import { useDataStore } from '../../stores/useDataStore';
-import { useNavigate } from 'react-router-dom';
 import { useTerminology } from '../../hooks/useTerminology';
 import { PairTimesModal } from '../../components/PairTimesModal';
 import {
@@ -40,6 +48,8 @@ const STEPS = [
   'Konfliktsiz jadval tayyor!',
 ];
 
+type ConfigTab = 'groups' | 'teachers' | 'global';
+
 export function TimetableGeneratePage() {
   const {
     teachers,
@@ -58,6 +68,12 @@ export function TimetableGeneratePage() {
     blockedGroupDays,
     blockedGroupPairs,
     toggleClosedDay,
+    toggleGroupBlockedDay,
+    toggleGroupBlockedPair,
+    toggleTeacherBlockedDay,
+    toggleTeacherBlockedPair,
+    clearGroupBlocks,
+    clearTeacherBlocks,
     setPreferEarlyDays,
     copyGroupLessons,
     setTimetable,
@@ -80,6 +96,12 @@ export function TimetableGeneratePage() {
       blockedGroupDays: s.blockedGroupDays,
       blockedGroupPairs: s.blockedGroupPairs,
       toggleClosedDay: s.toggleClosedDay,
+      toggleGroupBlockedDay: s.toggleGroupBlockedDay,
+      toggleGroupBlockedPair: s.toggleGroupBlockedPair,
+      toggleTeacherBlockedDay: s.toggleTeacherBlockedDay,
+      toggleTeacherBlockedPair: s.toggleTeacherBlockedPair,
+      clearGroupBlocks: s.clearGroupBlocks,
+      clearTeacherBlocks: s.clearTeacherBlocks,
       setPreferEarlyDays: s.setPreferEarlyDays,
       copyGroupLessons: s.copyGroupLessons,
       setTimetable: s.setTimetable,
@@ -105,8 +127,39 @@ export function TimetableGeneratePage() {
   } | null>(null);
   const [copyNotice, setCopyNotice] = useState<string>('');
   const [showPairTimes, setShowPairTimes] = useState(false);
+  const [activeTab, setActiveTab] = useState<ConfigTab>('groups');
+  const [teacherSearch, setTeacherSearch] = useState('');
 
-  // Per-group hours & readiness check
+  // Count custom blocks for clear tab badges
+  const customBlockedGroupCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [id, days] of Object.entries(blockedGroupDays)) {
+      if (days?.length) ids.add(id);
+    }
+    for (const [id, pairs] of Object.entries(blockedGroupPairs)) {
+      if (pairs?.length) ids.add(id);
+    }
+    return ids.size;
+  }, [blockedGroupDays, blockedGroupPairs]);
+
+  const customBlockedTeacherCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [id, days] of Object.entries(blockedTeacherDays)) {
+      if (days?.length) ids.add(id);
+    }
+    for (const [id, pairs] of Object.entries(blockedTeacherPairs)) {
+      if (pairs?.length) ids.add(id);
+    }
+    return ids.size;
+  }, [blockedTeacherDays, blockedTeacherPairs]);
+
+  const filteredTeachers = useMemo(() => {
+    const q = teacherSearch.trim().toLowerCase();
+    if (!q) return teachers;
+    return teachers.filter((x) => x.name.toLowerCase().includes(q));
+  }, [teachers, teacherSearch]);
+
+  // Per-group & per-teacher hours & readiness check
   const readiness = useMemo(() => {
     const groupHours = new Map<string, number>();
     const groupCount = new Map<string, number>();
@@ -115,6 +168,7 @@ export function TimetableGeneratePage() {
       groupCount.set(g.id, 0);
     }
     const teacherHours = new Map<string, number>();
+    const teacherOpenSlots = new Map<string, number>();
     let totalRoomSlotsNeeded = 0;
 
     for (const l of lessons) {
@@ -176,6 +230,7 @@ export function TimetableGeneratePage() {
         closedDays,
         pairCount,
       });
+      teacherOpenSlots.set(x.id, openSlots);
       if (h > openSlots) {
         blockers.push(
           `"${x.name}" o'qituvchisining jami yuklamasi ${h} para, lekin ochiq joy: ${openSlots} para! Ba'zi guruhlarni boshqa o'qituvchiga taqsimlang yoki yopiq kun/parani oching.`
@@ -219,6 +274,8 @@ export function TimetableGeneratePage() {
     return {
       groupHours,
       groupOpenSlots,
+      teacherHours,
+      teacherOpenSlots,
       filledGroups,
       emptyGroups,
       templateGroup,
@@ -386,36 +443,45 @@ export function TimetableGeneratePage() {
   };
 
   return (
-    <div className="h-full flex flex-col items-center justify-center p-6 bg-slate-50 dark:bg-slate-900 relative overflow-y-auto">
-      <div className="max-w-3xl w-full flex flex-col items-center text-center space-y-6 relative z-10 my-auto">
+    <div className="h-full flex flex-col items-center p-4 sm:p-6 bg-slate-50 dark:bg-slate-900 relative overflow-y-auto">
+      <div className="max-w-5xl w-full flex flex-col items-center text-center space-y-5 relative z-10 pb-8">
         {/* Header */}
-        <div className="space-y-3">
-          <div className="w-16 h-16 bg-gradient-to-br from-brand-100 to-indigo-100 dark:from-brand-900/40 dark:to-indigo-900/40 text-brand-600 rounded-2xl flex items-center justify-center mx-auto relative shadow-md border border-brand-200 dark:border-brand-800">
-            <BrainCircuit className="w-8 h-8" />
+        <div className="space-y-2.5 pt-2">
+          <div className="w-14 h-14 bg-gradient-to-br from-brand-100 to-indigo-100 dark:from-brand-900/40 dark:to-indigo-900/40 text-brand-600 rounded-2xl flex items-center justify-center mx-auto shadow-md border border-brand-200 dark:border-brand-800">
+            <BrainCircuit className="w-7 h-7" />
           </div>
           <div>
-            <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight mb-2 bg-clip-text text-transparent bg-gradient-to-r from-slate-900 to-slate-600 dark:from-white dark:to-slate-400">
+            <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight mb-1.5 bg-clip-text text-transparent bg-gradient-to-r from-slate-900 to-slate-600 dark:from-white dark:to-slate-400">
               Barcha guruhlar uchun AI jadval
             </h1>
-            <p className="text-sm md:text-base text-slate-600 dark:text-slate-400 max-w-xl mx-auto">
-              Barcha guruhlarni bir vaqtda, o&apos;qituvchi/xona/guruh parallel to&apos;qnashuvisiz, bo&apos;shliqsiz va balansli kunlar bilan tuzadi.
+            <p className="text-xs md:text-sm text-slate-600 dark:text-slate-400 max-w-2xl mx-auto">
+              Har bir guruh va o&apos;qituvchining yopiq kun/paralarini alohida belgilab, barcha guruhlar uchun parallel to&apos;qnashuvisiz jadval tuzing.
             </p>
           </div>
         </div>
 
         {/* Status / Main Action */}
         {!generating ? (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 w-full shadow-md space-y-5">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 w-full shadow-md space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3.5">
               <h3 className="font-bold text-base flex items-center gap-2">
                 <ShieldCheck className="w-5 h-5 text-green-500" /> Tizim tayyorgarligi
               </h3>
-              <span className="text-xs font-semibold px-3 py-1 bg-slate-100 dark:bg-slate-800 rounded-full">
-                {readiness.filledGroups.length}/{groups.length} guruh tayyor
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPairTimes(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-indigo-200 dark:border-indigo-700 bg-indigo-50/70 dark:bg-indigo-900/25 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 transition-colors"
+                >
+                  <Clock className="w-3.5 h-3.5" /> {pairCount} para ({getPairSlotsSummary(activePairSlots)})
+                </button>
+                <span className="text-xs font-semibold px-3 py-1 bg-slate-100 dark:bg-slate-800 rounded-full">
+                  {readiness.filledGroups.length}/{groups.length} guruh tayyor
+                </span>
+              </div>
             </div>
 
-            <div className="grid grid-cols-3 md:grid-cols-6 gap-3">
+            <div className="grid grid-cols-3 md:grid-cols-6 gap-2.5">
               <StatusItem label={t('teachers')} count={teachers.length} />
               <StatusItem label={t('groups')} count={groups.length} />
               <StatusItem label={t('subjects')} count={subjects.length} />
@@ -424,81 +490,435 @@ export function TimetableGeneratePage() {
               <StatusItem label="Paralar" count={readiness.totalRoomSlotsNeeded} forceReady />
             </div>
 
-            {/* Quick Weekday Lock & Early Week Preference */}
-            <div className="text-left bg-indigo-50/60 dark:bg-indigo-900/15 rounded-xl p-3.5 border border-indigo-200/80 dark:border-indigo-900/50 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                  Hafta rejimi: kuniga {pairCount} para ({getPairSlotsSummary(activePairSlots)}) · {openDaysCount} ochiq kun · max {maxWeekSlots} para
+            {/* Warning if a weekday is globally closed for ALL groups */}
+            {closedDays.length > 0 && (
+              <div className="text-left p-3.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 flex flex-wrap items-center justify-between gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+                <div className="flex items-start gap-2 flex-1 min-w-[240px]">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                  <div>
+                    <strong>Diqqat:</strong>{' '}
+                    <strong>{closedDays.map((d) => SCHEDULE_DAY_LABELS[d]).join(', ')}</strong>{' '}
+                    {groups.length > 1 ? `butun muassasa (${groups.length} ta guruh)` : 'umumiy'} uchun yopiq!
+                    Agar faqat bitta guruhni yopmoqchi bo&apos;lsangiz, avval bu yerdan ochib, keyin{' '}
+                    <strong>Guruhlar</strong> jadvalidan kerakli guruhni alohida yoping.
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowPairTimes(true)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100/70 transition-colors"
-                  >
-                    <Clock className="w-3 h-3" /> Vaqtlarni sozlash
-                  </button>
-                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={preferEarlyDays}
-                      onChange={(e) => setPreferEarlyDays(e.target.checked)}
-                      className="rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
-                    />
-                    Dastlabki kunlarga joylash (Du→Ju)
-                  </label>
-                </div>
-              </div>
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                {SCHEDULE_DAY_LABELS.map((label, dayIdx) => {
-                  const isClosed = closedDays.includes(dayIdx);
-                  return (
+                <div className="flex flex-wrap gap-1.5 shrink-0">
+                  {closedDays.map((d) => (
                     <button
-                      key={label}
+                      key={d}
                       type="button"
-                      onClick={() => toggleClosedDay(dayIdx)}
-                      title={`${label} — ${isClosed ? 'ochish' : 'yopish'}`}
-                      className={`px-2 py-1.5 rounded-lg text-[11px] font-bold border transition-colors ${
-                        isClosed
-                          ? 'bg-rose-100 border-rose-300 text-rose-700 dark:bg-rose-900/30 dark:border-rose-800 dark:text-rose-300'
-                          : 'bg-white dark:bg-slate-800 border-emerald-300 text-emerald-700 dark:border-emerald-800 dark:text-emerald-300'
-                      }`}
+                      onClick={() => toggleClosedDay(d)}
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700 font-bold text-amber-800 dark:text-amber-200 hover:bg-amber-100"
                     >
-                      {SCHEDULE_DAY_SHORT[dayIdx]} {isClosed ? '(Yopiq)' : '✓'}
+                      {SCHEDULE_DAY_LABELS[d]}ni ochish
                     </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Per-group coverage pills */}
-            {groups.length > 0 && (
-              <div className="text-left bg-slate-50 dark:bg-slate-800/40 rounded-xl p-3 border border-slate-200/70 dark:border-slate-700/70">
-                <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2">
-                  Guruhlar bo&apos;yicha haftalik paralar:
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {groups.map((g) => {
-                    const hrs = readiness.groupHours.get(g.id) || 0;
-                    const over = hrs > (readiness.groupOpenSlots.get(g.id) ?? maxWeekSlots);
-                    return (
-                      <span
-                        key={g.id}
-                        className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${
-                          over
-                            ? 'bg-red-100 text-red-700 border-red-300 dark:bg-red-900/30 dark:text-red-300'
-                            : hrs === 0
-                              ? 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-900/30 dark:text-amber-300'
-                              : 'bg-green-100 text-green-800 border-green-300 dark:bg-green-900/30 dark:text-green-300'
-                        }`}
-                      >
-                        {g.name}: {hrs}p {hrs === 0 ? '!' : over ? '✕' : '✓'}
-                      </span>
-                    );
-                  })}
+                  ))}
                 </div>
               </div>
             )}
+
+            {/* Unified 3-Tab Schedule Controls: Per-Group | Per-Teacher | Global Week */}
+            <div className="text-left rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-slate-50/40 dark:bg-slate-800/20">
+              {/* Tabs header */}
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-slate-100/80 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700">
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('groups')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                      activeTab === 'groups'
+                        ? 'bg-brand-600 text-white shadow-sm'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    Guruhlar ({groups.length})
+                    {customBlockedGroupCount > 0 && (
+                      <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${activeTab === 'groups' ? 'bg-white/25 text-white' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'}`}>
+                        {customBlockedGroupCount}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('teachers')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                      activeTab === 'teachers'
+                        ? 'bg-brand-600 text-white shadow-sm'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <UserCog className="w-3.5 h-3.5" />
+                    O&apos;qituvchilar ({teachers.length})
+                    {customBlockedTeacherCount > 0 && (
+                      <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${activeTab === 'teachers' ? 'bg-white/25 text-white' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'}`}>
+                        {customBlockedTeacherCount}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('global')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                      activeTab === 'global'
+                        ? 'bg-brand-600 text-white shadow-sm'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <CalendarOff className="w-3.5 h-3.5" />
+                    Umumiy hafta
+                    {closedDays.length > 0 && (
+                      <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${activeTab === 'global' ? 'bg-white/25 text-white' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'}`}>
+                        {closedDays.length}
+                      </span>
+                    )}
+                  </button>
+                </div>
+
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer px-1.5">
+                  <input
+                    type="checkbox"
+                    checked={preferEarlyDays}
+                    onChange={(e) => setPreferEarlyDays(e.target.checked)}
+                    className="rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  Dastlabki kunlarga joylash (Du→Ju)
+                </label>
+              </div>
+
+              {/* TAB 1: Per-Group Day/Para Matrix */}
+              {activeTab === 'groups' && (
+                <div className="p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Faqat tanlangan guruh uchun kun yoki parani yoping — <strong>boshqa guruhlar ochiq qoladi.</strong>
+                    </p>
+                    <div className="flex items-center gap-2">
+                      {customBlockedGroupCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={clearGroupBlocks}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-700"
+                        >
+                          <RotateCcw className="w-3 h-3" /> Hammasini ochish
+                        </button>
+                      )}
+                      <Link
+                        to="/groups"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-brand-200 dark:border-brand-800 bg-brand-50 dark:bg-brand-900/20 text-[11px] font-semibold text-brand-700 dark:text-brand-300 hover:bg-brand-100"
+                      >
+                        Barcha guruhlar <ExternalLink className="w-3 h-3" />
+                      </Link>
+                    </div>
+                  </div>
+
+                  {groups.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-slate-500">Hali guruhlar kiritilmagan.</div>
+                  ) : (
+                    <div className="overflow-x-auto bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700">
+                      <table className="w-full text-xs border-collapse min-w-[740px]">
+                        <thead>
+                          <tr className="bg-slate-50 dark:bg-slate-800/60">
+                            <th className="text-left px-3 py-2 font-bold border-b border-r min-w-[130px]">Guruh</th>
+                            <th className="text-center px-2 py-2 font-bold border-b border-r w-24">Yuklama / Ochiq</th>
+                            {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
+                              const globalClosed = closedDays.includes(dIdx);
+                              return (
+                                <th
+                                  key={day}
+                                  className={`text-center px-1.5 py-2 font-bold border-b border-r ${
+                                    globalClosed ? 'bg-rose-50 dark:bg-rose-950/30 text-rose-500 line-through' : ''
+                                  }`}
+                                >
+                                  {day}
+                                </th>
+                              );
+                            })}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {groups.map((g) => {
+                            const load = readiness.groupHours.get(g.id) || 0;
+                            const open = readiness.groupOpenSlots.get(g.id) ?? maxWeekSlots;
+                            const overloaded = load > open;
+                            const dayBlocks = new Set(blockedGroupDays[g.id] || []);
+                            const pairBlocks = new Set(blockedGroupPairs[g.id] || []);
+
+                            return (
+                              <tr key={g.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                                <td className="px-3 py-2 border-r">
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <span className="font-bold text-slate-800 dark:text-slate-100">{g.name}</span>
+                                    <Link
+                                      to={`/groups/${g.id}`}
+                                      title={`${g.name} — kunlar, fanlar va o'qituvchilarni sozlash`}
+                                      className="text-[10px] font-semibold text-brand-600 dark:text-brand-400 hover:underline inline-flex items-center gap-0.5 shrink-0"
+                                    >
+                                      Sozlash
+                                    </Link>
+                                  </div>
+                                </td>
+                                <td
+                                  className={`px-2 py-2 text-center border-r font-bold tabular-nums ${
+                                    overloaded
+                                      ? 'text-red-600 bg-red-50/70 dark:bg-red-900/20'
+                                      : load === 0
+                                        ? 'text-amber-600'
+                                        : 'text-emerald-700 dark:text-emerald-400'
+                                  }`}
+                                >
+                                  {load}p / {open}p
+                                </td>
+                                {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
+                                  const globalClosed = closedDays.includes(dIdx);
+                                  if (globalClosed) {
+                                    return (
+                                      <td
+                                        key={day}
+                                        className="px-1 py-1.5 border-r text-center bg-slate-100/80 dark:bg-slate-800/50 text-[10px] text-slate-400"
+                                      >
+                                        Umumiy yopiq
+                                      </td>
+                                    );
+                                  }
+                                  const whole = dayBlocks.has(dIdx);
+                                  return (
+                                    <td key={day} className="px-1 py-1 border-r align-middle">
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleGroupBlockedDay(g.id, dIdx)}
+                                        className={`w-full mb-1 py-0.5 rounded text-[10px] font-bold flex items-center justify-center gap-0.5 transition-colors ${
+                                          whole
+                                            ? 'bg-rose-500 text-white hover:bg-rose-600'
+                                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:border-emerald-800 dark:text-emerald-300'
+                                        }`}
+                                      >
+                                        {whole ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
+                                        {whole ? 'Yopiq' : 'Ochiq'}
+                                      </button>
+                                      <div className="grid grid-cols-4 gap-0.5">
+                                        {Array.from({ length: pairCount }).map((_, sIdx) => {
+                                          const pBlocked = whole || pairBlocks.has(`${dIdx}-${sIdx}`);
+                                          return (
+                                            <button
+                                              key={sIdx}
+                                              type="button"
+                                              disabled={whole}
+                                              onClick={() => toggleGroupBlockedPair(g.id, dIdx, sIdx)}
+                                              title={`${g.name} — ${day}, ${sIdx + 1}-para`}
+                                              className={`py-0.5 rounded text-[9px] font-bold transition-colors ${
+                                                pBlocked
+                                                  ? 'bg-rose-500/85 text-white'
+                                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-emerald-100'
+                                              } ${whole ? 'opacity-60 cursor-not-allowed' : ''}`}
+                                            >
+                                              {sIdx + 1}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 2: Per-Teacher Day/Para Matrix */}
+              {activeTab === 'teachers' && (
+                <div className="p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Yopilgan kun yoki parada o&apos;qituvchiga <strong>hech bir guruhda dars qo&apos;yilmaydi.</strong>
+                    </p>
+                    <div className="flex items-center gap-2">
+                      {teachers.length > 5 && (
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="text"
+                            value={teacherSearch}
+                            onChange={(e) => setTeacherSearch(e.target.value)}
+                            placeholder="O'qituvchi qidirish..."
+                            className="pl-7 pr-2.5 py-1 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 w-44"
+                          />
+                        </div>
+                      )}
+                      {customBlockedTeacherCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={clearTeacherBlocks}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-700"
+                        >
+                          <RotateCcw className="w-3 h-3" /> Hammasini ochish
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {filteredTeachers.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-slate-500">
+                      {teachers.length === 0 ? "Hali o'qituvchilar kiritilmagan." : 'Qidiruv natijasi topilmadi.'}
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto max-h-[380px] overflow-y-auto custom-scrollbar bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700">
+                      <table className="w-full text-xs border-collapse min-w-[740px]">
+                        <thead className="sticky top-0 z-10">
+                          <tr className="bg-slate-50 dark:bg-slate-800">
+                            <th className="text-left px-3 py-2 font-bold border-b border-r min-w-[160px]">O&apos;qituvchi</th>
+                            <th className="text-center px-2 py-2 font-bold border-b border-r w-24">Yuklama / Ochiq</th>
+                            {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
+                              const globalClosed = closedDays.includes(dIdx);
+                              return (
+                                <th
+                                  key={day}
+                                  className={`text-center px-1.5 py-2 font-bold border-b border-r ${
+                                    globalClosed ? 'bg-rose-50 dark:bg-rose-950/30 text-rose-500 line-through' : ''
+                                  }`}
+                                >
+                                  {day}
+                                </th>
+                              );
+                            })}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {filteredTeachers.map((x) => {
+                            const load = readiness.teacherHours.get(x.id) || 0;
+                            const open = readiness.teacherOpenSlots.get(x.id) ?? maxWeekSlots;
+                            const overloaded = load > open;
+                            const dayBlocks = new Set(blockedTeacherDays[x.id] || []);
+                            const pairBlocks = new Set(blockedTeacherPairs[x.id] || []);
+
+                            return (
+                              <tr key={x.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                                <td className="px-3 py-2 border-r font-semibold text-slate-800 dark:text-slate-100">
+                                  {x.name}
+                                </td>
+                                <td
+                                  className={`px-2 py-2 text-center border-r font-bold tabular-nums ${
+                                    overloaded
+                                      ? 'text-red-600 bg-red-50/70 dark:bg-red-900/20'
+                                      : 'text-emerald-700 dark:text-emerald-400'
+                                  }`}
+                                >
+                                  {load}p / {open}p
+                                  {overloaded && <div className="text-[9px] font-bold">Yetarli emas!</div>}
+                                </td>
+                                {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
+                                  const globalClosed = closedDays.includes(dIdx);
+                                  if (globalClosed) {
+                                    return (
+                                      <td
+                                        key={day}
+                                        className="px-1 py-1.5 border-r text-center bg-slate-100/80 dark:bg-slate-800/50 text-[10px] text-slate-400"
+                                      >
+                                        Umumiy yopiq
+                                      </td>
+                                    );
+                                  }
+                                  const whole = dayBlocks.has(dIdx);
+                                  return (
+                                    <td key={day} className="px-1 py-1 border-r align-middle">
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleTeacherBlockedDay(x.id, dIdx)}
+                                        className={`w-full mb-1 py-0.5 rounded text-[10px] font-bold flex items-center justify-center gap-0.5 transition-colors ${
+                                          whole
+                                            ? 'bg-rose-500 text-white hover:bg-rose-600'
+                                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:border-emerald-800 dark:text-emerald-300'
+                                        }`}
+                                      >
+                                        {whole ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
+                                        {whole ? 'Yopiq' : 'Ochiq'}
+                                      </button>
+                                      <div className="grid grid-cols-4 gap-0.5">
+                                        {Array.from({ length: pairCount }).map((_, sIdx) => {
+                                          const pBlocked = whole || pairBlocks.has(`${dIdx}-${sIdx}`);
+                                          return (
+                                            <button
+                                              key={sIdx}
+                                              type="button"
+                                              disabled={whole}
+                                              onClick={() => toggleTeacherBlockedPair(x.id, dIdx, sIdx)}
+                                              title={`${x.name} — ${day}, ${sIdx + 1}-para`}
+                                              className={`py-0.5 rounded text-[9px] font-bold transition-colors ${
+                                                pBlocked
+                                                  ? 'bg-rose-500/85 text-white'
+                                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-emerald-100'
+                                              } ${whole ? 'opacity-60 cursor-not-allowed' : ''}`}
+                                            >
+                                              {sIdx + 1}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 3: Global Institution-wide Closed Days */}
+              {activeTab === 'global' && (
+                <div className="p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                        Butun muassasa uchun umumiy yopiq kunlar ({openDaysCount} ochiq kun · max {maxWeekSlots} para/guruh)
+                      </div>
+                      <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-0.5 font-medium">
+                        Diqqat: bu tugmalar BARCHA ({groups.length} ta) guruhga birdaniga ta&apos;sir qiladi. Alohida guruh uchun &quot;Guruhlar&quot; bo&apos;limidan foydalaning.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowPairTimes(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-900 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 transition-colors"
+                    >
+                      <Clock className="w-3.5 h-3.5" /> Dars vaqtlarini sozlash
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                    {SCHEDULE_DAY_LABELS.map((label, dayIdx) => {
+                      const isClosed = closedDays.includes(dayIdx);
+                      return (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => toggleClosedDay(dayIdx)}
+                          title={`${label} — ${isClosed ? 'barcha guruhlar uchun ochish' : 'barcha guruhlar uchun yopish'}`}
+                          className={`px-2 py-2.5 rounded-xl text-xs font-bold border-2 transition-colors flex flex-col items-center gap-0.5 ${
+                            isClosed
+                              ? 'bg-rose-100 border-rose-400 text-rose-700 dark:bg-rose-900/35 dark:border-rose-700 dark:text-rose-300'
+                              : 'bg-white dark:bg-slate-900 border-emerald-300 text-emerald-700 dark:border-emerald-800 dark:text-emerald-300 hover:bg-emerald-50'
+                          }`}
+                        >
+                          <span>{SCHEDULE_DAY_SHORT[dayIdx]}</span>
+                          <span className="text-[10px] font-medium opacity-85">
+                            {isClosed ? 'Hammaga yopiq' : 'Hammaga ochiq'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
 
             {copyNotice && (
               <div className="p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-green-700 dark:text-green-300 rounded-xl text-xs font-medium text-left flex items-center gap-2">
@@ -573,7 +993,7 @@ export function TimetableGeneratePage() {
             </div>
           </div>
         ) : (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 w-full shadow-lg relative overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 w-full max-w-3xl shadow-lg relative overflow-hidden">
             <div className="absolute top-0 left-0 w-full h-1 bg-slate-100 dark:bg-slate-800">
               <div
                 className="h-full bg-gradient-to-r from-brand-500 to-indigo-500 transition-all duration-300 ease-out"
@@ -646,7 +1066,7 @@ function StatusItem({ label, count, forceReady }: { label: string; count: number
   const ready = forceReady || count > 0;
   return (
     <div
-      className={`flex flex-col items-center p-3 rounded-xl border ${
+      className={`flex flex-col items-center p-2.5 rounded-xl border ${
         ready
           ? 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'
           : 'bg-slate-50 dark:bg-slate-900/50 border-dashed border-slate-300 dark:border-slate-700 opacity-70'
