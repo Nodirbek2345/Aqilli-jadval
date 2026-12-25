@@ -139,7 +139,7 @@ export function SettingsPage() {
               <div>
                 <h3 className="text-xl font-bold">Dars vaqtlari ({pairDraft.length} para · {getPairSlotsSummary(pairDraft)})</h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Kuniga {activePairSlots.length} para · Haftasiga {openDaysCount} ochiq kun × {activePairSlots.length} para = {openDaysCount * activePairSlots.length} para
+                  Kuniga {activePairSlots.length} para · {openDaysCount} ochiq kun (avval 3 paradan, sig&apos;masa 4-paraga)
                 </p>
               </div>
             </div>

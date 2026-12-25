@@ -95,8 +95,29 @@ impl SchedulingEngine {
         ctx: &SchedulerContext,
         opts: &ScheduleOptions,
     ) -> Result<Vec<TimetableEntry>, DomainError> {
+        self.generate_candidate_inner(ctx, opts, false).map(|(entries, _)| entries)
+    }
+
+    /// Generates a conflict-free timetable placing as many lessons as fit within the
+    /// open day/slot grid (3 paras per day first, overflowing to the 4th para when needed).
+    /// Lessons that physically cannot fit (e.g. > open_days × slots_per_day or blocked slots)
+    /// are returned in the second tuple element instead of aborting with `Unfeasible`.
+    pub fn generate_best_effort_candidate_with_options(
+        &self,
+        ctx: &SchedulerContext,
+        opts: &ScheduleOptions,
+    ) -> Result<(Vec<TimetableEntry>, Vec<Uuid>), DomainError> {
+        self.generate_candidate_inner(ctx, opts, true)
+    }
+
+    fn generate_candidate_inner(
+        &self,
+        ctx: &SchedulerContext,
+        opts: &ScheduleOptions,
+        allow_partial: bool,
+    ) -> Result<(Vec<TimetableEntry>, Vec<Uuid>), DomainError> {
         if ctx.lessons.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
 
         let active_days: Vec<usize> = (0..SCHEDULE_DAYS.len())
@@ -170,6 +191,7 @@ impl SchedulingEngine {
         };
 
         let mut best_error: Option<(usize, DomainError)> = None;
+        let mut best_partial: Option<(Vec<TimetableEntry>, Vec<Uuid>)> = None;
 
         for attempt in 0..MAX_ATTEMPTS {
             let mut order: Vec<(usize, &Lesson)> = units.iter().copied().enumerate().collect();
@@ -220,8 +242,20 @@ impl SchedulingEngine {
                 opts.prefer_early_days,
                 day_rotation,
                 total_units,
+                allow_partial,
             ) {
-                Ok(entries) => return Ok(entries),
+                Ok((entries, unplaced)) => {
+                    if unplaced.is_empty() {
+                        return Ok((entries, unplaced));
+                    }
+                    let replace = match &best_partial {
+                        None => true,
+                        Some((best_entries, _)) => entries.len() > best_entries.len(),
+                    };
+                    if replace {
+                        best_partial = Some((entries, unplaced));
+                    }
+                }
                 Err((placed_count, err)) => {
                     let replace = match &best_error {
                         None => true,
@@ -231,6 +265,12 @@ impl SchedulingEngine {
                         best_error = Some((placed_count, err));
                     }
                 }
+            }
+        }
+
+        if let Some((entries, unplaced)) = best_partial {
+            if !entries.is_empty() {
+                return Ok((entries, unplaced));
             }
         }
 
@@ -247,8 +287,10 @@ impl SchedulingEngine {
         prefer_early_days: bool,
         day_rotation: usize,
         total_units: usize,
-    ) -> Result<Vec<TimetableEntry>, (usize, DomainError)> {
+        allow_partial: bool,
+    ) -> Result<(Vec<TimetableEntry>, Vec<Uuid>), (usize, DomainError)> {
         let mut timetable: Vec<TimetableEntry> = Vec::with_capacity(total_units);
+        let mut unplaced_lesson_ids: Vec<Uuid> = Vec::new();
 
         // Lightweight occupancy & balance trackers (used for soft-cost ranking and hint ordering).
         let mut group_day_mask: HashMap<Uuid, [u64; 6]> = HashMap::new();
@@ -485,6 +527,8 @@ impl SchedulingEngine {
                 }
 
                 timetable.push(entry);
+            } else if allow_partial {
+                unplaced_lesson_ids.push(lesson.id);
             } else {
                 let reasons: Vec<String> = blocking_contexts
                     .iter()
@@ -521,7 +565,7 @@ impl SchedulingEngine {
         Self::rebalance_to_three_pairs(ctx, &mut timetable, sorted_slots, active_days);
         Self::compact_group_gaps(ctx, &mut timetable, sorted_slots, active_days, prefer_early_days);
 
-        Ok(timetable)
+        Ok((timetable, unplaced_lesson_ids))
     }
 
     fn rebalance_to_three_pairs(

@@ -591,6 +591,15 @@ pub struct GenerateTimetableRequest {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FrontendUnplacedLesson {
+    pub lesson_id: String,
+    pub group_name: String,
+    pub subject_name: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GenerateResult {
     pub timetable_id: Uuid,
     pub version_id: u32,
@@ -599,6 +608,8 @@ pub struct GenerateResult {
     pub soft_violations: i32,
     pub status: String,
     pub entries: Vec<FrontendEntry>,
+    pub unplaced_count: usize,
+    pub unplaced_lessons: Vec<FrontendUnplacedLesson>,
 }
 
 #[derive(Debug, Serialize)]
@@ -633,12 +644,7 @@ pub async fn generate_timetable(
         });
     }
 
-    // ── Pre-flight feasibility validation across ALL groups, closed days & blocked slots ──
-    let pairs_per_day: i32 = if request.slot_times.is_empty() {
-        DEFAULT_SLOT_TIMES.len() as i32
-    } else {
-        request.slot_times.len() as i32
-    };
+    // ── Minimal pre-flight checks (NO hard weekly para load cap) ──
     let closed_day_set: HashSet<i32> = request
         .closed_days
         .iter()
@@ -649,97 +655,11 @@ pub async fn generate_timetable(
     if open_days_count <= 0 {
         return Err(AppError::Validation("Kamida 1 ta hafta kuni ochiq bo'lishi kerak.".into()));
     }
-    let max_week_slots = open_days_count * pairs_per_day;
-
-    let group_name_by_id: HashMap<&str, &str> = request.groups.iter().map(|g| (g.id.as_str(), g.name.as_str())).collect();
-    let teacher_name_by_id: HashMap<&str, &str> = request.teachers.iter().map(|t| (t.id.as_str(), t.name.as_str())).collect();
-    let subject_name_by_id: HashMap<&str, &str> = request.subjects.iter().map(|s| (s.id.as_str(), s.name.as_str())).collect();
-
-    // Count unique blocked open slots per teacher and per subject
-    let mut blocked_t_open: HashMap<&str, HashSet<(i32, i32)>> = HashMap::new();
-    for bs in &request.blocked_teacher_slots {
-        if !closed_day_set.contains(&bs.day) && (0..=5).contains(&bs.day) && bs.slot >= 0 && bs.slot < pairs_per_day {
-            blocked_t_open.entry(bs.id.as_str()).or_default().insert((bs.day, bs.slot));
-        }
-    }
-    let mut blocked_s_open: HashMap<&str, HashSet<(i32, i32)>> = HashMap::new();
-    for bs in &request.blocked_subject_slots {
-        if !closed_day_set.contains(&bs.day) && (0..=5).contains(&bs.day) && bs.slot >= 0 && bs.slot < pairs_per_day {
-            blocked_s_open.entry(bs.id.as_str()).or_default().insert((bs.day, bs.slot));
-        }
-    }
 
     let mut group_hours: HashMap<&str, i32> = HashMap::new();
-    let mut teacher_hours: HashMap<&str, i32> = HashMap::new();
-    let mut group_subject_hours: HashMap<(&str, &str), i32> = HashMap::new();
-    let mut total_room_slots_needed: i32 = 0;
-
     for fl in &request.lessons {
         let h = fl.weekly_hours.max(0);
         *group_hours.entry(fl.group_id.as_str()).or_insert(0) += h;
-        *group_subject_hours.entry((fl.group_id.as_str(), fl.subject_id.as_str())).or_insert(0) += h;
-        for tid in &fl.teacher_ids {
-            *teacher_hours.entry(tid.as_str()).or_insert(0) += h;
-        }
-        if fl.is_split && fl.teacher_ids.len() > 1 {
-            total_room_slots_needed += h * fl.teacher_ids.len() as i32;
-        } else {
-            total_room_slots_needed += h;
-        }
-    }
-
-    for (gid, hrs) in &group_hours {
-        if *hrs > max_week_slots {
-            let g_name = group_name_by_id.get(gid).copied().unwrap_or(gid);
-            return Err(AppError::Validation(format!(
-                "Jadval tuzish imkonsiz: \"{}\" guruhida {} para bor, lekin ochiq kunlarda haftasiga max {} para mavjud ({} kun × {} para).",
-                g_name, hrs, max_week_slots, open_days_count, pairs_per_day
-            )));
-        }
-    }
-
-    // Guruhga alohida yopilgan kun/paralar
-    let mut blocked_g_open: HashMap<&str, HashSet<(i32, i32)>> = HashMap::new();
-    for bs in &request.blocked_group_slots {
-        if !closed_day_set.contains(&bs.day) && (0..=5).contains(&bs.day) && bs.slot >= 0 && bs.slot < pairs_per_day {
-            blocked_g_open.entry(bs.id.as_str()).or_default().insert((bs.day, bs.slot));
-        }
-    }
-    for (gid, hrs) in &group_hours {
-        let blocked_cnt = blocked_g_open.get(gid).map(|s| s.len() as i32).unwrap_or(0);
-        let available = (max_week_slots - blocked_cnt).max(0);
-        if *hrs > available {
-            let g_name = group_name_by_id.get(gid).copied().unwrap_or(gid);
-            return Err(AppError::Validation(format!(
-                "Jadval tuzish imkonsiz: \"{}\" guruhida {} para bor, lekin yopilgan kun/paralardan keyin {} ta ochiq para qoldi.",
-                g_name, hrs, available
-            )));
-        }
-    }
-
-    for (tid, hrs) in &teacher_hours {
-        let blocked_cnt = blocked_t_open.get(tid).map(|s| s.len() as i32).unwrap_or(0);
-        let available = (max_week_slots - blocked_cnt).max(0);
-        if *hrs > available {
-            let t_name = teacher_name_by_id.get(tid).copied().unwrap_or("O'qituvchi");
-            return Err(AppError::Validation(format!(
-                "Jadval tuzish imkonsiz: \"{}\" o'qituvchisining jami yuklamasi {} para, lekin yopilgan kun/paralardan keyin faqat {} ta ochiq para qoldi.",
-                t_name, hrs, available
-            )));
-        }
-    }
-
-    for ((gid, sid), hrs) in &group_subject_hours {
-        let blocked_cnt = blocked_s_open.get(sid).map(|s| s.len() as i32).unwrap_or(0);
-        let available = (max_week_slots - blocked_cnt).max(0);
-        if *hrs > available {
-            let s_name = subject_name_by_id.get(sid).copied().unwrap_or("Fan");
-            let g_name = group_name_by_id.get(gid).copied().unwrap_or(gid);
-            return Err(AppError::Validation(format!(
-                "Jadval tuzish imkonsiz: \"{}\" fani ({}) uchun {} para kerak, lekin yopilgan kun/paralardan keyin faqat {} ta ochiq para qoldi.",
-                s_name, g_name, hrs, available
-            )));
-        }
     }
 
     if !using_virtual_room {
@@ -751,16 +671,6 @@ pub async fn generate_timetable(
                     fg.name, fg.student_count, max_room_capacity
                 )));
             }
-        }
-
-        let total_room_capacity_slots = request.rooms.len() as i32 * max_week_slots;
-        if total_room_slots_needed > total_room_capacity_slots {
-            return Err(AppError::Validation(format!(
-                "Jadval tuzish imkonsiz: barcha guruhlar uchun {} para kerak, lekin {} ta xonada ochiq kunlarda jami {} ta slot mavjud.",
-                total_room_slots_needed,
-                request.rooms.len(),
-                total_room_capacity_slots
-            )));
         }
     }
 
@@ -1031,47 +941,82 @@ pub async fn generate_timetable(
         
         let _ = window_clone.emit("generate-progress", "GENERATING_CANDIDATE");
         let engine = SchedulingEngine::new();
-        let initial = engine.generate_initial_candidate_with_options(&ctx, &sched_opts).map_err(|e| {
-            let _ = window_clone.emit("generate-progress", "UNFEASIBLE");
-            let msg = match e {
-                eduflow_domain::errors::DomainError::Unfeasible {
-                    affected_lessons,
-                    affected_groups,
-                    rejections_by_rule,
-                    ..
-                } => {
-                    let subj_name = affected_lessons
-                        .first()
-                        .and_then(|lid| lesson_map.get(lid))
-                        .and_then(|l| subject_map.get(&l.subject_id))
-                        .map(|s| s.name.as_str())
-                        .unwrap_or("Noma'lum fan");
-                    let group_name = affected_groups
-                        .first()
-                        .and_then(|gid| group_map.get(gid))
-                        .map(|g| g.name.as_str())
-                        .unwrap_or("Noma'lum guruh");
+        let (initial, unplaced_domain_ids) = engine
+            .generate_best_effort_candidate_with_options(&ctx, &sched_opts)
+            .map_err(|e| {
+                let _ = window_clone.emit("generate-progress", "UNFEASIBLE");
+                let msg = match e {
+                    eduflow_domain::errors::DomainError::Unfeasible {
+                        affected_lessons,
+                        affected_groups,
+                        rejections_by_rule,
+                        ..
+                    } => {
+                        let subj_name = affected_lessons
+                            .first()
+                            .and_then(|lid| lesson_map.get(lid))
+                            .and_then(|l| subject_map.get(&l.subject_id))
+                            .map(|s| s.name.as_str())
+                            .unwrap_or("Noma'lum fan");
+                        let group_name = affected_groups
+                            .first()
+                            .and_then(|gid| group_map.get(gid))
+                            .map(|g| g.name.as_str())
+                            .unwrap_or("Noma'lum guruh");
 
-                    let mut top_rules: Vec<(&String, &usize)> = rejections_by_rule.iter().collect();
-                    top_rules.sort_by(|a, b| b.1.cmp(a.1));
-                    let reasons = top_rules
-                        .into_iter()
-                        .take(3)
-                        .map(|(k, v)| format!("{} ({} marta)", rule_id_to_uz(k), v))
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                        let mut top_rules: Vec<(&String, &usize)> = rejections_by_rule.iter().collect();
+                        top_rules.sort_by(|a, b| b.1.cmp(a.1));
+                        let reasons = top_rules
+                            .into_iter()
+                            .take(3)
+                            .map(|(k, v)| format!("{} ({} marta)", rule_id_to_uz(k), v))
+                            .collect::<Vec<_>>()
+                            .join(", ");
 
-                    format!(
-                        "Jadval tuzish imkonsiz (Unfeasible): \"{}\" — {} darsi uchun bo'sh joy topilmadi. Asosiy sabablar: {}. Xonalar/sig'imni tekshiring yoki dars yuklamasini kamaytiring.",
-                        subj_name,
-                        group_name,
-                        if reasons.is_empty() { "bo'sh slot qolmagan".to_string() } else { reasons }
-                    )
-                }
-                other => format!("Jadval tuzib bo'lmadi (Unfeasible): {:?}", other),
-            };
-            AppError::Internal(msg)
-        })?;
+                        format!(
+                            "Jadval tuzish imkonsiz (Unfeasible): \"{}\" — {} darsi uchun bo'sh joy topilmadi. Asosiy sabablar: {}.",
+                            subj_name,
+                            group_name,
+                            if reasons.is_empty() { "bo'sh slot qolmagan".to_string() } else { reasons }
+                        )
+                    }
+                    other => format!("Jadval tuzib bo'lmadi (Unfeasible): {:?}", other),
+                };
+                AppError::Internal(msg)
+            })?;
+
+        let unplaced_count = unplaced_domain_ids.len();
+        let mut unplaced_counts: HashMap<String, (String, String, usize)> = HashMap::new();
+        for dlid in &unplaced_domain_ids {
+            if let Some(lesson) = lesson_map.get(dlid) {
+                let orig_id = lesson_origin_map
+                    .get(dlid)
+                    .cloned()
+                    .unwrap_or_default();
+                let g_name = group_map
+                    .get(&lesson.group_id)
+                    .map(|g| g.name.clone())
+                    .unwrap_or_else(|| "Guruh".to_string());
+                let s_name = subject_map
+                    .get(&lesson.subject_id)
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| "Fan".to_string());
+                let entry = unplaced_counts
+                    .entry(orig_id)
+                    .or_insert_with(|| (g_name, s_name, 0));
+                entry.2 += 1;
+            }
+        }
+        let mut unplaced_lessons: Vec<FrontendUnplacedLesson> = unplaced_counts
+            .into_iter()
+            .map(|(lesson_id, (group_name, subject_name, count))| FrontendUnplacedLesson {
+                lesson_id,
+                group_name,
+                subject_name,
+                count,
+            })
+            .collect();
+        unplaced_lessons.sort_by(|a, b| a.group_name.cmp(&b.group_name).then_with(|| a.subject_name.cmp(&b.subject_name)));
         
         let _ = window_clone.emit("generate-progress", "OPTIMIZING");
         let optimizer = Optimizer::new(seed);
@@ -1114,6 +1059,8 @@ pub async fn generate_timetable(
             soft_violations: best_score.soft_violations_count as i32,
             status: "success".into(),
             entries: frontend_entries,
+            unplaced_count,
+            unplaced_lessons,
         })
     }).await.map_err(|e| AppError::Internal(format!("Generation thread panicked: {:?}", e)))??;
 

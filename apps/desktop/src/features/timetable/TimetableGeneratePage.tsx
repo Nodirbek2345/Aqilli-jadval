@@ -32,7 +32,6 @@ import {
   collectBlockedSubjectSlots,
   collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
-  getMaxWeekSlots,
   getNormalizedPairSlots,
   getOpenDayIndices,
   getPairSlotsSummary,
@@ -126,7 +125,6 @@ export function TimetableGeneratePage() {
   const activePairSlots = useMemo(() => getNormalizedPairSlots(pairSlots), [pairSlots]);
   const pairCount = activePairSlots.length;
   const openDaysCount = useMemo(() => getOpenDayIndices(closedDays).length, [closedDays]);
-  const maxWeekSlots = useMemo(() => getMaxWeekSlots(closedDays, pairCount), [closedDays, pairCount]);
 
   const [generating, setGenerating] = useState(false);
   const [currentStep, setCurrentStep] = useState(0);
@@ -137,6 +135,8 @@ export function TimetableGeneratePage() {
     hardConflicts: number;
     softViolations: number;
     groupsCovered: number;
+    unplacedCount: number;
+    unplacedLessons: { lessonId: string; groupName: string; subjectName: string; count: number }[];
   } | null>(null);
   const [copyNotice, setCopyNotice] = useState<string>('');
   const [showPairTimes, setShowPairTimes] = useState(false);
@@ -401,6 +401,10 @@ export function TimetableGeneratePage() {
       if (keepPreviousTimetable && timetable.length > 0) {
         archiveCurrentTimetable(oldArchiveName.trim() || undefined);
       }
+      const unplacedLessons: { lessonId: string; groupName: string; subjectName: string; count: number }[] =
+        Array.isArray(result.unplacedLessons) ? result.unplacedLessons : [];
+      const unplacedCount: number = result.unplacedCount ?? unplacedLessons.reduce((acc, u) => acc + u.count, 0);
+
       setTimetable(entries);
       setTimetableId(result.timetableId);
       setGenSummary({
@@ -408,11 +412,15 @@ export function TimetableGeneratePage() {
         hardConflicts: result.hardConflicts ?? 0,
         softViolations: result.softViolations ?? 0,
         groupsCovered: coveredSet.size,
+        unplacedCount,
+        unplacedLessons,
       });
 
-      setTimeout(() => {
-        navigate('/timetable/weekly');
-      }, 1500);
+      if (unplacedCount === 0) {
+        setTimeout(() => {
+          navigate('/timetable/weekly');
+        }, 1500);
+      }
     } catch (e: any) {
       console.error(e);
       const errorStr = typeof e === 'string' ? e : e?.message || JSON.stringify(e);
@@ -702,7 +710,7 @@ export function TimetableGeneratePage() {
                     onChange={(e) => setPreferEarlyDays(e.target.checked)}
                     className="rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
                   />
-                  Avval har bir kunga 3 paradan (ortig&apos;i 4-paraga)
+                  Avval har bir kunga 3 paradan (sig&apos;masa 4-paraga)
                 </label>
               </div>
 
@@ -1102,7 +1110,7 @@ export function TimetableGeneratePage() {
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                        Butun muassasa uchun umumiy yopiq kunlar ({openDaysCount} ochiq kun · max {maxWeekSlots} para/guruh)
+                        Butun muassasa uchun umumiy yopiq kunlar ({openDaysCount} ochiq kun)
                       </div>
                       <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-0.5 font-medium">
                         Diqqat: bu tugmalar BARCHA ({groups.length} ta) guruhga birdaniga ta&apos;sir qiladi. Alohida guruh uchun &quot;Guruhlar&quot; bo&apos;limidan foydalaning.
@@ -1249,7 +1257,7 @@ export function TimetableGeneratePage() {
                   <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
                   <p>
                     {readiness.blockers.length > 0
-                      ? "Yuqoridagi cheklovlarni bartaraf eting (paralarni yoki xonalarni moslang)."
+                      ? "Yuqoridagi cheklovlarni bartaraf eting (kamida 1 kun ochiq bo'lsin)."
                       : "AI jadval yaratishi uchun o'qituvchilar, guruhlar, fanlar va darslarni to'ldiring."}
                   </p>
                 </div>
@@ -1305,10 +1313,28 @@ export function TimetableGeneratePage() {
                 </div>
                 <p className="text-lg font-bold text-green-600 dark:text-emerald-300 mb-1">Jadval muvaffaqiyatli yaratildi!</p>
                 {genSummary && (
-                  <p className="text-xs text-slate-500 mb-4">
+                  <p className="text-xs text-slate-500 mb-3">
                     {genSummary.groupsCovered} ta guruh · {genSummary.entries} ta para · Kritik to&apos;qnashuv:{' '}
                     <strong>{genSummary.hardConflicts}</strong> · Yumshoq ogohlantirish: {genSummary.softViolations}
                   </p>
+                )}
+                {genSummary && genSummary.unplacedCount > 0 && (
+                  <div className="w-full max-w-lg mb-4 p-3.5 rounded-xl border border-amber-400/50 bg-amber-500/10 text-left text-xs space-y-1.5">
+                    <div className="font-bold text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      {genSummary.unplacedCount} ta dars kuniga {pairCount} parali bo&apos;sh joyga sig&apos;madi (qolganlari to&apos;liq joylashtirildi):
+                    </div>
+                    <ul className="space-y-0.5 text-slate-700 dark:text-slate-200 max-h-36 overflow-y-auto pl-5 list-disc">
+                      {genSummary.unplacedLessons.map((u) => (
+                        <li key={`${u.lessonId}-${u.groupName}-${u.subjectName}`}>
+                          <strong>{u.groupName}</strong> — {u.subjectName} ({u.count} para)
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                      Istasangiz ularni tahrirlash oynasida qo&apos;lda ko&apos;rib chiqishingiz yoki yopiq kun/paralarni ochishingiz mumkin.
+                    </p>
+                  </div>
                 )}
                 <button
                   onClick={() => navigate('/timetable/weekly')}

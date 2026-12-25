@@ -460,3 +460,90 @@ fn test_optimizer_respects_closed_days() {
     }
     assert_eq!(score.hard_conflicts_count, 0, "Expected 0 hard conflicts after optimization");
 }
+
+#[test]
+fn test_overflow_to_fourth_para_when_load_exceeds_three_per_day() {
+    // 2 groups × 10 subjects × 2 para = 20 para/group across 6 open days
+    // => Every open day gets AT LEAST 3 paras first, and only the extra 2 overflow to 4-para (4-4-3-3-3-3)!
+    let (ctx, groups, _time_slots, lessons, _tids, _sids) =
+        build_para_context(2, 10, 2, &[], &[], &[], true);
+    let lesson_map: HashMap<Uuid, &Lesson> = lessons.iter().map(|l| (l.id, l)).collect();
+
+    let engine = SchedulingEngine::new();
+    let (initial, unplaced) = engine
+        .generate_best_effort_candidate_with_options(
+            &ctx,
+            &ScheduleOptions {
+                closed_days: vec![],
+                prefer_early_days: true,
+            },
+        )
+        .expect("20 para/group must succeed with 4th-para overflow");
+    assert!(unplaced.is_empty(), "Expected all 20 paras per group to fit in 6×4=24 slots");
+
+    let active_days = [
+        DayOfWeek::Monday,
+        DayOfWeek::Tuesday,
+        DayOfWeek::Wednesday,
+        DayOfWeek::Thursday,
+        DayOfWeek::Friday,
+        DayOfWeek::Saturday,
+    ];
+    let optimizer = Optimizer::new(42);
+    let (entries, score) = optimizer.optimize_with_options(initial, &ctx, 200, &active_days);
+
+    for g in &groups {
+        let mut by_day: HashMap<DayOfWeek, usize> = HashMap::new();
+        for e in &entries {
+            if lesson_map[&e.lesson_id].group_id == g.id {
+                *by_day.entry(e.day_of_week).or_insert(0) += 1;
+            }
+        }
+        let mut counts: Vec<usize> = active_days.iter().map(|d| by_day.get(d).copied().unwrap_or(0)).collect();
+        counts.sort();
+        assert_eq!(counts, vec![3, 3, 3, 3, 4, 4], "Expected 4-4-3-3-3-3 distribution for {}, got {:?}", g.name, by_day);
+    }
+    assert_eq!(score.hard_conflicts_count, 0, "Expected 0 hard conflicts, got {}", score.hard_conflicts_count);
+}
+
+#[test]
+fn test_best_effort_handles_25_paras_without_weekly_limit_error() {
+    // 1 group × 25 subjects × 1 para = 25 paras across 6 open days × 4 paras = 24 slots
+    // => MUST NOT error; places 24 paras (4 per day), returns 1 unplaced lesson, 0 hard conflicts!
+    let (ctx, _groups, _time_slots, _lessons, _tids, _sids) =
+        build_para_context(1, 25, 1, &[], &[], &[], true);
+
+    let engine = SchedulingEngine::new();
+    let (initial, unplaced) = engine
+        .generate_best_effort_candidate_with_options(
+            &ctx,
+            &ScheduleOptions {
+                closed_days: vec![],
+                prefer_early_days: true,
+            },
+        )
+        .expect("25 paras on 6×4 grid must return best-effort 24-para schedule instead of error");
+
+    assert_eq!(initial.len(), 24, "Expected all 24 open slots filled");
+    assert_eq!(unplaced.len(), 1, "Expected exactly 1 overflow para returned as unplaced");
+
+    let active_days = [
+        DayOfWeek::Monday,
+        DayOfWeek::Tuesday,
+        DayOfWeek::Wednesday,
+        DayOfWeek::Thursday,
+        DayOfWeek::Friday,
+        DayOfWeek::Saturday,
+    ];
+    let optimizer = Optimizer::new(42);
+    let (entries, score) = optimizer.optimize_with_options(initial, &ctx, 200, &active_days);
+
+    let mut by_day: HashMap<DayOfWeek, usize> = HashMap::new();
+    for e in &entries {
+        *by_day.entry(e.day_of_week).or_insert(0) += 1;
+    }
+    for &d in &active_days {
+        assert_eq!(by_day.get(&d).copied().unwrap_or(0), 4, "Expected 4 paras on {:?}, got {:?}", d, by_day);
+    }
+    assert_eq!(score.hard_conflicts_count, 0, "Expected 0 hard conflicts, got {}", score.hard_conflicts_count);
+}
