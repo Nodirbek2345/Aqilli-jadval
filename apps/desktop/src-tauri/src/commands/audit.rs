@@ -76,6 +76,7 @@ pub async fn run_ai_audit(
         allow_consecutive_subjects,
         closed_days,
         teacher_unavail,
+        teacher_group_unavail,
         subject_unavail,
         group_unavail,
     ) = if let Some(snap) = snapshot {
@@ -90,6 +91,7 @@ pub async fn run_ai_audit(
             dom.allow_consecutive_subjects,
             dom.closed_days,
             dom.teacher_unavailable,
+            dom.teacher_group_unavailable,
             dom.subject_unavailable,
             dom.group_unavailable,
         )
@@ -124,6 +126,7 @@ pub async fn run_ai_audit(
             time_slots,
             HashSet::new(),
             vec![],
+            HashMap::new(),
             HashMap::new(),
             HashMap::new(),
             HashMap::new(),
@@ -197,7 +200,7 @@ pub async fn run_ai_audit(
             key_issues.push(format!("Yopiq fan vaqti: {msg}"));
         }
 
-        // 3. Blocked teacher check
+        // 3. Blocked teacher check (global or group-specific)
         for &tid in &lesson.teacher_ids {
             if teacher_unavail
                 .get(&tid)
@@ -210,6 +213,17 @@ pub async fn run_ai_audit(
                 let msg = format!("{d_name}, {}-para: {t_name} bu vaqtda yopilgan ({g_name} — \"{s_name}\").", slot_num + 1);
                 conflicts.push(msg.clone());
                 key_issues.push(format!("Yopiq o‘qituvchi vaqti: {msg}"));
+            } else if teacher_group_unavail
+                .get(&(tid, lesson.group_id))
+                .map(|v| v.iter().any(|(d, sid)| *d == entry.day_of_week && *sid == entry.slot_id))
+                .unwrap_or(false)
+            {
+                let t_name = teacher_raw_map.get(&tid).copied().unwrap_or("O‘qituvchi");
+                hard_conflicts += 1;
+                blocked_violation_count += 1;
+                let msg = format!("{d_name}, {}-para: {t_name} {g_name} guruhi uchun yopilgan (\"{s_name}\").", slot_num + 1);
+                conflicts.push(msg.clone());
+                key_issues.push(format!("Yopiq o‘qituvchi (guruh bo‘yicha): {msg}"));
             }
         }
 

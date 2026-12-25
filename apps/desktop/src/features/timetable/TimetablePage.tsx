@@ -17,6 +17,7 @@ import {
   collectBlockedSubjectSlots,
   collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
+  collectBlockedTeacherGroupSlots,
   getNormalizedPairSlots,
   getSlotLabels,
 } from '../../lib/scheduleConfig';
@@ -92,6 +93,10 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
       blockedTeacherSlots: collectBlockedTeacherSlots({
         blockedTeacherDays,
         blockedTeacherPairs,
+        constraints,
+        pairCount,
+      }),
+      blockedTeacherGroupSlots: collectBlockedTeacherGroupSlots({
         constraints,
         pairCount,
       }),

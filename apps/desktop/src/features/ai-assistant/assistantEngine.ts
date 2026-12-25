@@ -17,6 +17,7 @@ import {
   collectBlockedGroupSlots,
   collectBlockedSubjectSlots,
   collectBlockedTeacherSlots,
+  collectBlockedTeacherGroupSlots,
   getNormalizedPairSlots,
   getOpenDayIndices,
 } from '../../lib/scheduleConfig';
@@ -99,6 +100,10 @@ function buildIndexes(ctx: AssistantDataContext) {
     constraints: ctx.constraints,
     pairCount,
   });
+  const blockedTeacherGroupSlots = collectBlockedTeacherGroupSlots({
+    constraints: ctx.constraints,
+    pairCount,
+  });
   const blockedSubjectSlots = collectBlockedSubjectSlots({
     blockedSubjectDays: ctx.blockedSubjectDays,
     blockedSubjectPairs: ctx.blockedSubjectPairs,
@@ -165,6 +170,7 @@ function buildIndexes(ctx: AssistantDataContext) {
       pairCount,
       closedDays: ctx.closedDays,
       blockedTeacherSlots,
+      blockedTeacherGroupSlots,
       blockedSubjectSlots,
       blockedGroupSlots,
       preferEarlyDays: ctx.preferEarlyDays,

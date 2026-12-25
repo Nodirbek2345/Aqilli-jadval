@@ -29,6 +29,7 @@ import {
   collectBlockedSubjectSlots,
   collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
+  collectBlockedTeacherGroupSlots,
   getNormalizedPairSlots,
   getSlotLabels,
 } from '../../lib/scheduleConfig';
@@ -465,6 +466,10 @@ export function TimetableEditorPage() {
         constraints,
         pairCount,
       }),
+      blockedTeacherGroupSlots: collectBlockedTeacherGroupSlots({
+        constraints,
+        pairCount,
+      }),
       blockedSubjectSlots: collectBlockedSubjectSlots({
         blockedSubjectDays,
         blockedSubjectPairs,
@@ -480,6 +485,10 @@ export function TimetableEditorPage() {
   const blockedTeacherSet = useMemo(
     () => new Set(scheduleOpts.blockedTeacherSlots.map((b) => `${b.id}|${b.day}|${b.slot}`)),
     [scheduleOpts.blockedTeacherSlots]
+  );
+  const blockedTeacherGroupSet = useMemo(
+    () => new Set(scheduleOpts.blockedTeacherGroupSlots.map((b) => `${b.teacherId}|${b.groupId}|${b.day}|${b.slot}`)),
+    [scheduleOpts.blockedTeacherGroupSlots]
   );
   const groupClosedSet = useMemo(
     () => new Set(scheduleOpts.blockedGroupSlots.map((b) => `${b.id}|${b.day}|${b.slot}`)),
@@ -624,6 +633,8 @@ export function TimetableEditorPage() {
       for (const tid of lesson.teacherIds || []) {
         if (blockedTeacherSet.has(`${tid}|${day}|${slot}`)) {
           w.push(`${teacherMap.get(tid)?.name || "O'qituvchi"} ${SCHEDULE_DAYS[day]}, ${slot + 1}-parada yopilgan`);
+        } else if (blockedTeacherGroupSet.has(`${tid}|${lesson.groupId}|${day}|${slot}`)) {
+          w.push(`${teacherMap.get(tid)?.name || "O'qituvchi"} bu guruh uchun ${SCHEDULE_DAYS[day]}, ${slot + 1}-parada yopilgan`);
         }
       }
 
@@ -665,7 +676,7 @@ export function TimetableEditorPage() {
       }
       return w;
     },
-    [lessonMap, subjectMap, teacherMap, slotEntriesMap, closedDaySet, groupClosedSet, blockedSubjectSet, blockedTeacherSet]
+    [lessonMap, subjectMap, teacherMap, slotEntriesMap, closedDaySet, groupClosedSet, blockedSubjectSet, blockedTeacherSet, blockedTeacherGroupSet]
   );
 
   // Drag & Drop

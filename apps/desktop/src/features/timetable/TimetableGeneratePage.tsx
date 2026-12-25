@@ -32,6 +32,7 @@ import {
   collectBlockedSubjectSlots,
   collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
+  collectBlockedTeacherGroupSlots,
   getNormalizedPairSlots,
   getOpenDayIndices,
   getPairSlotsSummary,
@@ -395,6 +396,10 @@ export function TimetableGeneratePage() {
           blockedTeacherSlots: collectBlockedTeacherSlots({
             blockedTeacherDays,
             blockedTeacherPairs,
+            constraints,
+            pairCount,
+          }),
+          blockedTeacherGroupSlots: collectBlockedTeacherGroupSlots({
             constraints,
             pairCount,
           }),

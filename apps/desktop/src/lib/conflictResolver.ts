@@ -7,7 +7,7 @@ import type {
   Teacher,
   TimetableEntry,
 } from '../stores/useDataStore';
-import { DEFAULT_PAIRS_PER_DAY, type BlockedEntitySlot } from './scheduleConfig';
+import { DEFAULT_PAIRS_PER_DAY, type BlockedEntitySlot, type BlockedTeacherGroupSlot } from './scheduleConfig';
 
 export const SCHEDULE_DAYS = [
   'Dushanba',
@@ -24,6 +24,7 @@ export interface ScheduleRuleOptions {
   pairCount?: number;
   closedDays?: number[];
   blockedTeacherSlots?: BlockedEntitySlot[];
+  blockedTeacherGroupSlots?: BlockedTeacherGroupSlot[];
   blockedSubjectSlots?: BlockedEntitySlot[];
   blockedGroupSlots?: BlockedEntitySlot[];
   preferEarlyDays?: boolean;
@@ -205,6 +206,9 @@ export function analyzeTimetableConflicts(
   const blockedTeacherSet = new Set(
     (options.blockedTeacherSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
   );
+  const blockedTeacherGroupSet = new Set(
+    (options.blockedTeacherGroupSlots || []).map((b) => `${b.teacherId}|${b.groupId}|${b.day}|${b.slot}`)
+  );
   const blockedSubjectSet = new Set(
     (options.blockedSubjectSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
   );
@@ -263,7 +267,7 @@ export function analyzeTimetableConflicts(
       });
     }
 
-    // Blocked teacher check
+    // Blocked teacher check (global or group-specific)
     for (const tid of lesson.teacherIds) {
       if (blockedTeacherSet.has(`${tid}|${e.day}|${e.slot}`)) {
         const tName = teacherNameMap.get(tid) || "O'qituvchi";
@@ -274,6 +278,22 @@ export function analyzeTimetableConflicts(
           id: `tblock-${e.id}-${tid}`,
           kind: 'teacher_unavailable',
           type: "Yopilgan o'qituvchi vaqtiga qo‘yilgan dars",
+          description: msg,
+          day: e.day,
+          slot: e.slot,
+          entryIds: [e.id],
+          groupId: lesson.groupId,
+        });
+      } else if (blockedTeacherGroupSet.has(`${tid}|${lesson.groupId}|${e.day}|${e.slot}`)) {
+        const tName = teacherNameMap.get(tid) || "O'qituvchi";
+        const gName = groupMap.get(lesson.groupId)?.name || 'Guruh';
+        const dayName = SCHEDULE_DAYS[e.day] || `Kun ${e.day + 1}`;
+        const msg = `${tName} ${gName} guruhi uchun ${dayName}, ${e.slot + 1}-parada yopilgan`;
+        pushCellConflict(cellConflicts, e.id, msg);
+        criticalConflicts.push({
+          id: `tgblock-${e.id}-${tid}`,
+          kind: 'teacher_unavailable',
+          type: "Yopilgan o'qituvchi (guruh bo'yicha) vaqti",
           description: msg,
           day: e.day,
           slot: e.slot,
@@ -560,12 +580,21 @@ function hasHardConflictAt(
   blockedTeacherSet: Set<string> = new Set(),
   blockedSubjectSet: Set<string> = new Set(),
   blockedGroupSet: Set<string> = new Set(),
-  teacherNameMap?: Map<string, string>
+  teacherNameMap?: Map<string, string>,
+  blockedTeacherGroupSet: Set<string> = new Set()
 ): boolean {
   if (blockedGroupSet.has(`${lesson.groupId}|${day}|${slot}`)) return true;
   if (closedDaySet.has(day)) return true;
   if (blockedSubjectSet.has(`${lesson.subjectId}|${day}|${slot}`)) return true;
-  if (lesson.teacherIds.some((tid) => blockedTeacherSet.has(`${tid}|${day}|${slot}`))) return true;
+  if (
+    lesson.teacherIds.some(
+      (tid) =>
+        blockedTeacherSet.has(`${tid}|${day}|${slot}`) ||
+        blockedTeacherGroupSet.has(`${tid}|${lesson.groupId}|${day}|${slot}`)
+    )
+  ) {
+    return true;
+  }
 
   const lessonPersons = new Set<string>();
   if (teacherNameMap) {
@@ -658,6 +687,9 @@ export function findBestPlacement(
   const blockedTeacherSet = new Set(
     (options.blockedTeacherSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
   );
+  const blockedTeacherGroupSet = new Set(
+    (options.blockedTeacherGroupSlots || []).map((b) => `${b.teacherId}|${b.groupId}|${b.day}|${b.slot}`)
+  );
   const blockedSubjectSet = new Set(
     (options.blockedSubjectSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
   );
@@ -716,7 +748,8 @@ export function findBestPlacement(
               blockedTeacherSet,
               blockedSubjectSet,
               blockedGroupSet,
-              teacherNameMap
+              teacherNameMap,
+              blockedTeacherGroupSet
             )
           ) {
             const soft = softPenaltyAt(lesson, day, slot, entry.id, timetable, lessonMap, allowedConsecutive);
@@ -750,7 +783,8 @@ export function findBestPlacement(
             blockedTeacherSet,
             blockedSubjectSet,
             blockedGroupSet,
-            teacherNameMap
+            teacherNameMap,
+            blockedTeacherGroupSet
           )
         ) {
           pickedRoom = roomId;
@@ -824,6 +858,9 @@ export function autoResolveConflicts(
   const closedDaySet = new Set(options.closedDays || []);
   const blockedTeacherSet = new Set(
     (options.blockedTeacherSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+  );
+  const blockedTeacherGroupSet = new Set(
+    (options.blockedTeacherGroupSlots || []).map((b) => `${b.teacherId}|${b.groupId}|${b.day}|${b.slot}`)
   );
   const blockedSubjectSet = new Set(
     (options.blockedSubjectSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
@@ -928,7 +965,8 @@ export function autoResolveConflicts(
           blockedTeacherSet,
           blockedSubjectSet,
           blockedGroupSet,
-          teacherNameMap
+          teacherNameMap,
+          blockedTeacherGroupSet
         );
         const conflictB = hasHardConflictAt(
           lessonB,
@@ -945,7 +983,8 @@ export function autoResolveConflicts(
           blockedTeacherSet,
           blockedSubjectSet,
           blockedGroupSet,
-          teacherNameMap
+          teacherNameMap,
+          blockedTeacherGroupSet
         );
 
         if (!conflictA && !conflictB) {

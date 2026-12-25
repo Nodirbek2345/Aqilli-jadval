@@ -12,8 +12,10 @@ import {
   collectBlockedSubjectSlots,
   collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
+  collectBlockedTeacherGroupSlots,
   getNormalizedPairSlots,
   type BlockedEntitySlot,
+  type BlockedTeacherGroupSlot,
 } from './scheduleConfig';
 
 export interface LiveScheduleSnapshot {
@@ -58,6 +60,7 @@ export interface LiveScheduleSnapshot {
   slotTimes: PairSlotConfig[];
   closedDays: number[];
   blockedTeacherSlots: BlockedEntitySlot[];
+  blockedTeacherGroupSlots: BlockedTeacherGroupSlot[];
   blockedSubjectSlots: BlockedEntitySlot[];
   blockedGroupSlots: BlockedEntitySlot[];
   preferEarlyDays: boolean;
@@ -129,6 +132,10 @@ export function buildScheduleSnapshot(data: {
     blockedTeacherSlots: collectBlockedTeacherSlots({
       blockedTeacherDays: data.blockedTeacherDays,
       blockedTeacherPairs: data.blockedTeacherPairs,
+      constraints: data.constraints,
+      pairCount,
+    }),
+    blockedTeacherGroupSlots: collectBlockedTeacherGroupSlots({
       constraints: data.constraints,
       pairCount,
     }),

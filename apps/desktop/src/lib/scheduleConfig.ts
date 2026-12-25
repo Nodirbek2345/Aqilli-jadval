@@ -157,7 +157,30 @@ export interface BlockedEntitySlot {
   slot: number;
 }
 
-/** Merge visual blockedTeacherDays + blockedTeacherPairs + legacy text teacher_unavailable constraints. */
+export interface BlockedTeacherGroupSlot {
+  teacherId: string;
+  groupId: string;
+  day: number;
+  slot: number;
+}
+
+export function parseStrCsv(value?: string): string[] {
+  if (!value) return [];
+  return value
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+export function parseIntCsv(value?: string): number[] {
+  if (!value) return [];
+  return value
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isInteger(n));
+}
+
+/** Merge visual blockedTeacherDays + blockedTeacherPairs + GLOBAL teacher_unavailable constraints (skips per-group rules). */
 export function collectBlockedTeacherSlots(params: {
   blockedTeacherDays?: Record<string, number[]>;
   blockedTeacherPairs?: Record<string, string[]>;
@@ -200,9 +223,49 @@ export function collectBlockedTeacherSlots(params: {
 
   for (const c of constraints) {
     if (!c.isActive || c.type !== 'teacher_unavailable' || !c.params?.teacherId) continue;
-    const days = parseDayIndicesFromText(c.params.value || '');
+    // Skip per-group teacher rules so they NEVER leak into other groups!
+    if (parseStrCsv(c.params.groupIds).length > 0) continue;
+    const explicitDays = parseIntCsv(c.params.days);
+    const days = explicitDays.length > 0 ? explicitDays : parseDayIndicesFromText(c.params.value || '');
+    const explicitSlots = parseIntCsv(c.params.slots);
+    const slots = explicitSlots.length > 0 ? explicitSlots : Array.from({ length: pairCount }, (_, i) => i);
     for (const d of days) {
-      for (let s = 0; s < pairCount; s++) push(c.params.teacherId, d, s);
+      for (const s of slots) push(c.params.teacherId, d, s);
+    }
+  }
+
+  return result;
+}
+
+/** Collect teacher day/para blocks that apply ONLY to specific groups (e.g. Rustamov R closed Mon/Tue for 1-26 only). */
+export function collectBlockedTeacherGroupSlots(params: {
+  constraints?: Constraint[];
+  pairCount?: number;
+}): BlockedTeacherGroupSlot[] {
+  const { constraints = [], pairCount = DEFAULT_PAIRS_PER_DAY } = params;
+  const seen = new Set<string>();
+  const result: BlockedTeacherGroupSlot[] = [];
+
+  for (const c of constraints) {
+    if (!c.isActive || c.type !== 'teacher_unavailable' || !c.params?.teacherId) continue;
+    const groupIds = parseStrCsv(c.params.groupIds);
+    if (groupIds.length === 0) continue;
+    const explicitDays = parseIntCsv(c.params.days);
+    const days = explicitDays.length > 0 ? explicitDays : parseDayIndicesFromText(c.params.value || '');
+    const explicitSlots = parseIntCsv(c.params.slots);
+    const slots = explicitSlots.length > 0 ? explicitSlots : Array.from({ length: pairCount }, (_, i) => i);
+    for (const gid of groupIds) {
+      for (const d of days) {
+        if (d < 0 || d > 5) continue;
+        for (const s of slots) {
+          if (s < 0 || s >= pairCount) continue;
+          const k = `${c.params.teacherId}|${gid}|${d}|${s}`;
+          if (!seen.has(k)) {
+            seen.add(k);
+            result.push({ teacherId: c.params.teacherId, groupId: gid, day: d, slot: s });
+          }
+        }
+      }
     }
   }
 

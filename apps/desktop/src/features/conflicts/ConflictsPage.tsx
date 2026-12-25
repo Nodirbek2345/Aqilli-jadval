@@ -23,6 +23,7 @@ import {
   collectBlockedSubjectSlots,
   collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
+  collectBlockedTeacherGroupSlots,
   getNormalizedPairSlots,
 } from '../../lib/scheduleConfig';
 
@@ -79,6 +80,10 @@ export function ConflictsPage() {
       blockedTeacherSlots: collectBlockedTeacherSlots({
         blockedTeacherDays,
         blockedTeacherPairs,
+        constraints,
+        pairCount,
+      }),
+      blockedTeacherGroupSlots: collectBlockedTeacherGroupSlots({
         constraints,
         pairCount,
       }),

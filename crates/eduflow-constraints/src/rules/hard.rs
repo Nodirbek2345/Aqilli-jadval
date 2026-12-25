@@ -465,6 +465,62 @@ impl ConstraintRule for SpecialRoomRequirementRule {
     }
 }
 
+pub struct TeacherGroupAvailabilityRule {
+    pub lessons: HashMap<Uuid, Lesson>,
+    pub time_slots: HashMap<Uuid, TimeSlot>,
+    /// Key: (teacher_id, group_id) -> list of blocked (day, slot_id)
+    pub unavailable_slots: HashMap<(Uuid, Uuid), Vec<(eduflow_domain::value_objects::day_of_week::DayOfWeek, Uuid)>>,
+}
+
+impl ConstraintRule for TeacherGroupAvailabilityRule {
+    fn evaluate(&self, entry: &TimetableEntry, _timetable: &[TimetableEntry], _args: &serde_json::Value) -> EvaluationResult {
+        let entry_lesson = match self.lessons.get(&entry.lesson_id) {
+            Some(l) => l,
+            None => return EvaluationResult::Valid,
+        };
+        let entry_slot = match self.time_slots.get(&entry.slot_id) {
+            Some(s) => s,
+            None => return EvaluationResult::Valid,
+        };
+
+        let entry_start = entry_slot.slot_number;
+        let entry_end = entry_start + entry_lesson.duration_slots;
+
+        for teacher_id in &entry_lesson.teacher_ids {
+            if let Some(unavailables) = self.unavailable_slots.get(&(*teacher_id, entry_lesson.group_id)) {
+                for slot in self.time_slots.values() {
+                    if slot.slot_number >= entry_start
+                        && slot.slot_number < entry_end
+                        && unavailables.iter().any(|(d, s)| d == &entry.day_of_week && s == &slot.id)
+                    {
+                        return EvaluationResult::HardViolation(eduflow_domain::entities::conflict::ConflictContext {
+                            rule_id: "teacher_group_availability".into(),
+                            description: format!("Teacher {} is unavailable for group {} at this time.", teacher_id, entry_lesson.group_id),
+                            lesson_ids: vec![entry.lesson_id],
+                            teacher_ids: vec![*teacher_id],
+                            group_id: Some(entry_lesson.group_id),
+                            room_id: None,
+                            day: Some(entry.day_of_week),
+                            time_interval: None,
+                            candidate_slot_id: Some(entry.slot_id),
+                            conflicting_lesson_ids: vec![],
+                            conflicting_teacher_ids: vec![],
+                            conflicting_group_id: None,
+                            conflicting_room_id: None,
+                            severity: eduflow_domain::entities::conflict::Severity::Critical,
+                            penalty: None,
+                            rejection_reason: Some("Teacher unavailable for group".into()),
+                            affected_resource: Some(eduflow_domain::entities::conflict::ResourceType::Teacher),
+                            suggested_action: Some("Choose an open day/pair for this teacher and group.".into()),
+                        });
+                    }
+                }
+            }
+        }
+        EvaluationResult::Valid
+    }
+}
+
 pub struct SubjectAvailabilityRule {
     pub lessons: HashMap<Uuid, Lesson>,
     pub time_slots: HashMap<Uuid, TimeSlot>,
@@ -639,5 +695,56 @@ mod tests {
 
         let result = rule.evaluate(&entry, &[], &serde_json::Value::Null);
         assert!(matches!(result, EvaluationResult::HardViolation { .. }));
+    }
+
+    #[test]
+    fn test_teacher_group_availability_only_blocks_target_group() {
+        let t1 = Uuid::new_v4();
+        let l_g1 = Uuid::new_v4();
+        let l_g2 = Uuid::new_v4();
+
+        let lesson_g1 = mock_lesson(l_g1, vec![t1]);
+        let g1 = lesson_g1.group_id;
+        let lesson_g2 = mock_lesson(l_g2, vec![t1]);
+
+        let mut lessons = HashMap::new();
+        lessons.insert(l_g1, lesson_g1);
+        lessons.insert(l_g2, lesson_g2);
+
+        let mut unavailable_slots = HashMap::new();
+        unavailable_slots.insert((t1, g1), vec![(DayOfWeek::Monday, Uuid::nil())]);
+
+        let rule = TeacherGroupAvailabilityRule {
+            lessons,
+            time_slots: mock_time_slots(),
+            unavailable_slots,
+        };
+
+        let entry_g1 = TimetableEntry {
+            id: Uuid::new_v4(),
+            timetable_id: Uuid::new_v4(),
+            lesson_id: l_g1,
+            room_id: Uuid::new_v4(),
+            day_of_week: DayOfWeek::Monday,
+            slot_id: Uuid::nil(),
+            is_locked: false,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+        let entry_g2 = TimetableEntry {
+            id: Uuid::new_v4(),
+            timetable_id: Uuid::new_v4(),
+            lesson_id: l_g2,
+            room_id: Uuid::new_v4(),
+            day_of_week: DayOfWeek::Monday,
+            slot_id: Uuid::nil(),
+            is_locked: false,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+
+        // Group 1 MUST be blocked, while Group 2 stays completely valid!
+        assert!(matches!(rule.evaluate(&entry_g1, &[], &serde_json::Value::Null), EvaluationResult::HardViolation { .. }));
+        assert!(matches!(rule.evaluate(&entry_g2, &[], &serde_json::Value::Null), EvaluationResult::Valid));
     }
 }

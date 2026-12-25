@@ -8,6 +8,9 @@ import {
   SCHEDULE_DAY_SHORT,
   countOpenSlotsForEntity,
   getNormalizedPairSlots,
+  parseDayIndicesFromText,
+  parseIntCsv,
+  parseStrCsv,
 } from '../../lib/scheduleConfig';
 
 function GlobalClosedDaysBar({
@@ -57,6 +60,7 @@ function GlobalClosedDaysBar({
 export function TeacherConstraintsPage() {
   const {
     teachers,
+    groups,
     lessons,
     constraints,
     pairSlots,
@@ -72,6 +76,7 @@ export function TeacherConstraintsPage() {
   } = useDataStore(
     useShallow((s) => ({
       teachers: s.teachers,
+      groups: s.groups,
       lessons: s.lessons,
       constraints: s.constraints,
       pairSlots: s.pairSlots,
@@ -86,86 +91,605 @@ export function TeacherConstraintsPage() {
       deleteConstraint: s.deleteConstraint,
     }))
   );
-  const [isAdding, setIsAdding] = useState(false);
-  const [selectedTeacher, setSelectedTeacher] = useState('');
-  const [constraintType, setConstraintType] = useState('max_hours_per_day');
-  const [paramValue, setParamValue] = useState('');
+
+  // Matrix scope: '' = global (all groups), otherwise specific groupId (e.g. only 1-26)
+  const [matrixGroupId, setMatrixGroupId] = useState<string>('');
+  const [isAdding, setIsAdding] = useState(true);
+  const [selectedTeacherIds, setSelectedTeacherIds] = useState<string[]>([]);
+  const [teacherSearch, setTeacherSearch] = useState('');
+  const [groupScope, setGroupScope] = useState<'all' | 'selected'>('selected');
+  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
+  const [groupSearch, setGroupSearch] = useState('');
+  const [constraintType, setConstraintType] = useState<'teacher_unavailable' | 'max_hours_per_day'>('teacher_unavailable');
+  const [selectedDays, setSelectedDays] = useState<number[]>([]);
+  const [selectedSlots, setSelectedSlots] = useState<number[]>([]); // empty = butun kun
+  const [maxPairsValue, setMaxPairsValue] = useState('3');
+  const [notice, setNotice] = useState('');
 
   const pairCount = getNormalizedPairSlots(pairSlots).length;
+  const groupNameById = useMemo(() => new Map(groups.map((g) => [g.id, g.name])), [groups]);
+  const teacherNameById = useMemo(() => new Map(teachers.map((t) => [t.id, t.name])), [teachers]);
+
   const teacherHours = useMemo(() => {
     const map = new Map<string, number>();
     for (const l of lessons) {
+      if (matrixGroupId && l.groupId !== matrixGroupId) continue;
       for (const tid of l.teacherIds) {
         map.set(tid, (map.get(tid) || 0) + l.weeklyHours);
       }
     }
     return map;
-  }, [lessons]);
+  }, [lessons, matrixGroupId]);
 
-  const teacherConstraints = constraints.filter(c => c.type === 'teacher_unavailable' || c.type === 'max_hours_per_day');
+  const teacherConstraints = useMemo(
+    () => constraints.filter((c) => c.type === 'teacher_unavailable' || c.type === 'max_hours_per_day'),
+    [constraints]
+  );
 
-  const handleAdd = () => {
-    if (!selectedTeacher || !paramValue) return;
-    
-    const teacher = teachers.find(t => t.id === selectedTeacher);
-    const typeLabel = constraintType === 'max_hours_per_day' ? 'Kunlik maksimal dars' : 'Ishlamaydigan kun';
-    
-    addConstraint({
-      name: `${teacher?.name} - ${typeLabel}`,
-      type: constraintType as any,
-      description: `${teacher?.name} uchun ${typeLabel} o'rnatildi: ${paramValue}`,
-      isActive: true,
-      params: {
-        teacherId: selectedTeacher,
-        value: paramValue
+  // Map per-group active teacher_unavailable constraints for the selected matrixGroupId
+  const groupSpecificConstraints = useMemo(() => {
+    if (!matrixGroupId) return new Map<string, { fullDays: Set<number>; pairs: Set<string> }>();
+    const map = new Map<string, { fullDays: Set<number>; pairs: Set<string> }>();
+    for (const c of teacherConstraints) {
+      if (!c.isActive || c.type !== 'teacher_unavailable' || !c.params?.teacherId) continue;
+      const gids = parseStrCsv(c.params.groupIds);
+      if (!gids.includes(matrixGroupId)) continue;
+      const tid = c.params.teacherId;
+      let entry = map.get(tid);
+      if (!entry) {
+        entry = { fullDays: new Set(), pairs: new Set() };
+        map.set(tid, entry);
       }
-    });
-    
-    setIsAdding(false);
-    setSelectedTeacher('');
-    setParamValue('');
+      const explicitDays = parseIntCsv(c.params.days);
+      const days = explicitDays.length > 0 ? explicitDays : parseDayIndicesFromText(c.params.value || '');
+      const slots = parseIntCsv(c.params.slots);
+      if (slots.length === 0) {
+        for (const d of days) entry.fullDays.add(d);
+      } else {
+        for (const d of days) {
+          for (const s of slots) entry.pairs.add(`${d}-${s}`);
+        }
+      }
+    }
+    return map;
+  }, [teacherConstraints, matrixGroupId]);
+
+  const filteredTeachers = useMemo(() => {
+    const q = teacherSearch.trim().toLowerCase();
+    if (!q) return teachers;
+    return teachers.filter((t) => t.name.toLowerCase().includes(q));
+  }, [teachers, teacherSearch]);
+
+  const filteredGroups = useMemo(() => {
+    const q = groupSearch.trim().toLowerCase();
+    if (!q) return groups;
+    return groups.filter((g) => g.name.toLowerCase().includes(q));
+  }, [groups, groupSearch]);
+
+  const toggleInList = (list: string[], id: string, setter: (v: string[]) => void) => {
+    setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   };
 
+  const toggleDayInForm = (d: number) => {
+    setSelectedDays((prev) =>
+      prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort((a, b) => a - b)
+    );
+  };
+
+  const toggleSlotInForm = (s: number) => {
+    setSelectedSlots((prev) =>
+      prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s].sort((a, b) => a - b)
+    );
+  };
+
+  // Toggle a single teacher's day OR para strictly for matrixGroupId (without touching other groups!)
+  const toggleGroupSpecificTeacherBlock = (teacherId: string, dayIdx: number, slotIdx: number | null) => {
+    if (!matrixGroupId) return;
+    const gName = groupNameById.get(matrixGroupId) || 'Guruh';
+    const tName = teacherNameById.get(teacherId) || "O'qituvchi";
+
+    const matching = teacherConstraints.filter((c) => {
+      if (c.type !== 'teacher_unavailable' || c.params?.teacherId !== teacherId) return false;
+      const gids = parseStrCsv(c.params.groupIds);
+      if (gids.length !== 1 || gids[0] !== matrixGroupId) return false;
+      const explicitDays = parseIntCsv(c.params.days);
+      const days = explicitDays.length > 0 ? explicitDays : parseDayIndicesFromText(c.params.value || '');
+      if (days.length !== 1 || days[0] !== dayIdx) return false;
+      const slots = parseIntCsv(c.params.slots);
+      if (slotIdx === null) return slots.length === 0;
+      return slots.length === 1 && slots[0] === slotIdx;
+    });
+
+    if (matching.length > 0) {
+      for (const m of matching) deleteConstraint(m.id);
+      return;
+    }
+
+    const dayLabel = SCHEDULE_DAY_LABELS[dayIdx];
+    const params: Record<string, string> = {
+      teacherId,
+      groupIds: matrixGroupId,
+      days: String(dayIdx),
+      value: dayLabel,
+    };
+    let desc = `${tName}: ${dayLabel} (butun kun) — faqat ${gName}`;
+    if (slotIdx !== null) {
+      params.slots = String(slotIdx);
+      desc = `${tName}: ${dayLabel}, ${slotIdx + 1}-para — faqat ${gName}`;
+    }
+    addConstraint({
+      name: `${tName} — ${dayLabel}${slotIdx !== null ? ` (${slotIdx + 1}p)` : ''} [${gName}]`,
+      type: 'teacher_unavailable',
+      description: desc,
+      isActive: true,
+      params,
+    });
+  };
+
+  // Bulk-close/open a day for ALL teachers (global or ONLY for matrixGroupId)
+  const bulkToggleDayAllTeachers = (dayIdx: number) => {
+    if (teachers.length === 0) return;
+    if (!matrixGroupId) {
+      const allBlocked = teachers.every((t) => (blockedTeacherDays[t.id] || []).includes(dayIdx));
+      for (const t of teachers) {
+        const isBlocked = (blockedTeacherDays[t.id] || []).includes(dayIdx);
+        if (allBlocked && isBlocked) toggleTeacherBlockedDay(t.id, dayIdx);
+        else if (!allBlocked && !isBlocked) toggleTeacherBlockedDay(t.id, dayIdx);
+      }
+      return;
+    }
+    const allBlocked = teachers.every((t) => groupSpecificConstraints.get(t.id)?.fullDays.has(dayIdx));
+    for (const t of teachers) {
+      const isBlocked = Boolean(groupSpecificConstraints.get(t.id)?.fullDays.has(dayIdx));
+      if (allBlocked && isBlocked) toggleGroupSpecificTeacherBlock(t.id, dayIdx, null);
+      else if (!allBlocked && !isBlocked) toggleGroupSpecificTeacherBlock(t.id, dayIdx, null);
+    }
+  };
+
+  const canSave =
+    selectedTeacherIds.length > 0 &&
+    (groupScope === 'all' || selectedGroupIds.length > 0) &&
+    (constraintType === 'max_hours_per_day' ? Number(maxPairsValue) > 0 : selectedDays.length > 0);
+
+  const handleAdd = () => {
+    if (!canSave) return;
+    const targetGroups = groupScope === 'selected' ? selectedGroupIds : [];
+    const targetGroupNames = targetGroups.map((id) => groupNameById.get(id) || id).join(', ');
+    const scopeSuffix = targetGroups.length > 0 ? ` — faqat ${targetGroupNames}` : ' — barcha guruhlar';
+    const existingKeys = new Set(
+      teacherConstraints.map((c) => `${c.type}|${c.params?.teacherId}|${c.params?.groupIds || ''}|${c.params?.days || ''}|${c.params?.slots || ''}|${c.params?.value || ''}`)
+    );
+
+    let added = 0;
+    let skipped = 0;
+    for (const tid of selectedTeacherIds) {
+      const tName = teacherNameById.get(tid) || "O'qituvchi";
+      if (constraintType === 'teacher_unavailable') {
+        const daysLabel = selectedDays.map((d) => SCHEDULE_DAY_LABELS[d]).join(', ');
+        const slotsLabel = selectedSlots.length > 0 ? `${selectedSlots.map((s) => `${s + 1}p`).join(', ')}` : 'butun kun';
+        const params: Record<string, string> = {
+          teacherId: tid,
+          days: selectedDays.join(','),
+          value: daysLabel,
+        };
+        if (targetGroups.length > 0) params.groupIds = targetGroups.join(',');
+        if (selectedSlots.length > 0) params.slots = selectedSlots.join(',');
+
+        const dupKey = `teacher_unavailable|${tid}|${params.groupIds || ''}|${params.days}|${params.slots || ''}|${params.value}`;
+        if (existingKeys.has(dupKey)) {
+          skipped++;
+          continue;
+        }
+        addConstraint({
+          name: `${tName} — ${daysLabel}${selectedSlots.length > 0 ? ` (${slotsLabel})` : ''}${targetGroups.length > 0 ? ` [${targetGroupNames}]` : ''}`,
+          type: 'teacher_unavailable',
+          description: `${tName}: ${daysLabel} (${slotsLabel})${scopeSuffix}`,
+          isActive: true,
+          params,
+        });
+        added++;
+      } else {
+        const params: Record<string, string> = {
+          teacherId: tid,
+          value: String(maxPairsValue),
+        };
+        if (targetGroups.length > 0) params.groupIds = targetGroups.join(',');
+        const dupKey = `max_hours_per_day|${tid}|${params.groupIds || ''}|||${params.value}`;
+        if (existingKeys.has(dupKey)) {
+          skipped++;
+          continue;
+        }
+        addConstraint({
+          name: `${tName} — Kunlik max ${maxPairsValue} para${targetGroups.length > 0 ? ` [${targetGroupNames}]` : ''}`,
+          type: 'max_hours_per_day',
+          description: `${tName}: kuniga max ${maxPairsValue} para${scopeSuffix}`,
+          isActive: true,
+          params,
+        });
+        added++;
+      }
+    }
+
+    setNotice(
+      added > 0
+        ? `${added} ta qoida qo'shildi${skipped > 0 ? ` (${skipped} tasi allaqachon mavjud edi)` : ''}!`
+        : 'Tanlangan qoida allaqachon mavjud.'
+    );
+    setTimeout(() => setNotice(''), 4000);
+    setSelectedDays([]);
+    setSelectedSlots([]);
+  };
+
+  const selectedGroupLabelList =
+    groupScope === 'selected'
+      ? selectedGroupIds.map((id) => groupNameById.get(id) || id)
+      : [];
+  const otherGroupsCount =
+    groupScope === 'selected' ? Math.max(0, groups.length - selectedGroupIds.length) : 0;
+
   return (
-    <div className="h-full flex flex-col p-6 animate-in fade-in zoom-in duration-500">
-      <div className="flex items-center justify-between mb-6">
+    <div className="h-full flex flex-col p-4 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
             <UserCog className="w-6 h-6 text-brand-500" />
-            O'qituvchi Qoidalari
+            O&apos;qituvchi Qoidalari
           </h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            O'qituvchilar uchun maxsus shartlar va cheklovlar
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            O&apos;qituvchilarni barchasini yoki alohida tanlang, hafta kunlari va aynan qaysi guruh(lar)ga ta&apos;sir qilishini boshqaring
           </p>
         </div>
-        <button 
-          onClick={() => setIsAdding(!isAdding)}
+        <button
+          type="button"
+          onClick={() => setIsAdding((v) => !v)}
           className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white font-medium rounded-lg transition-colors text-sm flex items-center gap-2 shadow-sm shadow-brand-500/20"
         >
           <Plus className="w-4 h-4" />
-          Yangi qoida
+          {isAdding ? 'Panelni yashirish' : 'Yangi qoida'}
         </button>
       </div>
 
       <GlobalClosedDaysBar closedDays={closedDays} onToggle={toggleClosedDay} />
 
-      {/* Teacher × Day / Para Lock Matrix */}
+      {/* Smart Bulk & Per-Group Rule Builder */}
+      {isAdding && (
+        <div className="mb-6 p-5 bg-card border rounded-2xl shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                O&apos;qituvchi va guruh bo&apos;yicha kun/para yopish
+              </h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Masalan: <strong>Rustamov R</strong> → faqat <strong>1-26</strong> guruhga → <strong>Dushanba, Seshanba</strong> yopiq (qolgan guruhlarga ta&apos;sir qilmaydi).
+              </p>
+            </div>
+            {notice && (
+              <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-200 border border-emerald-400/40">
+                {notice}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* 1. Teachers multi-select */}
+            <div className="space-y-2 rounded-xl border border-border/60 bg-white/30 dark:bg-white/5 p-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                  1. O&apos;qituvchilar ({selectedTeacherIds.length}/{teachers.length})
+                </span>
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTeacherIds(teachers.map((t) => t.id))}
+                    className="font-semibold text-brand-600 dark:text-blue-300 hover:underline"
+                  >
+                    Barchasini tanlash
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTeacherIds([])}
+                    className="font-semibold text-slate-500 hover:underline"
+                  >
+                    Bekor
+                  </button>
+                </div>
+              </div>
+              <input
+                type="text"
+                value={teacherSearch}
+                onChange={(e) => setTeacherSearch(e.target.value)}
+                placeholder="O'qituvchi qidirish..."
+                className="w-full px-2.5 py-1.5 rounded-lg border text-xs"
+              />
+              <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+                {filteredTeachers.map((t) => {
+                  const checked = selectedTeacherIds.includes(t.id);
+                  return (
+                    <label
+                      key={t.id}
+                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                        checked ? 'bg-brand-500/15 border border-brand-400/40 font-semibold' : 'hover:bg-muted/50 border border-transparent'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleInList(selectedTeacherIds, t.id, setSelectedTeacherIds)}
+                        className="rounded border-slate-300 text-brand-600"
+                      />
+                      <span>{t.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 2. Target Groups selector */}
+            <div className="space-y-2 rounded-xl border border-border/60 bg-white/30 dark:bg-white/5 p-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                  2. Qaysi guruh(lar)ga ta&apos;sir qiladi
+                </span>
+                <div className="inline-flex rounded-lg border border-border/70 overflow-hidden text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setGroupScope('selected')}
+                    className={`px-2.5 py-1 font-bold ${
+                      groupScope === 'selected' ? 'bg-brand-600 text-white' : 'bg-card hover:bg-muted'
+                    }`}
+                  >
+                    Alohida ({selectedGroupIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGroupScope('all')}
+                    className={`px-2.5 py-1 font-bold border-l border-border/60 ${
+                      groupScope === 'all' ? 'bg-slate-800 text-white dark:bg-white dark:text-slate-900' : 'bg-card hover:bg-muted'
+                    }`}
+                  >
+                    Barcha ({groups.length})
+                  </button>
+                </div>
+              </div>
+
+              {groupScope === 'all' ? (
+                <div className="h-44 flex items-center justify-center text-center text-xs text-muted-foreground rounded-lg border border-dashed border-border/70 p-4">
+                  Tanlangan o&apos;qituvchi(lar) barcha <strong>{groups.length}</strong> ta guruh uchun yopiladi.
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={groupSearch}
+                      onChange={(e) => setGroupSearch(e.target.value)}
+                      placeholder="Guruh qidirish... (masalan: 1-26)"
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setSelectedGroupIds(groups.map((g) => g.id))}
+                      className="text-xs font-semibold text-brand-600 dark:text-blue-300 hover:underline whitespace-nowrap"
+                    >
+                      Barchasi
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedGroupIds([])}
+                      className="text-xs font-semibold text-slate-500 hover:underline whitespace-nowrap"
+                    >
+                      Tozalash
+                    </button>
+                  </div>
+                  <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                    {filteredGroups.map((g) => {
+                      const checked = selectedGroupIds.includes(g.id);
+                      return (
+                        <label
+                          key={g.id}
+                          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                            checked ? 'bg-sky-500/15 border border-sky-400/50 font-semibold' : 'hover:bg-muted/50 border border-transparent'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleInList(selectedGroupIds, g.id, setSelectedGroupIds)}
+                            className="rounded border-slate-300 text-sky-600"
+                          />
+                          <span>{g.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* 3. Automatic Weekday & Para Picker */}
+          <div className="rounded-xl border border-border/60 bg-white/30 dark:bg-white/5 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100">3. Qoida turi:</span>
+                <select
+                  value={constraintType}
+                  onChange={(e) => setConstraintType(e.target.value as 'teacher_unavailable' | 'max_hours_per_day')}
+                  className="bg-background border border-input rounded-lg px-2.5 py-1 text-xs font-semibold"
+                >
+                  <option value="teacher_unavailable">Ishlamaydigan kunlar / paralar (yopish)</option>
+                  <option value="max_hours_per_day">Kunlik maksimal para</option>
+                </select>
+              </div>
+              {constraintType === 'teacher_unavailable' && (
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDays([0, 1, 2, 3, 4, 5].filter((d) => !closedDays.includes(d)))}
+                    className="font-semibold text-brand-600 dark:text-blue-300 hover:underline"
+                  >
+                    Hamma kunlar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setSelectedDays([]); setSelectedSlots([]); }}
+                    className="font-semibold text-slate-500 hover:underline"
+                  >
+                    Tozalash
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {constraintType === 'teacher_unavailable' ? (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                  {SCHEDULE_DAY_LABELS.map((label, dIdx) => {
+                    const isGlobalClosed = closedDays.includes(dIdx);
+                    const active = selectedDays.includes(dIdx);
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        disabled={isGlobalClosed}
+                        onClick={() => toggleDayInForm(dIdx)}
+                        className={`px-3 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                          isGlobalClosed
+                            ? 'opacity-40 cursor-not-allowed border-dashed border-slate-400'
+                            : active
+                              ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                              : 'bg-card hover:border-rose-400 text-slate-700 dark:text-slate-200 border-border'
+                        }`}
+                      >
+                        {label}
+                        {isGlobalClosed && <span className="block text-[9px] font-medium">Global yopiq</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <span className="text-[11px] font-semibold text-muted-foreground">Paralar (ixtiyoriy):</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSlots([])}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                      selectedSlots.length === 0
+                        ? 'bg-rose-600 text-white border-rose-600'
+                        : 'bg-card border-border text-muted-foreground hover:bg-muted'
+                    }`}
+                  >
+                    Butun kun
+                  </button>
+                  {Array.from({ length: pairCount }).map((_, sIdx) => {
+                    const active = selectedSlots.includes(sIdx);
+                    return (
+                      <button
+                        key={sIdx}
+                        type="button"
+                        onClick={() => toggleSlotInForm(sIdx)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                          active
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'bg-card border-border text-slate-700 dark:text-slate-200 hover:border-rose-400'
+                        }`}
+                      >
+                        {sIdx + 1}-para
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium text-muted-foreground">Kunlik max para soni:</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={pairCount}
+                  value={maxPairsValue}
+                  onChange={(e) => setMaxPairsValue(e.target.value)}
+                  className="w-24 bg-background border border-input rounded-lg px-3 py-1.5 text-sm font-bold"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Live Summary & Save */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="text-xs text-slate-700 dark:text-slate-200">
+              {selectedTeacherIds.length === 0 ? (
+                <span className="text-muted-foreground">Avval kamida 1 ta o&apos;qituvchini tanlang.</span>
+              ) : groupScope === 'selected' && selectedGroupIds.length === 0 ? (
+                <span className="text-amber-700 dark:text-amber-300 font-medium">Kamida 1 ta guruhni tanlang yoki &laquo;Barcha&raquo; ni bosing.</span>
+              ) : constraintType === 'teacher_unavailable' && selectedDays.length === 0 ? (
+                <span className="text-amber-700 dark:text-amber-300 font-medium">Yopiladigan hafta kun(lar)ini tanlang.</span>
+              ) : (
+                <span>
+                  <strong>{selectedTeacherIds.length}</strong> ta o&apos;qituvchi →{' '}
+                  <strong>
+                    {groupScope === 'all'
+                      ? `barcha ${groups.length} ta guruhga`
+                      : `faqat ${selectedGroupLabelList.slice(0, 4).join(', ')}${selectedGroupLabelList.length > 4 ? ` va yana ${selectedGroupLabelList.length - 4} ta` : ''}`}
+                  </strong>{' '}
+                  ·{' '}
+                  {constraintType === 'teacher_unavailable' ? (
+                    <>
+                      <strong>{selectedDays.map((d) => SCHEDULE_DAY_SHORT[d]).join(', ')}</strong>{' '}
+                      ({selectedSlots.length > 0 ? selectedSlots.map((s) => `${s + 1}p`).join(', ') : 'butun kun'}) yopiladi
+                      {otherGroupsCount > 0 && (
+                        <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
+                          {' '}· qolgan {otherGroupsCount} ta guruhga ta&apos;sir qilmaydi!
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <>kuniga max <strong>{maxPairsValue}</strong> para</>
+                  )}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={handleAdd}
+              disabled={!canSave}
+              className="px-6 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl transition-colors text-sm disabled:opacity-50 shadow-sm shrink-0"
+            >
+              Saqlash
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Teacher × Day / Para Lock Matrix (supports GLOBAL or single-group scope!) */}
       {teachers.length > 0 && (
         <div className="mb-6 bg-card border rounded-xl shadow-sm overflow-hidden">
-          <div className="px-5 py-3.5 border-b bg-muted/40 flex flex-wrap items-center justify-between gap-2">
+          <div className="px-5 py-3.5 border-b bg-muted/40 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Lock className="w-4 h-4 text-brand-500" />
                 O&apos;qituvchi kunlari va paralarini yopish jadvali
               </h3>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Kun nomini bossangiz butun kun yopiladi; 1..{pairCount} para tugmasini bossangiz faqat shu para yopiladi.
+                {matrixGroupId
+                  ? `Faqat «${groupNameById.get(matrixGroupId) || 'Guruh'}» uchun yopish rejimi — qolgan guruhlarga ta'sir qilmaydi!`
+                  : `Umumiy rejim: barcha guruhlarga ta'sir qiladi. Bitta guruh uchun o'ngdan guruhni tanlang.`}
               </p>
             </div>
-            <div className="flex items-center gap-3 text-[11px] font-medium text-muted-foreground">
-              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-emerald-500/80 inline-block" /> Ochiq</span>
-              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-rose-500/80 inline-block" /> Yopiq</span>
-              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-slate-300 dark:bg-slate-600 inline-block" /> Global yopiq kun</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="text-xs font-semibold text-muted-foreground">Ta&apos;sir doirasi:</label>
+              <select
+                value={matrixGroupId}
+                onChange={(e) => setMatrixGroupId(e.target.value)}
+                className="bg-background border border-input rounded-lg px-2.5 py-1.5 text-xs font-bold min-w-[200px]"
+              >
+                <option value="">Umumiy (barcha guruhlar)</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    Faqat: {g.name}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
           <div className="overflow-x-auto">
@@ -173,12 +697,24 @@ export function TeacherConstraintsPage() {
               <thead>
                 <tr className="bg-muted/30">
                   <th className="text-left px-4 py-2.5 font-semibold border-b border-r min-w-[180px]">O&apos;qituvchi</th>
-                  <th className="text-center px-2 py-2.5 font-semibold border-b border-r w-28">Ochiq / Yuklama</th>
+                  <th className="text-center px-2 py-2.5 font-semibold border-b border-r w-28">
+                    {matrixGroupId ? 'Shu guruh' : 'Ochiq / Yuklama'}
+                  </th>
                   {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
                     const globalClosed = closedDays.includes(dIdx);
                     return (
-                      <th key={day} className={`text-center px-2 py-2 font-semibold border-b border-r ${globalClosed ? 'bg-slate-100 dark:bg-slate-800/80 text-slate-400 line-through' : ''}`}>
-                        {day}
+                      <th key={day} className={`text-center px-2 py-1.5 font-semibold border-b border-r ${globalClosed ? 'bg-slate-100 dark:bg-slate-800/80 text-slate-400 line-through' : ''}`}>
+                        <div>{day}</div>
+                        {!globalClosed && (
+                          <button
+                            type="button"
+                            onClick={() => bulkToggleDayAllTeachers(dIdx)}
+                            title={`${day} — barcha o'qituvchilar uchun yopish/ochish`}
+                            className="mt-0.5 text-[9px] font-bold text-brand-600 dark:text-blue-300 hover:underline"
+                          >
+                            Barchasini yop/och
+                          </button>
+                        )}
                       </th>
                     );
                   })}
@@ -194,20 +730,23 @@ export function TeacherConstraintsPage() {
                     closedDays,
                     pairCount,
                   });
-                  const overloaded = load > openCount;
+                  const overloaded = !matrixGroupId && load > openCount;
                   const dayBlocks = new Set(blockedTeacherDays[t.id] || []);
                   const pairBlocks = new Set(blockedTeacherPairs[t.id] || []);
+                  const gSpec = groupSpecificConstraints.get(t.id);
 
                   return (
                     <tr key={t.id} className="hover:bg-muted/20">
                       <td className="px-4 py-2 font-medium border-r">{t.name}</td>
                       <td className={`px-2 py-2 text-center border-r font-bold tabular-nums ${overloaded ? 'text-red-600 bg-red-50/70 dark:bg-red-900/20' : 'text-emerald-700 dark:text-emerald-400'}`}>
-                        {openCount}p / {load}p
+                        {matrixGroupId ? `${load}p` : `${openCount}p / ${load}p`}
                         {overloaded && <div className="text-[10px] font-semibold">Yetarli emas!</div>}
                       </td>
                       {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
                         const globalClosed = closedDays.includes(dIdx);
-                        const wholeClosed = dayBlocks.has(dIdx);
+                        const globalTeacherDayClosed = dayBlocks.has(dIdx);
+                        const groupDayClosed = Boolean(matrixGroupId && gSpec?.fullDays.has(dIdx));
+                        const wholeClosed = globalTeacherDayClosed || groupDayClosed;
                         return (
                           <td
                             key={day}
@@ -219,31 +758,46 @@ export function TeacherConstraintsPage() {
                               <div className="flex flex-col gap-1">
                                 <button
                                   type="button"
-                                  onClick={() => toggleTeacherBlockedDay(t.id, dIdx)}
+                                  disabled={Boolean(matrixGroupId && globalTeacherDayClosed)}
+                                  onClick={() =>
+                                    matrixGroupId
+                                      ? toggleGroupSpecificTeacherBlock(t.id, dIdx, null)
+                                      : toggleTeacherBlockedDay(t.id, dIdx)
+                                  }
                                   className={`w-full py-0.5 rounded text-[10px] font-bold flex items-center justify-center gap-1 transition-colors ${
-                                    wholeClosed
-                                      ? 'bg-rose-500 text-white hover:bg-rose-600'
-                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:border-emerald-800 dark:text-emerald-300'
-                                  }`}
+                                    groupDayClosed
+                                      ? 'bg-sky-600 text-white hover:bg-sky-700'
+                                      : globalTeacherDayClosed
+                                        ? 'bg-rose-500 text-white hover:bg-rose-600'
+                                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:border-emerald-800 dark:text-emerald-300'
+                                  } ${matrixGroupId && globalTeacherDayClosed ? 'opacity-70 cursor-not-allowed' : ''}`}
                                 >
                                   {wholeClosed ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
-                                  {wholeClosed ? 'Yopiq' : 'Kun ochiq'}
+                                  {groupDayClosed ? 'Guruhda yopiq' : globalTeacherDayClosed ? 'Yopiq' : 'Kun ochiq'}
                                 </button>
                                 <div className="grid grid-cols-4 gap-0.5">
                                   {Array.from({ length: pairCount }).map((_, sIdx) => {
-                                    const pBlocked = wholeClosed || pairBlocks.has(`${dIdx}-${sIdx}`);
+                                    const gPairClosed = Boolean(matrixGroupId && gSpec?.pairs.has(`${dIdx}-${sIdx}`));
+                                    const globalPairClosed = pairBlocks.has(`${dIdx}-${sIdx}`);
+                                    const pBlocked = wholeClosed || globalPairClosed || gPairClosed;
                                     return (
                                       <button
                                         key={sIdx}
                                         type="button"
-                                        disabled={wholeClosed}
-                                        onClick={() => toggleTeacherBlockedPair(t.id, dIdx, sIdx)}
-                                        title={`${t.name} — ${day}, ${sIdx + 1}-para`}
+                                        disabled={wholeClosed || Boolean(matrixGroupId && globalPairClosed)}
+                                        onClick={() =>
+                                          matrixGroupId
+                                            ? toggleGroupSpecificTeacherBlock(t.id, dIdx, sIdx)
+                                            : toggleTeacherBlockedPair(t.id, dIdx, sIdx)
+                                        }
+                                        title={`${t.name} — ${day}, ${sIdx + 1}-para${matrixGroupId ? ` (faqat ${groupNameById.get(matrixGroupId)})` : ''}`}
                                         className={`py-0.5 rounded text-[9px] font-bold transition-colors ${
-                                          pBlocked
-                                            ? 'bg-rose-500/85 text-white'
-                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-emerald-100'
-                                        } ${wholeClosed ? 'opacity-60 cursor-not-allowed' : ''}`}
+                                          gPairClosed
+                                            ? 'bg-sky-600 text-white'
+                                            : pBlocked
+                                              ? 'bg-rose-500/85 text-white'
+                                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-emerald-100'
+                                        } ${wholeClosed || (matrixGroupId && globalPairClosed) ? 'opacity-60 cursor-not-allowed' : ''}`}
                                       >
                                         {sIdx + 1}p
                                       </button>
@@ -264,100 +818,68 @@ export function TeacherConstraintsPage() {
         </div>
       )}
 
-      {isAdding && (
-        <div className="mb-6 p-5 bg-card border rounded-xl shadow-sm flex flex-col md:flex-row gap-4 items-end animate-in slide-in-from-top-2">
-          <div className="flex-1 w-full">
-            <label className="block text-xs font-medium text-muted-foreground mb-1">O'qituvchi</label>
-            <select 
-              value={selectedTeacher}
-              onChange={(e) => setSelectedTeacher(e.target.value)}
-              className="w-full bg-background border border-input rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-brand-500"
-            >
-              <option value="">O'qituvchini tanlang...</option>
-              {teachers.map(t => (
-                <option key={t.id} value={t.id}>{t.name}</option>
-              ))}
-            </select>
-          </div>
-          <div className="flex-1 w-full">
-            <label className="block text-xs font-medium text-muted-foreground mb-1">Qoida turi</label>
-            <select 
-              value={constraintType}
-              onChange={(e) => setConstraintType(e.target.value)}
-              className="w-full bg-background border border-input rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-brand-500"
-            >
-              <option value="max_hours_per_day">Kunlik maksimal para</option>
-              <option value="teacher_unavailable">Ishlamaydigan kunlar</option>
-            </select>
-          </div>
-          <div className="flex-1 w-full">
-            <label className="block text-xs font-medium text-muted-foreground mb-1">
-              {constraintType === 'max_hours_per_day' ? "Para soni (masalan: 4)" : "Kun (masalan: Dushanba)"}
-            </label>
-            <input 
-              type="text"
-              value={paramValue}
-              onChange={(e) => setParamValue(e.target.value)}
-              placeholder="Qiymatni kiriting..."
-              className="w-full bg-background border border-input rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-brand-500"
-            />
-          </div>
-          <button 
-            onClick={handleAdd}
-            disabled={!selectedTeacher || !paramValue}
-            className="px-6 py-2 bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-medium rounded-lg transition-colors text-sm disabled:opacity-50 h-[38px]"
-          >
-            Saqlash
-          </button>
-        </div>
-      )}
-
       <div className="flex-1 bg-card border rounded-xl shadow-sm overflow-hidden flex flex-col">
         <div className="overflow-auto flex-1 p-0">
           <table className="w-full text-left text-sm whitespace-nowrap">
             <thead className="bg-muted sticky top-0 z-10">
               <tr>
-                <th className="px-6 py-4 font-medium text-muted-foreground w-12">Status</th>
-                <th className="px-6 py-4 font-medium text-muted-foreground">Qoida nomi</th>
-                <th className="px-6 py-4 font-medium text-muted-foreground">Tavsif</th>
-                <th className="px-6 py-4 font-medium text-muted-foreground text-right">Amallar</th>
+                <th className="px-6 py-3.5 font-medium text-muted-foreground w-12">Status</th>
+                <th className="px-6 py-3.5 font-medium text-muted-foreground">Qoida nomi</th>
+                <th className="px-6 py-3.5 font-medium text-muted-foreground">Ta&apos;sir doirasi</th>
+                <th className="px-6 py-3.5 font-medium text-muted-foreground">Tavsif</th>
+                <th className="px-6 py-3.5 font-medium text-muted-foreground text-right">Amallar</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {teacherConstraints.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-6 py-12 text-center text-muted-foreground">
+                  <td colSpan={5} className="px-6 py-12 text-center text-muted-foreground">
                     <ShieldAlert className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-                    O'qituvchilar uchun qoidalar o'rnatilmagan.
+                    O&apos;qituvchilar uchun qoidalar o&apos;rnatilmagan.
                   </td>
                 </tr>
               ) : (
-                teacherConstraints.map((c) => (
-                  <tr key={c.id} className="hover:bg-muted/30 transition-colors group">
-                    <td className="px-6 py-4">
-                      <label className="relative inline-flex items-center cursor-pointer">
-                        <input type="checkbox" checked={c.isActive} onChange={() => toggleConstraint(c.id)} className="sr-only peer" />
-                        <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand-500"></div>
-                      </label>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="font-medium text-foreground">{c.name}</div>
-                      <div className="text-xs text-muted-foreground mt-0.5">{c.type === 'max_hours_per_day' ? 'Kunlik limit' : 'Vaqt cheklovi'}</div>
-                    </td>
-                    <td className="px-6 py-4 text-muted-foreground">
-                      {c.description}
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <button 
-                        onClick={() => deleteConstraint(c.id)}
-                        className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-md transition-colors"
-                        title="O'chirish"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                teacherConstraints.map((c) => {
+                  const gids = parseStrCsv(c.params?.groupIds);
+                  const scopeNames = gids.map((id) => groupNameById.get(id) || id);
+                  return (
+                    <tr key={c.id} className="hover:bg-muted/30 transition-colors group">
+                      <td className="px-6 py-3.5">
+                        <label className="relative inline-flex items-center cursor-pointer">
+                          <input type="checkbox" checked={c.isActive} onChange={() => toggleConstraint(c.id)} className="sr-only peer" />
+                          <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand-500"></div>
+                        </label>
+                      </td>
+                      <td className="px-6 py-3.5">
+                        <div className="font-medium text-foreground">{c.name}</div>
+                        <div className="text-xs text-muted-foreground mt-0.5">{c.type === 'max_hours_per_day' ? 'Kunlik limit' : 'Vaqt cheklovi'}</div>
+                      </td>
+                      <td className="px-6 py-3.5">
+                        {gids.length > 0 ? (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-500/15 text-sky-700 dark:text-sky-200 border border-sky-400/40">
+                            Faqat: {scopeNames.join(', ')}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-500/15 text-slate-600 dark:text-slate-300 border border-border/50">
+                            Barcha guruhlar
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-6 py-3.5 text-muted-foreground">
+                        {c.description}
+                      </td>
+                      <td className="px-6 py-3.5 text-right">
+                        <button
+                          onClick={() => deleteConstraint(c.id)}
+                          className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-md transition-colors"
+                          title="O'chirish"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

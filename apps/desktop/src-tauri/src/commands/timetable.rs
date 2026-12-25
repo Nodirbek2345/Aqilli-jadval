@@ -83,6 +83,7 @@ use eduflow_constraints::rules::hard::{
     TeacherOverlapRule,
     GroupOverlapRule,
     TeacherAvailabilityRule,
+    TeacherGroupAvailabilityRule,
     GroupAvailabilityRule,
     SubjectAvailabilityRule,
 };
@@ -172,6 +173,15 @@ pub struct FrontendSlotTime {
 #[serde(rename_all = "camelCase")]
 pub struct BlockedEntitySlot {
     pub id: String,
+    pub day: i32,
+    pub slot: i32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockedTeacherGroupSlot {
+    pub teacher_id: String,
+    pub group_id: String,
     pub day: i32,
     pub slot: i32,
 }
@@ -298,6 +308,8 @@ pub struct LiveScheduleSnapshot {
     #[serde(default)]
     pub blocked_teacher_slots: Vec<BlockedEntitySlot>,
     #[serde(default)]
+    pub blocked_teacher_group_slots: Vec<BlockedTeacherGroupSlot>,
+    #[serde(default)]
     pub blocked_subject_slots: Vec<BlockedEntitySlot>,
     #[serde(default)]
     pub blocked_group_slots: Vec<BlockedEntitySlot>,
@@ -316,6 +328,7 @@ pub struct DomainSnapshot {
     pub allow_consecutive_subjects: HashSet<Uuid>,
     pub closed_days: Vec<DayOfWeek>,
     pub teacher_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>>,
+    pub teacher_group_unavailable: HashMap<(Uuid, Uuid), Vec<(DayOfWeek, Uuid)>>,
     pub subject_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>>,
     pub group_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>>,
     pub prefer_early_days: bool,
@@ -479,6 +492,19 @@ pub fn build_domain_from_snapshot(snapshot: &LiveScheduleSnapshot) -> DomainSnap
         }
     }
 
+    let mut teacher_group_unavailable: HashMap<(Uuid, Uuid), Vec<(DayOfWeek, Uuid)>> = HashMap::new();
+    for bs in &snapshot.blocked_teacher_group_slots {
+        if let (Some(&tid), Some(&gid), Some(&sid)) = (
+            id_map.get(&bs.teacher_id),
+            id_map.get(&bs.group_id),
+            slot_id_by_num.get(&bs.slot),
+        ) {
+            if (0..=5).contains(&bs.day) {
+                teacher_group_unavailable.entry((tid, gid)).or_default().push((day_from_i32(bs.day), sid));
+            }
+        }
+    }
+
     let mut subject_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>> = HashMap::new();
     for bs in &snapshot.blocked_subject_slots {
         if let (Some(&sub_id), Some(&sid)) = (id_map.get(&bs.id), slot_id_by_num.get(&bs.slot)) {
@@ -550,6 +576,7 @@ pub fn build_domain_from_snapshot(snapshot: &LiveScheduleSnapshot) -> DomainSnap
         allow_consecutive_subjects,
         closed_days,
         teacher_unavailable,
+        teacher_group_unavailable,
         subject_unavailable,
         group_unavailable,
         prefer_early_days: snapshot.prefer_early_days.unwrap_or(true),
@@ -598,6 +625,8 @@ pub struct GenerateTimetableRequest {
     pub closed_days: Vec<i32>,
     #[serde(default)]
     pub blocked_teacher_slots: Vec<BlockedEntitySlot>,
+    #[serde(default)]
+    pub blocked_teacher_group_slots: Vec<BlockedTeacherGroupSlot>,
     #[serde(default)]
     pub blocked_subject_slots: Vec<BlockedEntitySlot>,
     #[serde(default)]
@@ -920,6 +949,21 @@ pub async fn generate_timetable(
             }
         }
 
+        let mut teacher_group_unavailable: HashMap<(Uuid, Uuid), Vec<(DayOfWeek, Uuid)>> = HashMap::new();
+        for bs in &request.blocked_teacher_group_slots {
+            if let (Some(&gid), Some(&sid)) = (id_map.get(&bs.group_id), slot_id_by_num.get(&bs.slot)) {
+                if (0..=5).contains(&bs.day) {
+                    if let Some(mapped) = teacher_row_to_uuids.get(&bs.teacher_id) {
+                        for &tid in mapped {
+                            teacher_group_unavailable.entry((tid, gid)).or_default().push((day_from_i32(bs.day), sid));
+                        }
+                    } else if let Some(&tid) = id_map.get(&bs.teacher_id) {
+                        teacher_group_unavailable.entry((tid, gid)).or_default().push((day_from_i32(bs.day), sid));
+                    }
+                }
+            }
+        }
+
         let mut subject_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>> = HashMap::new();
         for bs in &request.blocked_subject_slots {
             if let (Some(&sub_id), Some(&sid)) = (id_map.get(&bs.id), slot_id_by_num.get(&bs.slot)) {
@@ -954,6 +998,7 @@ pub async fn generate_timetable(
             Box::new(TeacherOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
             Box::new(GroupOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
             Box::new(TeacherAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: teacher_unavailable }),
+            Box::new(TeacherGroupAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: teacher_group_unavailable }),
             Box::new(GroupAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: group_unavailable }),
             Box::new(SubjectAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: subject_unavailable }),
         ];
