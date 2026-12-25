@@ -50,7 +50,7 @@
       inset 1px 0 0 rgba(255, 255, 255, 0.7),
       inset 0 -1px 0 rgba(120, 148, 178, 0.25),
       0 24px 60px rgba(15, 23, 42, 0.22);
-    --glass-blur: blur(12px) saturate(135%);
+    --glass-blur: blur(8px) saturate(120%);
     --glass-select-bg: #f1f5f9;
     --glass-select-fg: #0f172a;
   }
@@ -99,7 +99,7 @@
       inset 1px 0 0 rgba(212, 238, 250, 0.24),
       inset 0 -1px 0 rgba(8, 12, 18, 0.58),
       0 26px 64px rgba(0, 0, 0, 0.55);
-    --glass-blur: blur(12px) saturate(130%);
+    --glass-blur: blur(8px) saturate(120%);
     --glass-select-bg: #1e2833;
     --glass-select-fg: #f4f8fc;
   }
@@ -177,7 +177,7 @@
       inset 0 -14px 28px -14px rgba(18, 40, 64, 0.30),
       0 0 0 1px rgba(36, 62, 86, 0.48),
       0 26px 64px -10px rgba(18, 38, 58, 0.34);
-    --glass-blur: blur(20px) saturate(165%) brightness(1.03);
+    --glass-blur: blur(11px) saturate(145%) brightness(1.02);
     --glass-select-bg: #dce8f2;
     --glass-select-fg: #0c1b2b;
   }
@@ -193,7 +193,6 @@
   body {
     color: hsl(var(--foreground));
     background: var(--glass-canvas);
-    background-attachment: fixed;
     font-family: system-ui, -apple-system, 'Segoe UI', 'Inter', sans-serif;
   }
 }
@@ -209,6 +208,9 @@
     backdrop-filter: var(--glass-blur);
     border-color: var(--glass-border-outer);
     box-shadow: var(--glass-shadow);
+    /* Isolated GPU layer so menu hovers/clicks never repaint main content (no paint clip so TopBar dropdowns stay visible!) */
+    contain: layout style;
+    transform: translateZ(0);
   }
 
   .glass-panel {
@@ -221,8 +223,8 @@
 
   .glass-modal {
     background: var(--glass-modal-bg);
-    -webkit-backdrop-filter: blur(18px) saturate(140%);
-    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(12px) saturate(135%);
+    backdrop-filter: blur(12px) saturate(135%);
     border: 1px solid var(--glass-border);
     box-shadow: var(--glass-modal-shadow);
   }
@@ -296,8 +298,8 @@
 
   #root .bg-popover:not([data-solid="true"]) {
     background: var(--glass-modal-bg) !important;
-    -webkit-backdrop-filter: blur(18px) saturate(140%);
-    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(12px) saturate(135%);
+    backdrop-filter: blur(12px) saturate(135%);
     border-color: var(--glass-border) !important;
     box-shadow: var(--glass-modal-shadow);
   }

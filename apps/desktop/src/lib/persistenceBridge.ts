@@ -148,6 +148,7 @@ let autoBackupTimer: ReturnType<typeof setInterval> | null = null;
 let lastSavedJson = '';
 let lastAutoBackupJson = '';
 let lastSavedRoute = '';
+let pendingSessionRoute: string | null = null;
 let bridgeInitialized = false;
 let stateGetter: (() => any) | null = null;
 
@@ -217,8 +218,7 @@ export async function listDiskBackupsSafe(): Promise<DiskBackupMeta[]> {
   }
 }
 
-export function scheduleSessionRouteSave(route: string): void {
-  if (!isValidAppRoute(route)) return;
+function writeSessionRouteNow(route: string): void {
   try {
     localStorage.setItem(
       LOCAL_SESSION_KEY,
@@ -227,12 +227,21 @@ export function scheduleSessionRouteSave(route: string): void {
   } catch {
     // Ignore storage quota issues.
   }
-
-  if (!isTauriRuntime() || route === lastSavedRoute) return;
-  if (sessionTimer) clearTimeout(sessionTimer);
-  sessionTimer = setTimeout(() => {
-    lastSavedRoute = route;
+  if (isTauriRuntime()) {
     void invoke('save_session_state', { lastRoute: route, cleanExit: false }).catch(() => {});
+  }
+  lastSavedRoute = route;
+  pendingSessionRoute = null;
+}
+
+export function scheduleSessionRouteSave(route: string): void {
+  if (!isValidAppRoute(route) || route === lastSavedRoute || route === pendingSessionRoute) return;
+  pendingSessionRoute = route;
+  if (sessionTimer) clearTimeout(sessionTimer);
+  // Defer both localStorage & IPC writes so menu clicks have zero synchronous I/O on the click frame.
+  sessionTimer = setTimeout(() => {
+    sessionTimer = null;
+    if (pendingSessionRoute) writeSessionRouteNow(pendingSessionRoute);
   }, SESSION_DEBOUNCE_MS);
 }
 
@@ -405,6 +414,13 @@ export async function initPersistenceBridge(opts: {
   }, AUTO_BACKUP_INTERVAL_MS);
 
   const handleFlush = () => {
+    if (pendingSessionRoute) {
+      if (sessionTimer) {
+        clearTimeout(sessionTimer);
+        sessionTimer = null;
+      }
+      writeSessionRouteNow(pendingSessionRoute);
+    }
     void flushStateNow(false);
   };
   const handleVisibility = () => {

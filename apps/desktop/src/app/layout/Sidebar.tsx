@@ -40,6 +40,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useTerminology } from '../../hooks/useTerminology';
+import { preloadRoute } from '../router';
 // @ts-ignore
 import Logo from '../../assets/logo.jpg';
 
@@ -241,7 +242,10 @@ export const Sidebar = memo(function Sidebar() {
       </div>
 
       {/* Scrollable Navigation (compact spacing so all items fit on standard laptop screens) */}
-      <nav className="flex-1 overflow-y-auto py-2 px-2 flex flex-col gap-0.5 no-select custom-scrollbar">
+      <nav
+        className="flex-1 overflow-y-auto py-2 px-2 flex flex-col gap-0.5 no-select custom-scrollbar"
+        style={{ contain: 'layout paint style' }}
+      >
         {navItems.map((item, idx) => {
           if (item.isGroup) {
             return (
@@ -269,10 +273,11 @@ export const Sidebar = memo(function Sidebar() {
                 <button
                   type="button"
                   onClick={() => toggleMenu(item.id!)}
+                  onPointerEnter={() => item.subItems?.forEach((sub) => preloadRoute(sub.to))}
                   aria-expanded={!sidebarCollapsed && isOpen}
                   title={sidebarCollapsed ? item.label : undefined}
                   className={cn(
-                    'flex items-center w-full gap-2.5 px-2.5 py-1.5 rounded-lg transition-colors duration-150 group relative',
+                    'flex items-center w-full gap-2.5 px-2.5 py-1.5 rounded-lg transition-[background-color,color] duration-75 group relative',
                     sidebarCollapsed && 'justify-center px-0',
                     hasActiveChild
                       ? 'text-brand-700 dark:text-brand-200 bg-brand-500/15 dark:bg-brand-400/20 font-semibold border border-brand-400/30'
@@ -305,7 +310,7 @@ export const Sidebar = memo(function Sidebar() {
                       )}
                       <ChevronDown
                         className={cn(
-                          'w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-150',
+                          'w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-100',
                           isOpen && 'rotate-180 text-brand-600 dark:text-brand-400'
                         )}
                       />
@@ -323,9 +328,11 @@ export const Sidebar = memo(function Sidebar() {
                           key={sub.to}
                           to={sub.to}
                           end
+                          onPointerEnter={() => preloadRoute(sub.to)}
+                          onFocus={() => preloadRoute(sub.to)}
                           className={({ isActive }) =>
                             cn(
-                              'flex items-center gap-2 px-2 py-1.5 rounded-md text-[12.5px] transition-colors duration-150 group/sub',
+                              'flex items-center gap-2 px-2 py-1.5 rounded-md text-[12.5px] transition-[background-color,color] duration-75 group/sub',
                               isActive
                                 ? 'bg-brand-500/15 dark:bg-brand-400/20 text-brand-700 dark:text-brand-200 font-semibold'
                                 : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-white/40 dark:hover:bg-white/10'
@@ -366,6 +373,8 @@ export const Sidebar = memo(function Sidebar() {
               key={item.to}
               to={item.to!}
               end
+              onPointerEnter={() => preloadRoute(item.to)}
+              onFocus={() => preloadRoute(item.to)}
               title={
                 item.alertSubtitle
                   ? `${item.label} — ${item.alertSubtitle}`
@@ -375,7 +384,7 @@ export const Sidebar = memo(function Sidebar() {
               }
               className={({ isActive }) =>
                 cn(
-                  'flex items-center w-full gap-2.5 px-2.5 py-1.5 rounded-lg transition-colors duration-150 group relative',
+                  'flex items-center w-full gap-2.5 px-2.5 py-1.5 rounded-lg transition-[background-color,color] duration-75 group relative',
                   sidebarCollapsed && 'justify-center px-0',
                   item.isAlertBadge
                     ? 'bg-red-50 dark:bg-red-950/45 border border-red-400/80 text-red-700 dark:text-red-300 font-semibold animate-update-blink'

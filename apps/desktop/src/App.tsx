@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { BrowserRouter, useLocation, useNavigate } from 'react-router-dom';
-import { AppRouter } from './app/router';
+import { AppRouter, preloadAllRoutesIdle } from './app/router';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { applyThemeClass, useThemeStore } from './stores/useThemeStore';
 import { useUpdateStore } from './stores/useUpdateStore';
@@ -70,6 +70,10 @@ export function App() {
       clearInterval(interval);
     };
   }, [checkForUpdates]);
+
+  useEffect(() => {
+    preloadAllRoutesIdle();
+  }, []);
 
   return (
     <ErrorBoundary>

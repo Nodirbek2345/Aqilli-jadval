@@ -101,7 +101,7 @@ export function SettingsPage() {
             <button
               type="button"
               onClick={() => setTheme('light')}
-              className={`flex items-center gap-3 px-5 py-4 rounded-2xl border-2 transition-all duration-300 group hover:shadow-md hover:-translate-y-0.5 text-left ${
+              className={`flex items-center gap-3 px-5 py-4 rounded-2xl border-2 transition-[transform,border-color,background-color] duration-150 group hover:-translate-y-0.5 text-left ${
                 theme === 'light'
                   ? 'border-brand-500 bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 shadow-sm'
                   : 'border-slate-200 dark:border-slate-700 bg-white/50 dark:bg-slate-900/50 hover:border-brand-300 dark:hover:border-brand-700 text-slate-600 dark:text-slate-400'
@@ -119,7 +119,7 @@ export function SettingsPage() {
             <button
               type="button"
               onClick={() => setTheme('dark')}
-              className={`flex items-center gap-3 px-5 py-4 rounded-2xl border-2 transition-all duration-300 group hover:shadow-md hover:-translate-y-0.5 text-left ${
+              className={`flex items-center gap-3 px-5 py-4 rounded-2xl border-2 transition-[transform,border-color,background-color] duration-150 group hover:-translate-y-0.5 text-left ${
                 theme === 'dark'
                   ? 'border-brand-500 bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 shadow-sm'
                   : 'border-slate-200 dark:border-slate-700 bg-white/50 dark:bg-slate-900/50 hover:border-brand-300 dark:hover:border-brand-700 text-slate-600 dark:text-slate-400'
@@ -137,7 +137,7 @@ export function SettingsPage() {
             <button
               type="button"
               onClick={() => setTheme('crystal')}
-              className={`flex items-center gap-3 px-5 py-4 rounded-2xl border-2 transition-all duration-300 group hover:shadow-md hover:-translate-y-0.5 text-left ${
+              className={`flex items-center gap-3 px-5 py-4 rounded-2xl border-2 transition-[transform,border-color,background-color] duration-150 group hover:-translate-y-0.5 text-left ${
                 theme === 'crystal'
                   ? 'crystal-theme-btn-active text-slate-900'
                   : 'border-slate-200 dark:border-slate-700 bg-white/50 dark:bg-slate-900/50 hover:border-sky-400/70 text-slate-600 dark:text-slate-400'
@@ -276,7 +276,7 @@ export function SettingsPage() {
             <div className="grid grid-cols-1 max-w-sm gap-5">
               <button
                 type="button"
-                className="relative flex flex-col items-center justify-center p-6 rounded-2xl border-2 transition-all duration-300 border-brand-500 bg-gradient-to-br from-brand-50 to-brand-100/50 dark:from-brand-900/30 dark:to-brand-800/10 text-brand-700 dark:text-brand-300 shadow-lg shadow-brand-500/20 cursor-default"
+                className="relative flex flex-col items-center justify-center p-6 rounded-2xl border-2 transition-colors duration-150 border-brand-500 bg-gradient-to-br from-brand-50 to-brand-100/50 dark:from-brand-900/30 dark:to-brand-800/10 text-brand-700 dark:text-brand-300 shadow-lg shadow-brand-500/20 cursor-default"
               >
                 <div className="p-4 rounded-full mb-3 transition-colors bg-white dark:bg-slate-800 shadow-sm">
                   <Building2 className="w-8 h-8 transition-transform duration-300 text-brand-600 scale-110" />
