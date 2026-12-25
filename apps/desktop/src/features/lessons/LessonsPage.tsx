@@ -340,7 +340,7 @@ export function LessonsPage() {
           {lessons.length > 0 && (
             <button
               onClick={() => setDeleteId('ALL')}
-              className="flex items-center gap-2 px-3.5 py-2 bg-red-50 text-red-600 rounded-md hover:bg-red-100 transition-colors dark:bg-red-900/20 dark:hover:bg-red-900/40 text-sm"
+              className="flex items-center gap-2 px-3.5 py-2 bg-red-50 text-red-600 dark:text-rose-300 rounded-md hover:bg-red-100 transition-colors dark:bg-red-900/25 dark:hover:bg-red-900/40 text-sm"
             >
               <Trash2 className="w-4 h-4" /> Barchasini o&apos;chirish
             </button>

@@ -231,7 +231,7 @@
     color: var(--glass-select-fg);
   }
 
-  /* High-contrast text guards so labels/captions never vanish over frosted glass */
+  /* High-contrast text guards so labels, icons & colored buttons never vanish over smoked frosted glass */
   :root:not(.dark) #root .text-slate-400:not([data-solid="true"] *),
   :root:not(.dark) #root .text-gray-400:not([data-solid="true"] *) {
     color: #475569;
@@ -244,12 +244,62 @@
   .dark #root .text-gray-500:not([data-solid="true"] *) {
     color: #c2d2e3;
   }
-  .dark #root .text-slate-600:not([data-solid="true"] *):not(button.bg-white *),
-  .dark #root .text-gray-600:not([data-solid="true"] *):not(button.bg-white *) {
+  .dark #root .text-slate-600:not([data-solid="true"] *):not(button.bg-white:not([class*="border"]) *),
+  .dark #root .text-gray-600:not([data-solid="true"] *):not(button.bg-white:not([class*="border"]) *) {
     color: #d6e2ef;
   }
-  .dark #root .text-slate-700:not([data-solid="true"] *):not(button.bg-white *) {
+  .dark #root .text-slate-700:not([data-solid="true"] *):not(button.bg-white:not([class*="border"]) *) {
     color: #e6eef7;
+  }
+
+  /* Universal luminous dark-mode guards for colored 600–900 text (fixes invisible dark-on-glass buttons/labels everywhere) */
+  .dark #root :is(.text-brand-600, .text-brand-700, .text-brand-800, .text-blue-600, .text-blue-700, .text-blue-800):not([data-solid="true"] *):not(button.bg-white:not([class*="border"]) *) {
+    color: #93c5fd;
+  }
+  .dark #root :is(.text-indigo-500, .text-indigo-600, .text-indigo-700, .text-indigo-800):not([data-solid="true"] *):not(button.bg-white:not([class*="border"]) *) {
+    color: #a5b4fc;
+  }
+  .dark #root :is(.text-purple-600, .text-purple-700, .text-purple-800, .text-violet-600, .text-violet-700):not([data-solid="true"] *):not(button.bg-white:not([class*="border"]) *) {
+    color: #d8b4fe;
+  }
+  .dark #root :is(.text-emerald-600, .text-emerald-700, .text-emerald-800, .text-green-600, .text-green-700, .text-green-800):not([data-solid="true"] *):not(button.bg-white:not([class*="border"]) *) {
+    color: #6ee7b7;
+  }
+  .dark #root :is(.text-amber-600, .text-amber-700, .text-amber-800, .text-yellow-600, .text-yellow-700, .text-orange-600, .text-orange-700):not([data-solid="true"] *):not(button.bg-white:not([class*="border"]) *) {
+    color: #fcd34d;
+  }
+  .dark #root :is(.text-red-600, .text-red-700, .text-red-800, .text-rose-600, .text-rose-700, .text-rose-800):not([data-solid="true"] *):not(button.bg-white:not([class*="border"]) *) {
+    color: #fda4af;
+  }
+  .dark #root :is(.text-cyan-600, .text-cyan-700, .text-teal-600, .text-teal-700):not([data-solid="true"] *):not(button.bg-white:not([class*="border"]) *) {
+    color: #67e8f9;
+  }
+  .dark #root :is(.hover\:text-brand-700, .hover\:text-brand-600, .hover\:text-blue-700):hover:not([data-solid="true"] *) {
+    color: #bfdbfe;
+  }
+  .dark #root :is(.hover\:text-indigo-700, .hover\:text-indigo-600):hover:not([data-solid="true"] *) {
+    color: #c7d2fe;
+  }
+  .dark #root :is(.hover\:text-red-600, .hover\:text-red-700):hover:not([data-solid="true"] *) {
+    color: #fecdd3;
+  }
+
+  /* Crisp beveled glass styling for surface buttons & pills matching reference smoked glass */
+  #root button.bg-card:not([data-solid="true"]),
+  #root button.bg-white[class*="border"]:not([data-solid="true"]) {
+    background: var(--glass-panel-bg) !important;
+    border-color: var(--glass-border-outer);
+    box-shadow: var(--glass-shadow);
+  }
+  .dark #root button.bg-card:hover:not([data-solid="true"]),
+  .dark #root button.bg-white[class*="border"]:hover:not([data-solid="true"]) {
+    background: linear-gradient(135deg, rgba(188, 214, 234, 0.24) 0%, rgba(74, 92, 110, 0.42) 100%) !important;
+    border-color: rgba(208, 234, 248, 0.42) !important;
+  }
+  /* Soft glass tint for dark-mode pastel error/warning/info badges that omitted dark:bg- */
+  .dark #root :is(.bg-red-50, .bg-amber-50, .bg-brand-50, .bg-green-50, .bg-emerald-50):not([class*="dark:bg-"]):not([data-solid="true"]) {
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color: rgba(210, 232, 246, 0.28);
   }
 
   /* Keep table borders delicate & icy instead of harsh solid gray */

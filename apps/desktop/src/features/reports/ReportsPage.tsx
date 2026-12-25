@@ -178,7 +178,7 @@ export function ReportsPage() {
                             style={{ width: `${Math.min(100, t.percent)}%` }}
                           />
                         </div>
-                        <span className={`text-xs font-bold w-12 text-right ${t.percent > 100 ? 'text-red-600' : t.percent > 80 ? 'text-amber-600' : 'text-slate-500'}`}>
+                        <span className={`text-xs font-bold w-12 text-right ${t.percent > 100 ? 'text-red-600 dark:text-rose-300' : t.percent > 80 ? 'text-amber-600 dark:text-amber-300' : 'text-slate-500 dark:text-slate-300'}`}>
                           {t.percent}%
                         </span>
                         {t.percent > 100 ? <TrendingUp className="w-4 h-4 text-red-500 shrink-0" /> : <TrendingDown className="w-4 h-4 text-green-500 shrink-0 opacity-0" />}

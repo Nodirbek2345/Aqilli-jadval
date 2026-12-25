@@ -1006,7 +1006,7 @@ export function TimetableGeneratePage() {
             </h3>
 
             {errorMsg && (
-              <div className="p-4 mb-6 bg-red-50 text-red-600 rounded-xl text-center font-semibold border border-red-200 text-sm">
+              <div className="p-4 mb-6 bg-red-50 dark:bg-red-500/20 text-red-700 dark:text-rose-200 rounded-xl text-center font-semibold border border-red-200 dark:border-rose-400/40 text-sm">
                 {errorMsg}
               </div>
             )}
@@ -1014,9 +1014,9 @@ export function TimetableGeneratePage() {
             <div className="space-y-6 max-w-lg mx-auto">
               <div className="relative pt-6 pb-2">
                 <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider mb-2">
-                  <span className={currentStep >= 0 ? 'text-brand-600' : 'text-slate-400'}>Tahlil</span>
-                  <span className={currentStep >= 2 ? 'text-indigo-600' : 'text-slate-400'}>Joylashtirish</span>
-                  <span className={currentStep >= 4 ? 'text-purple-600' : 'text-slate-400'}>Optimizatsiya</span>
+                  <span className={currentStep >= 0 ? 'text-brand-600 dark:text-blue-300' : 'text-slate-400'}>Tahlil</span>
+                  <span className={currentStep >= 2 ? 'text-indigo-600 dark:text-indigo-300' : 'text-slate-400'}>Joylashtirish</span>
+                  <span className={currentStep >= 4 ? 'text-purple-600 dark:text-purple-300' : 'text-slate-400'}>Optimizatsiya</span>
                 </div>
                 <div className="h-3.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden relative shadow-inner">
                   <div
@@ -1039,7 +1039,7 @@ export function TimetableGeneratePage() {
                 <div className="w-16 h-16 bg-green-100 dark:bg-green-900/30 text-green-500 rounded-full flex items-center justify-center mb-4 border border-green-200 dark:border-green-800">
                   <CheckCircle2 className="w-8 h-8" />
                 </div>
-                <p className="text-lg font-bold text-green-600 mb-1">Jadval muvaffaqiyatli yaratildi!</p>
+                <p className="text-lg font-bold text-green-600 dark:text-emerald-300 mb-1">Jadval muvaffaqiyatli yaratildi!</p>
                 {genSummary && (
                   <p className="text-xs text-slate-500 mb-4">
                     {genSummary.groupsCovered} ta guruh · {genSummary.entries} ta para · Kritik to&apos;qnashuv:{' '}
@@ -1095,7 +1095,7 @@ function StepRow({ label, done, active }: { label: string; done: boolean; active
     >
       <div
         className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
-          done ? 'bg-green-100 text-green-500' : active ? 'bg-brand-100 text-brand-600' : 'bg-slate-100 dark:bg-slate-800'
+          done ? 'bg-green-100 text-green-600 dark:bg-emerald-500/25 dark:text-emerald-300' : active ? 'bg-brand-100 text-brand-600 dark:bg-blue-500/25 dark:text-blue-200' : 'bg-slate-100 dark:bg-slate-800'
         }`}
       >
         {done ? (

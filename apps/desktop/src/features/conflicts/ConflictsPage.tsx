@@ -340,7 +340,7 @@ export function ConflictsPage() {
           <div className="lg:col-span-2 bg-card border rounded-2xl p-5 shadow-sm overflow-y-auto custom-scrollbar space-y-6">
             {criticalConflicts.length > 0 && (
               <div className="space-y-2.5">
-                <h4 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-red-600">
+                <h4 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-red-600 dark:text-rose-300">
                   <ShieldAlert className="w-4 h-4" /> Darhol yechilishi kerak bo&apos;lgan to&apos;qnashuvlar ({criticalConflicts.length})
                 </h4>
                 <div className="grid gap-2.5">
@@ -368,7 +368,7 @@ export function ConflictsPage() {
 
             {softConflicts.length > 0 && (
               <div className="space-y-2.5">
-                <h4 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-amber-600">
+                <h4 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-amber-600 dark:text-amber-300">
                   <AlertTriangle className="w-4 h-4" /> Yumshoq noqulayliklar ({softConflicts.length})
                 </h4>
                 <div className="grid gap-2">
@@ -403,7 +403,7 @@ export function ConflictsPage() {
 
             {recommendations.length > 0 && (
               <div className="space-y-2.5">
-                <h4 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-brand-600">
+                <h4 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-brand-600 dark:text-blue-300">
                   <Lightbulb className="w-4 h-4" /> Tavsiyalar
                 </h4>
                 <div className="grid gap-2">
@@ -422,7 +422,7 @@ export function ConflictsPage() {
 
             {criticalConflicts.length === 0 && softConflicts.length === 0 && (
               <div className="flex flex-col items-center justify-center py-14 text-center">
-                <div className="w-16 h-16 bg-green-100 dark:bg-green-900/30 text-green-600 rounded-full flex items-center justify-center mb-3">
+                <div className="w-16 h-16 bg-green-100 dark:bg-emerald-500/25 text-green-600 dark:text-emerald-300 rounded-full flex items-center justify-center mb-3">
                   <ShieldCheck className="w-8 h-8" />
                 </div>
                 <h3 className="text-xl font-bold">Hech qanday konflikt topilmadi!</h3>

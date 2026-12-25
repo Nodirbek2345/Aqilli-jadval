@@ -179,7 +179,7 @@ function CellEditModal({
           {existingEntry && onDelete ? (
             <button
               onClick={onDelete}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-xs font-medium"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-red-600 dark:text-rose-300 hover:bg-red-50 dark:hover:bg-red-900/25 rounded-lg text-xs font-medium"
             >
               <Trash2 className="w-3.5 h-3.5" /> O&apos;chirish
             </button>
@@ -701,24 +701,24 @@ export function TimetableEditorPage() {
           )}
           <button
             onClick={() => navigate('/conflicts')}
-            className="flex items-center gap-1.5 px-3 py-1.5 border border-border bg-card hover:bg-muted rounded-lg font-medium text-xs transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1.5 border border-border bg-card hover:bg-muted text-slate-800 dark:text-slate-100 rounded-lg font-medium text-xs transition-colors"
           >
-            <ShieldAlert className="w-3.5 h-3.5 text-slate-500" /> Audit ({analysis.criticalConflicts.length})
+            <ShieldAlert className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300" /> Audit ({analysis.criticalConflicts.length})
           </button>
           <button
             type="button"
             onClick={() => setShowPairTimes(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 border border-border bg-card hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200 dark:hover:bg-indigo-900/20 rounded-lg font-medium text-xs transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1.5 border border-border bg-card hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-200 dark:hover:border-indigo-400/40 text-slate-800 dark:text-slate-100 rounded-lg font-medium text-xs transition-colors"
             title="Para soni va dars vaqtlarini qo'lda kiritish"
           >
-            <Clock className="w-3.5 h-3.5 text-indigo-500" /> Dars vaqtlari ({SLOTS.length}p)
+            <Clock className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-300" /> Dars vaqtlari ({SLOTS.length}p)
           </button>
           <button
             onClick={() => setShowPanel(!showPanel)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 border rounded-lg font-medium text-xs transition-colors ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 border rounded-lg font-semibold text-xs transition-colors ${
               showPanel
-                ? 'bg-brand-50 dark:bg-brand-900/20 border-brand-200 text-brand-700'
-                : 'bg-card border-border text-slate-600 hover:bg-muted'
+                ? 'bg-brand-50 dark:bg-blue-500/20 border-brand-300 dark:border-blue-300/60 text-brand-700 dark:text-blue-100 shadow-sm'
+                : 'bg-card border-border text-slate-700 dark:text-slate-100 hover:bg-muted'
             }`}
           >
             <MousePointerClick className="w-3.5 h-3.5" /> Darslar paneli
@@ -1010,7 +1010,7 @@ export function TimetableEditorPage() {
                               isOver
                                 ? 'bg-brand-100 dark:bg-brand-900/40 ring-2 ring-brand-400 ring-inset'
                                 : isHighlighted
-                                  ? 'ring-2 ring-amber-500 ring-inset bg-amber-50/40'
+                                  ? 'ring-2 ring-amber-500 ring-inset bg-amber-50/40 dark:bg-amber-500/15'
                                   : isDayClosed
                                     ? 'bg-slate-100/90 dark:bg-slate-800/70'
                                     : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
@@ -1125,7 +1125,7 @@ export function TimetableEditorPage() {
                       </div>
                       <span
                         className={`font-bold px-1.5 py-0.5 rounded-full tabular-nums ${
-                          done ? 'bg-green-100 text-green-600' : 'bg-slate-100 dark:bg-slate-700 text-slate-500'
+                          done ? 'bg-green-100 text-green-700 dark:bg-emerald-500/25 dark:text-emerald-200' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-200'
                         }`}
                       >
                         {ls.placed}/{ls.required}

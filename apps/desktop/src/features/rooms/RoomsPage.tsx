@@ -39,7 +39,7 @@ export function RoomsPage() {
         <h2 className="text-2xl font-bold">Xonalar</h2>
         <div className="flex items-center gap-2">
           {rooms.length > 0 && (
-            <button onClick={() => setDeleteId('ALL')} className="flex items-center gap-2 px-4 py-2 bg-red-50 text-red-600 rounded-md hover:bg-red-100 transition-colors dark:bg-red-900/20 dark:hover:bg-red-900/40">
+            <button onClick={() => setDeleteId('ALL')} className="flex items-center gap-2 px-4 py-2 bg-red-50 text-red-600 dark:text-rose-300 rounded-md hover:bg-red-100 transition-colors dark:bg-red-900/25 dark:hover:bg-red-900/40">
               <Trash2 className="w-4 h-4" /> Barchasini o'chirish
             </button>
           )}

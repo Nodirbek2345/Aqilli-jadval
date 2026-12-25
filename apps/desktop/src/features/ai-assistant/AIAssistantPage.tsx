@@ -134,7 +134,7 @@ export function AIAssistantPage() {
               className="w-full pl-4 pr-12 py-3 bg-muted/50 border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
               disabled={loading}
             />
-            <button onClick={sendMessage} disabled={loading || !input.trim()} className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-brand-600 hover:bg-brand-50 rounded-md disabled:opacity-50 transition-colors">
+            <button onClick={sendMessage} disabled={loading || !input.trim()} className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-brand-600 dark:text-blue-300 hover:bg-brand-50 dark:hover:bg-blue-500/20 rounded-md disabled:opacity-50 transition-colors">
               <Send className="w-5 h-5" />
             </button>
           </div>
