@@ -1,10 +1,12 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, DownloadCloud, Search, Sun, Moon, Gem, Sparkles, ArrowRight, X } from 'lucide-react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, DownloadCloud, Search, Sun, Moon, Gem, Sparkles, ArrowLeft, ArrowRight, RotateCw, X } from 'lucide-react';
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { useThemeStore } from '../../stores/useThemeStore';
 import { useDataStore } from '../../stores/useDataStore';
 import { useUpdateStore } from '../../stores/useUpdateStore';
+import { useAppStore } from '../../stores/useAppStore';
+import { flushStateNow, listDiskBackupsSafe } from '../../lib/persistenceBridge';
 
 const routeTitles: Record<string, string> = {
   '/': 'Dashboard',
@@ -76,10 +78,90 @@ const STATIC_PAGES: QuickItem[] = [
 ];
 
 export const TopBar = memo(function TopBar() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const navType = useNavigationType();
   const navigate = useNavigate();
   const theme = useThemeStore((s) => s.theme);
   const toggleTheme = useThemeStore((s) => s.toggleTheme);
+  const triggerRouteRefresh = useAppStore((s) => s.triggerRouteRefresh);
+  const fullPath = pathname + search;
+
+  // Smart in-app Back/Forward history stack (never leaves app or guesses window.history bounds)
+  const [navHist, setNavHist] = useState<{ stack: string[]; idx: number }>(() => ({
+    stack: [fullPath],
+    idx: 0,
+  }));
+  const [refreshing, setRefreshing] = useState(false);
+  const pendingStepRef = useRef<number>(0);
+
+  useEffect(() => {
+    setNavHist((prev) => {
+      const cur = prev.stack[prev.idx];
+      if (navType === 'POP') {
+        if (pendingStepRef.current !== 0) {
+          const targetIdx = Math.max(0, Math.min(prev.stack.length - 1, prev.idx + pendingStepRef.current));
+          pendingStepRef.current = 0;
+          return targetIdx === prev.idx ? prev : { ...prev, idx: targetIdx };
+        }
+        // External POP (mouse side buttons / history): sync index safely
+        if (prev.idx > 0 && prev.stack[prev.idx - 1] === fullPath) {
+          return { ...prev, idx: prev.idx - 1 };
+        }
+        if (prev.idx < prev.stack.length - 1 && prev.stack[prev.idx + 1] === fullPath) {
+          return { ...prev, idx: prev.idx + 1 };
+        }
+        const found = prev.stack.lastIndexOf(fullPath);
+        if (found >= 0) return { ...prev, idx: found };
+        return { stack: [...prev.stack.slice(0, prev.idx + 1), fullPath].slice(-50), idx: Math.min(49, prev.idx + 1) };
+      }
+      if (cur === fullPath) return prev;
+      if (navType === 'REPLACE') {
+        const next = [...prev.stack];
+        next[prev.idx] = fullPath;
+        return { stack: next, idx: prev.idx };
+      }
+      const nextStack = [...prev.stack.slice(0, prev.idx + 1), fullPath];
+      if (nextStack.length > 50) {
+        return { stack: nextStack.slice(-50), idx: 49 };
+      }
+      return { stack: nextStack, idx: nextStack.length - 1 };
+    });
+  }, [fullPath, navType]);
+
+  const canGoBack = navHist.idx > 0;
+  const canGoForward = navHist.idx < navHist.stack.length - 1;
+
+  const handleGoBack = useCallback(() => {
+    if (!canGoBack) return;
+    pendingStepRef.current = -1;
+    navigate(-1);
+  }, [canGoBack, navigate]);
+
+  const handleGoForward = useCallback(() => {
+    if (!canGoForward) return;
+    pendingStepRef.current = 1;
+    navigate(1);
+  }, [canGoForward, navigate]);
+
+  const handleSmartRefresh = useCallback(async (hardReload = false) => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      // Save unsaved edits atomically BEFORE refreshing so zero work is ever lost
+      await flushStateNow(false);
+      if (hardReload) {
+        window.location.reload();
+        return;
+      }
+      const metas = await listDiskBackupsSafe();
+      if (metas.length > 0) {
+        useDataStore.getState().setBackupsFromDisk(metas);
+      }
+      triggerRouteRefresh();
+    } finally {
+      setTimeout(() => setRefreshing(false), 500);
+    }
+  }, [refreshing, triggerRouteRefresh]);
 
   const { lessonCount, timetableCount } = useDataStore(
     useShallow((s) => ({
@@ -102,13 +184,26 @@ export const TopBar = memo(function TopBar() {
     routeTitles[pathname] ||
     (pathname.startsWith('/teachers/') ? "O'qituvchi ma'lumoti" : 'Aqlli Jadval');
 
-  // Ctrl+K focuses search; Escape closes popovers
+  // Ctrl+K focuses search; Alt+Left/Right navigate history; F5 runs safe refresh; Escape closes popovers
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         searchRef.current?.focus();
         setSearchOpen(true);
+      } else if (e.altKey && e.key === 'ArrowLeft') {
+        if (canGoBack) {
+          e.preventDefault();
+          handleGoBack();
+        }
+      } else if (e.altKey && e.key === 'ArrowRight') {
+        if (canGoForward) {
+          e.preventDefault();
+          handleGoForward();
+        }
+      } else if (e.key === 'F5') {
+        e.preventDefault();
+        void handleSmartRefresh(e.shiftKey);
       } else if (e.key === 'Escape') {
         setSearchOpen(false);
         setShowNotifications(false);
@@ -117,7 +212,7 @@ export const TopBar = memo(function TopBar() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [canGoBack, canGoForward, handleGoBack, handleGoForward, handleSmartRefresh]);
 
   // Close popovers when clicking outside
   useEffect(() => {
@@ -193,7 +288,44 @@ export const TopBar = memo(function TopBar() {
 
   return (
     <header className="h-[var(--topbar-height)] border-b glass-chrome flex items-center justify-between px-4 sm:px-5 shrink-0 z-10">
-      <div className="flex items-center gap-3 min-w-0">
+      <div className="flex items-center gap-2.5 min-w-0">
+        {/* Browser-style smart Back / Forward / Refresh controls */}
+        <div
+          className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-white/25 dark:bg-white/5 border border-border/50 shrink-0"
+          role="group"
+          aria-label="Sahifa navigatsiyasi"
+        >
+          <button
+            type="button"
+            onClick={handleGoBack}
+            disabled={!canGoBack}
+            title={canGoBack ? 'Orqaga (Alt+←)' : 'Oldingi sahifa yo‘q'}
+            aria-label="Orqaga"
+            className="p-1.5 rounded-md text-foreground/85 hover:bg-white/50 dark:hover:bg-white/10 disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-default transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleGoForward}
+            disabled={!canGoForward}
+            title={canGoForward ? 'Oldinga (Alt+→)' : 'Keyingi sahifa yo‘q'}
+            aria-label="Oldinga"
+            className="p-1.5 rounded-md text-foreground/85 hover:bg-white/50 dark:hover:bg-white/10 disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-default transition-colors"
+          >
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => void handleSmartRefresh(e.shiftKey)}
+            disabled={refreshing}
+            title="Sahifani xavfsiz yangilash (F5) · Shift+bosish — to‘liq qayta yuklash"
+            aria-label="Yangilash"
+            className="p-1.5 rounded-md text-foreground hover:bg-white/50 dark:hover:bg-white/10 disabled:opacity-60 transition-colors"
+          >
+            <RotateCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
         <h1 className="text-[15px] sm:text-base font-semibold text-foreground truncate">{title}</h1>
       </div>
 

@@ -6,6 +6,7 @@ import { TopBar } from './TopBar';
 import { OnboardingModal } from '../../components/OnboardingModal';
 import { UpdateToast } from '../../components/UpdateToast';
 import { recordWorkScrollTop, useRecoveryStore } from '../../lib/persistenceBridge';
+import { useAppStore } from '../../stores/useAppStore';
 
 function PageFallback() {
   return (
@@ -19,6 +20,7 @@ export function MainLayout() {
   const bannerMessage = useRecoveryStore((s) => s.bannerMessage);
   const bannerKind = useRecoveryStore((s) => s.bannerKind);
   const setBanner = useRecoveryStore((s) => s.setBanner);
+  const routeRefreshKey = useAppStore((s) => s.routeRefreshKey);
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -69,7 +71,9 @@ export function MainLayout() {
             </div>
           )}
           <Suspense fallback={<PageFallback />}>
-            <Outlet />
+            <div key={routeRefreshKey} className="h-full">
+              <Outlet />
+            </div>
           </Suspense>
         </main>
       </div>
