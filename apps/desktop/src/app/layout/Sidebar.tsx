@@ -58,6 +58,7 @@ interface NavItem {
   isGroup?: boolean;
   badge?: number;
   isAlertBadge?: boolean;
+  alertSubtitle?: string;
   isAccent?: boolean;
 }
 
@@ -94,7 +95,10 @@ export const Sidebar = memo(function Sidebar() {
       timetable: s.timetable.length,
     }))
   );
-  const hasUpdate = useUpdateStore((s) => s.status === 'available');
+  const availableVersion = useUpdateStore((s) =>
+    s.status === 'available' ? (s.updateInfo?.version || '') : null
+  );
+  const hasUpdate = availableVersion !== null;
 
   const location = useLocation();
   const { t } = useTerminology();
@@ -195,10 +199,13 @@ export const Sidebar = memo(function Sidebar() {
         icon: DownloadCloud,
         badge: hasUpdate ? 1 : undefined,
         isAlertBadge: hasUpdate,
+        alertSubtitle: hasUpdate
+          ? `Yangilanish keldi${availableVersion ? ` · v${availableVersion}` : ''}!`
+          : undefined,
       },
       { to: '/settings', label: 'Sozlamalar', icon: Settings },
     ],
-    [t, counts, hasUpdate]
+    [t, counts, hasUpdate, availableVersion]
   );
 
   return (
@@ -357,22 +364,30 @@ export const Sidebar = memo(function Sidebar() {
               key={item.to}
               to={item.to!}
               end
-              title={sidebarCollapsed ? item.label : undefined}
+              title={
+                item.alertSubtitle
+                  ? `${item.label} — ${item.alertSubtitle}`
+                  : sidebarCollapsed
+                    ? item.label
+                    : undefined
+              }
               className={({ isActive }) =>
                 cn(
                   'flex items-center w-full gap-2.5 px-2.5 py-1.5 rounded-lg transition-colors duration-150 group relative',
                   sidebarCollapsed && 'justify-center px-0',
-                  isActive
-                    ? 'text-brand-700 dark:text-brand-300 font-semibold bg-brand-50 dark:bg-brand-900/25'
-                    : item.isAccent
-                      ? 'text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/25 font-medium'
-                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100 font-medium'
+                  item.isAlertBadge
+                    ? 'bg-red-50 dark:bg-red-950/45 border border-red-400/80 text-red-700 dark:text-red-300 font-semibold animate-update-blink'
+                    : isActive
+                      ? 'text-brand-700 dark:text-brand-300 font-semibold bg-brand-50 dark:bg-brand-900/25'
+                      : item.isAccent
+                        ? 'text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/25 font-medium'
+                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100 font-medium'
                 )
               }
             >
               {({ isActive }) => (
                 <>
-                  {isActive && (
+                  {isActive && !item.isAlertBadge && (
                     <span className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-600 dark:bg-brand-400 rounded-r-full" />
                   )}
                   {Icon && (
@@ -380,36 +395,49 @@ export const Sidebar = memo(function Sidebar() {
                       <Icon
                         className={cn(
                           'w-[18px] h-[18px] shrink-0',
-                          isActive
-                            ? 'text-brand-600 dark:text-brand-400'
-                            : item.isAccent
-                              ? 'text-indigo-500 dark:text-indigo-400'
-                              : 'text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-300'
+                          item.isAlertBadge
+                            ? 'text-red-600 dark:text-red-400 animate-pulse'
+                            : isActive
+                              ? 'text-brand-600 dark:text-brand-400'
+                              : item.isAccent
+                                ? 'text-indigo-500 dark:text-indigo-400'
+                                : 'text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-300'
                         )}
-                        strokeWidth={isActive ? 2.25 : 1.9}
+                        strokeWidth={isActive || item.isAlertBadge ? 2.25 : 1.9}
                       />
                       {sidebarCollapsed && item.isAlertBadge && typeof item.badge === 'number' && item.badge > 0 && (
                         <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full bg-red-500 text-white text-[9px] font-bold leading-none shadow-sm tabular-nums">
-                          {item.badge}
+                          <span className="absolute inset-0 rounded-full bg-red-400 animate-ping opacity-75" />
+                          <span className="relative">{item.badge}</span>
                         </span>
                       )}
                     </span>
                   )}
                   {!sidebarCollapsed && (
                     <>
-                      <span className="truncate flex-1 text-left text-[13.5px]">{item.label}</span>
+                      <span className="flex-1 min-w-0 text-left flex flex-col leading-tight">
+                        <span className="truncate text-[13.5px]">{item.label}</span>
+                        {item.alertSubtitle && (
+                          <span className="truncate text-[10px] font-bold text-red-600 dark:text-red-400 mt-0.5">
+                            {item.alertSubtitle}
+                          </span>
+                        )}
+                      </span>
                       {typeof item.badge === 'number' && item.badge > 0 && (
                         <span
                           className={cn(
-                            'text-[10px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums',
+                            'relative text-[10px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums shrink-0',
                             item.isAlertBadge
-                              ? 'min-w-[18px] h-[18px] flex items-center justify-center rounded-full bg-red-500 text-white font-bold px-1 shadow-sm'
+                              ? 'min-w-[20px] h-[20px] flex items-center justify-center rounded-full bg-red-600 text-white font-bold px-1 shadow-sm'
                               : isActive
                                 ? 'bg-brand-100 dark:bg-brand-800/50 text-brand-700 dark:text-brand-200'
                                 : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
                           )}
                         >
-                          {item.badge}
+                          {item.isAlertBadge && (
+                            <span className="absolute inset-0 rounded-full bg-red-400 animate-ping opacity-75" />
+                          )}
+                          <span className="relative">{item.badge}</span>
                         </span>
                       )}
                     </>

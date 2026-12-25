@@ -1,9 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, Search, Sun, Moon, Sparkles, ArrowRight, X } from 'lucide-react';
+import { Bell, DownloadCloud, Search, Sun, Moon, Sparkles, ArrowRight, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { useThemeStore } from '../../stores/useThemeStore';
 import { useDataStore } from '../../stores/useDataStore';
+import { useUpdateStore } from '../../stores/useUpdateStore';
 
 const routeTitles: Record<string, string> = {
   '/': 'Dashboard',
@@ -85,6 +86,9 @@ export const TopBar = memo(function TopBar() {
       lessonCount: s.lessons.length,
       timetableCount: s.timetable.length,
     }))
+  );
+  const availableVersion = useUpdateStore((s) =>
+    s.status === 'available' ? (s.updateInfo?.version || '') : null
   );
 
   const [query, setQuery] = useState('');
@@ -171,14 +175,21 @@ export const TopBar = memo(function TopBar() {
   }, [query, searchOpen]);
 
   const statusNotifications = useMemo(() => {
-    const items: { text: string; to: string }[] = [];
+    const items: { text: string; to: string; urgent?: boolean }[] = [];
+    if (availableVersion !== null) {
+      items.push({
+        text: `Yangilanish keldi${availableVersion ? ` (v${availableVersion})` : ''}! O'rnatish uchun bosing.`,
+        to: '/update',
+        urgent: true,
+      });
+    }
     if (lessonCount === 0) {
       items.push({ text: "Darslar kiritilmagan — Import yoki Darslar bo'limidan boshlang.", to: '/import' });
     } else if (timetableCount === 0) {
       items.push({ text: `${lessonCount} ta dars tayyor — AI orqali jadval yaratishingiz mumkin.`, to: '/timetable/generate' });
     }
     return items;
-  }, [lessonCount, timetableCount]);
+  }, [availableVersion, lessonCount, timetableCount]);
 
   return (
     <header className="h-[var(--topbar-height)] border-b border-border bg-card flex items-center justify-between px-4 sm:px-5 shrink-0 z-10">
@@ -247,6 +258,20 @@ export const TopBar = memo(function TopBar() {
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
+        {availableVersion !== null && (
+          <button
+            type="button"
+            onClick={() => navigate('/update')}
+            className="text-red-700 dark:text-red-200 bg-red-50 hover:bg-red-100 dark:bg-red-950/60 dark:hover:bg-red-900/60 border border-red-400/80 rounded-lg transition-colors flex items-center gap-1.5 px-2.5 py-1.5 animate-update-blink"
+            title={`Yangi versiya mavjud${availableVersion ? `: v${availableVersion}` : ''}`}
+          >
+            <DownloadCloud className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
+            <span className="text-xs font-bold whitespace-nowrap">
+              Yangilanish keldi{availableVersion ? ` · v${availableVersion}` : ''}!
+            </span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => navigate('/ai')}
@@ -275,7 +300,14 @@ export const TopBar = memo(function TopBar() {
           >
             <Bell className="w-4 h-4" />
             {statusNotifications.length > 0 && (
-              <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 bg-amber-500 rounded-full" />
+              <span
+                className={`absolute top-1.5 right-1.5 w-2 h-2 rounded-full ${
+                  availableVersion !== null ? 'bg-red-500 animate-ping' : 'bg-amber-500'
+                }`}
+              />
+            )}
+            {availableVersion !== null && (
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-600" />
             )}
           </button>
 

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+calamine = "0.41"
 eduflow-common = { path = "../eduflow-common" }
 eduflow-domain = { path = "../eduflow-domain" }
 serde = { workspace = true }

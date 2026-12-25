@@ -250,6 +250,15 @@ interface DataState {
 
   // Import & Clear
   importData: (data: { teachers?: Omit<Teacher, 'id' | 'createdAt'>[] | any[]; groups?: Omit<Group, 'id' | 'createdAt'>[] | any[]; subjects?: Omit<Subject, 'id' | 'createdAt'>[] | any[]; rooms?: Omit<Room, 'id' | 'createdAt'>[] | any[]; lessons?: Omit<Lesson, 'id' | 'createdAt'>[] | any[] }) => void;
+  applyExcelImport: (payload: {
+    teachers: Teacher[];
+    groups: Group[];
+    subjects: Subject[];
+    rooms: Room[];
+    lessons: Lesson[];
+    timetable: TimetableEntry[];
+    replaceTimetable?: boolean;
+  }) => void;
   clearAllData: () => void;
 
 }
@@ -666,6 +675,18 @@ export const useDataStore = create<DataState>()(
           ...s.lessons,
           ...(data.lessons || []).map((l: any) => ({ ...l, id: l.id || uid(), createdAt: l.createdAt || now() })),
         ]
+      })),
+
+      applyExcelImport: (payload) => set((s) => ({
+        teachers: payload.teachers.length > 0 ? [...s.teachers, ...payload.teachers] : s.teachers,
+        groups: payload.groups.length > 0 ? [...s.groups, ...payload.groups] : s.groups,
+        subjects: payload.subjects.length > 0 ? [...s.subjects, ...payload.subjects] : s.subjects,
+        rooms: payload.rooms.length > 0 ? [...s.rooms, ...payload.rooms] : s.rooms,
+        lessons: payload.lessons.length > 0 ? [...s.lessons, ...payload.lessons] : s.lessons,
+        timetable: payload.timetable.length > 0
+          ? (payload.replaceTimetable ? payload.timetable : [...s.timetable, ...payload.timetable])
+          : s.timetable,
+        conflicts: payload.replaceTimetable && payload.timetable.length > 0 ? [] : s.conflicts,
       })),
 
       clearAllData: () => set({

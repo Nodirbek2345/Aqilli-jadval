@@ -71,6 +71,21 @@
   }
 }
 
+/* Attention-grabbing smooth blink for available app updates */
+@keyframes update-blink {
+  0%, 100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55);
+  }
+  50% {
+    opacity: 0.6;
+    box-shadow: 0 0 0 5px rgba(239, 68, 68, 0);
+  }
+}
+.animate-update-blink {
+  animation: update-blink 1.4s ease-in-out infinite;
+}
+
 /* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
