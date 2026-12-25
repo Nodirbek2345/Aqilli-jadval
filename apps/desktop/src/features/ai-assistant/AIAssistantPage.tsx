@@ -31,7 +31,7 @@ export function AIAssistantPage() {
 
     if (msg.includes('fan')) {
       if (subjects.length === 0) return "Hozircha fanlar kiritilmagan. \"Fanlar\" bo'limiga o'ting.";
-      return `Sizda ${subjects.length} ta fan bor:\n${subjects.map((s, i) => `${i + 1}. ${s.name} (${s.weeklyHours} soat/hafta)`).join('\n')}`;
+      return `Sizda ${subjects.length} ta fan bor:\n${subjects.map((s, i) => `${i + 1}. ${s.name} (${s.weeklyHours} para/hafta)`).join('\n')}`;
     }
 
     if (msg.includes('jadval')) {

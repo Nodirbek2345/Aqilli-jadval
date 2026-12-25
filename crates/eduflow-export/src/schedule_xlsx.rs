@@ -142,12 +142,32 @@ fn print_scale(groups: &[Group]) -> u16 {
     scale.floor().clamp(10.0, 100.0) as u16
 }
 
+const DEFAULT_DIRECTOR_LINE: &str =
+    "Surxondaryo yuridik texnikumi\ndirektori v.v.b:________ Boltayev K.J.";
+const DEFAULT_DATE_LINE: &str = "“_______” ______________ 2026 yil";
+const DEFAULT_METHODIST_TITLE: &str = "O‘quv metodik bo‘lim boshlig‘i:";
+const DEFAULT_METHODIST_NAME: &str = "K. Xurramov";
+
+fn non_empty<'a>(val: &'a str, fallback: &'a str) -> &'a str {
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        fallback
+    } else {
+        val
+    }
+}
+
 fn write_group(ws: &mut Worksheet, mut r: u32, g: &Group, h: &Header) -> Result<u32, XlsxError> {
     let right = base().set_align(FormatAlign::Right);
+    let director_line = non_empty(&h.director_line, DEFAULT_DIRECTOR_LINE);
+    let date_line = non_empty(&h.date_line, DEFAULT_DATE_LINE);
+    let methodist_title = non_empty(&h.methodist_title, DEFAULT_METHODIST_TITLE);
+    let methodist_name = non_empty(&h.methodist_name, DEFAULT_METHODIST_NAME);
+
     let top = [
         (1u32, "“Tasdiqlayman”"),
-        (2, h.director_line.as_str()),
-        (1, h.date_line.as_str()),
+        (2, director_line),
+        (1, date_line),
     ];
     for (n, text) in top {
         ws.merge_range(r, 0, r + n - 1, 4, text, &right)?;
@@ -219,8 +239,8 @@ fn write_group(ws: &mut Worksheet, mut r: u32, g: &Group, h: &Header) -> Result<
 
     ws.set_row_height(r, H_TEXT)?;
     r += 1;
-    ws.merge_range(r, 0, r, 2, &h.methodist_title, &base())?;
-    ws.merge_range(r, 3, r, 4, &h.methodist_name, &right)?;
+    ws.merge_range(r, 0, r, 2, methodist_title, &base())?;
+    ws.merge_range(r, 3, r, 4, methodist_name, &right)?;
     ws.set_row_height(r, H_TEXT)?;
     Ok(r + 1)
 }
@@ -304,10 +324,10 @@ mod tests {
 
         let doc = ScheduleDoc {
             header: Header {
-                director_line: "Direktor: Test".into(),
-                date_line: "«24» dekabr 2026 yil".into(),
-                methodist_title: "O‘quv metodik bo‘lim boshlig‘i:".into(),
-                methodist_name: "Testov T.".into(),
+                director_line: "".into(), // verifies mandatory DEFAULT_HEADER fallback
+                date_line: "".into(),
+                methodist_title: "".into(),
+                methodist_name: "".into(),
             },
             sheets: vec![
                 Sheet {

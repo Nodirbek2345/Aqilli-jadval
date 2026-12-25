@@ -9,6 +9,33 @@ import type {
 } from '../stores/useDataStore';
 
 export type Header = ExportHeaderConfig;
+
+export const DEFAULT_HEADER: Header = {
+  directorLine: 'Surxondaryo yuridik texnikumi\ndirektori v.v.b:________ Boltayev K.J.',
+  dateLine: '“_______” ______________ 2026 yil',
+  methodistTitle: 'O‘quv metodik bo‘lim boshlig‘i:',
+  methodistName: 'K. Xurramov',
+};
+
+const LEGACY_PLACEHOLDERS = new Set([
+  'Direktor:\n________________',
+  '«___» __________ 202__ yil',
+  '________________',
+]);
+
+export function resolveExportHeader(header?: Partial<Header> | null): Header {
+  const pick = (value: string | undefined, fallback: string) => {
+    const trimmed = (value ?? '').trim();
+    if (!trimmed || LEGACY_PLACEHOLDERS.has(trimmed)) return fallback;
+    return value as string;
+  };
+  return {
+    directorLine: pick(header?.directorLine, DEFAULT_HEADER.directorLine),
+    dateLine: pick(header?.dateLine, DEFAULT_HEADER.dateLine),
+    methodistTitle: pick(header?.methodistTitle, DEFAULT_HEADER.methodistTitle),
+    methodistName: pick(header?.methodistName, DEFAULT_HEADER.methodistName),
+  };
+}
 export type Entry = { subject: string; teacher: string; room: string };
 export type Pair = { number: number; entries: Entry[] };
 export type Day = { name: string; pairs: Pair[] };
@@ -203,7 +230,7 @@ export function buildScheduleDoc(params: {
     };
   });
 
-  return { header, sheets };
+  return { header: resolveExportHeader(header), sheets };
 }
 
 /** Conflict helper from EKSPORT_YECHIMI.md section 6 (supports split halves & ignores Vakant) */

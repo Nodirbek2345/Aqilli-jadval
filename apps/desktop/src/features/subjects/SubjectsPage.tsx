@@ -75,7 +75,7 @@ export function SubjectsPage() {
                 <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Rang</th>
                 <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">{t('subject')} nomi</th>
                 <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Qisqa nom</th>
-                <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Haftalik soat</th>
+                <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Haftalik para</th>
                 <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Turi</th>
                 <th className="text-right px-4 py-3 text-sm font-medium text-muted-foreground">Amallar</th>
               </tr>
@@ -114,7 +114,7 @@ export function SubjectsPage() {
               <input type="text" value={form.shortName} onChange={(e) => setForm({ ...form, shortName: e.target.value })} className="w-full px-3 py-2 border rounded-md bg-background focus:outline-none focus:ring-2 focus:ring-brand-500" placeholder="Masalan: Mat" />
             </div>
             <div>
-              <label className="block text-sm font-medium mb-1">Haftalik soat</label>
+              <label className="block text-sm font-medium mb-1">Haftalik para</label>
               <input type="number" value={form.weeklyHours} onChange={(e) => setForm({ ...form, weeklyHours: Number(e.target.value) })} className="w-full px-3 py-2 border rounded-md bg-background focus:outline-none focus:ring-2 focus:ring-brand-500" min={1} max={10} />
             </div>
           </div>

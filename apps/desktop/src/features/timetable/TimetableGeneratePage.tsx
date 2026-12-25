@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
+  Clock,
   Sparkles,
   CheckCircle2,
   Loader2,
@@ -14,6 +15,7 @@ import {
 import { useDataStore } from '../../stores/useDataStore';
 import { useNavigate } from 'react-router-dom';
 import { useTerminology } from '../../hooks/useTerminology';
+import { PairTimesModal } from '../../components/PairTimesModal';
 import {
   SCHEDULE_DAY_LABELS,
   SCHEDULE_DAY_SHORT,
@@ -23,6 +25,7 @@ import {
   getMaxWeekSlots,
   getNormalizedPairSlots,
   getOpenDayIndices,
+  getPairSlotsSummary,
 } from '../../lib/scheduleConfig';
 
 const STEPS = [
@@ -96,6 +99,7 @@ export function TimetableGeneratePage() {
     groupsCovered: number;
   } | null>(null);
   const [copyNotice, setCopyNotice] = useState<string>('');
+  const [showPairTimes, setShowPairTimes] = useState(false);
 
   // Per-group hours & readiness check
   const readiness = useMemo(() => {
@@ -404,17 +408,26 @@ export function TimetableGeneratePage() {
             <div className="text-left bg-indigo-50/60 dark:bg-indigo-900/15 rounded-xl p-3.5 border border-indigo-200/80 dark:border-indigo-900/50 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                  Hafta rejimi: kuniga {pairCount} para (80 daqiqa) · {openDaysCount} ochiq kun · max {maxWeekSlots} para
+                  Hafta rejimi: kuniga {pairCount} para ({getPairSlotsSummary(activePairSlots)}) · {openDaysCount} ochiq kun · max {maxWeekSlots} para
                 </div>
-                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={preferEarlyDays}
-                    onChange={(e) => setPreferEarlyDays(e.target.checked)}
-                    className="rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
-                  />
-                  Dastlabki kunlarga joylash (Du→Ju)
-                </label>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowPairTimes(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100/70 transition-colors"
+                  >
+                    <Clock className="w-3 h-3" /> Vaqtlarni sozlash
+                  </button>
+                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={preferEarlyDays}
+                      onChange={(e) => setPreferEarlyDays(e.target.checked)}
+                      className="rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    Dastlabki kunlarga joylash (Du→Ju)
+                  </label>
+                </div>
               </div>
               <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                 {SCHEDULE_DAY_LABELS.map((label, dayIdx) => {
@@ -532,7 +545,7 @@ export function TimetableGeneratePage() {
                   <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
                   <p>
                     {readiness.blockers.length > 0
-                      ? "Yuqoridagi cheklovlarni bartaraf eting (soatlarni yoki xonalarni moslang)."
+                      ? "Yuqoridagi cheklovlarni bartaraf eting (paralarni yoki xonalarni moslang)."
                       : "AI jadval yaratishi uchun o'qituvchilar, guruhlar, fanlar va darslarni to'ldiring."}
                   </p>
                 </div>
@@ -604,6 +617,7 @@ export function TimetableGeneratePage() {
           </div>
         )}
       </div>
+      <PairTimesModal isOpen={showPairTimes} onClose={() => setShowPairTimes(false)} />
     </div>
   );
 }

@@ -269,13 +269,13 @@ export function TeacherConstraintsPage() {
               onChange={(e) => setConstraintType(e.target.value)}
               className="w-full bg-background border border-input rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-brand-500"
             >
-              <option value="max_hours_per_day">Kunlik maksimal dars soati</option>
+              <option value="max_hours_per_day">Kunlik maksimal para</option>
               <option value="teacher_unavailable">Ishlamaydigan kunlar</option>
             </select>
           </div>
           <div className="flex-1 w-full">
             <label className="block text-xs font-medium text-muted-foreground mb-1">
-              {constraintType === 'max_hours_per_day' ? "Soat soni (masalan: 4)" : "Kun (masalan: Dushanba)"}
+              {constraintType === 'max_hours_per_day' ? "Para soni (masalan: 4)" : "Kun (masalan: Dushanba)"}
             </label>
             <input 
               type="text"
@@ -429,12 +429,12 @@ export function GroupConstraintsPage() {
           </div>
           {constraintType === 'max_hours_per_day' && (
             <div className="flex-1 w-full animate-in fade-in">
-              <label className="block text-xs font-medium text-muted-foreground mb-1">Soat soni</label>
+              <label className="block text-xs font-medium text-muted-foreground mb-1">Para soni</label>
               <input 
                 type="text"
                 value={paramValue}
                 onChange={(e) => setParamValue(e.target.value)}
-                placeholder="Masalan: 6"
+                placeholder="Masalan: 4"
                 className="w-full bg-background border border-input rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-brand-500"
               />
             </div>

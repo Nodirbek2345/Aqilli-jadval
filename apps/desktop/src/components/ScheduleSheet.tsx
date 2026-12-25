@@ -3,22 +3,18 @@ import type { Group, Header } from '../lib/scheduleDoc';
 export function ScheduleSheet({
   group,
   header,
-  showApproval = true,
 }: {
   group: Group;
   header: Header;
-  showApproval?: boolean;
 }) {
   return (
     <section className="schedule-sheet">
-      {showApproval && (
-        <div className="approve">
-          “Tasdiqlayman”{'\n'}
-          {header.directorLine}
-          {'\n'}
-          {header.dateLine}
-        </div>
-      )}
+      <div className="approve">
+        “Tasdiqlayman”{'\n'}
+        {header.directorLine}
+        {'\n'}
+        {header.dateLine}
+      </div>
       <table>
         <colgroup>
           {[8, 10, 43, 29, 10].map((w, i) => (
@@ -74,12 +70,10 @@ export function ScheduleSheet({
           })}
         </tbody>
       </table>
-      {showApproval && (
-        <footer>
-          <span>{header.methodistTitle}</span>
-          <span>{header.methodistName}</span>
-        </footer>
-      )}
+      <footer>
+        <span>{header.methodistTitle}</span>
+        <span>{header.methodistName}</span>
+      </footer>
     </section>
   );
 }

@@ -13,17 +13,16 @@ import {
   Clock,
   CalendarOff,
   CalendarCheck,
-  Plus,
-  Minus,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { PairSlotsEditor } from '../../components/PairTimesModal';
 import {
-  DEFAULT_PARA_SLOTS,
-  PRESET_0830_PARA_SLOTS,
   SCHEDULE_DAY_LABELS,
   getNormalizedPairSlots,
   getOpenDayIndices,
+  getPairSlotsSummary,
+  validatePairSlots,
 } from '../../lib/scheduleConfig';
 
 export function SettingsPage() {
@@ -57,29 +56,18 @@ export function SettingsPage() {
   );
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const activePairSlots = getNormalizedPairSlots(pairSlots);
+  const [pairDraft, setPairDraft] = useState(activePairSlots);
   const openDaysCount = getOpenDayIndices(closedDays).length;
 
-  const updatePairTime = (idx: number, field: 'start' | 'end', value: string) => {
-    const next = activePairSlots.map((p, i) => (i === idx ? { ...p, [field]: value } : p));
-    setPairSlots(next);
-  };
+  useEffect(() => {
+    setPairDraft(getNormalizedPairSlots(pairSlots));
+  }, [pairSlots]);
 
-  const addPairSlot = () => {
-    if (activePairSlots.length >= 8) return;
-    const last = activePairSlots[activePairSlots.length - 1];
-    const [hStr, mStr] = (last?.end || '13:50').split(':');
-    const startMin = Number(hStr) * 60 + Number(mStr) + 10;
-    const endMin = startMin + 80;
-    const fmt = (mins: number) => {
-      const clamped = Math.min(23 * 60 + 59, mins);
-      return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
-    };
-    setPairSlots([...activePairSlots, { start: fmt(startMin), end: fmt(endMin) }]);
-  };
-
-  const removePairSlot = () => {
-    if (activePairSlots.length <= 1) return;
-    setPairSlots(activePairSlots.slice(0, -1));
+  const handlePairDraftChange = (next: typeof activePairSlots) => {
+    setPairDraft(next);
+    if (validatePairSlots(next).length === 0) {
+      setPairSlots(next);
+    }
   };
   return (
     <div className="h-full flex flex-col gap-6 max-w-4xl mx-auto w-full relative">
@@ -144,73 +132,16 @@ export function SettingsPage() {
                 <Clock className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-xl font-bold">Dars vaqtlari (80 daqiqalik para)</h3>
+                <h3 className="text-xl font-bold">Dars vaqtlari ({pairDraft.length} para · {getPairSlotsSummary(pairDraft)})</h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   Kuniga {activePairSlots.length} para · Haftasiga {openDaysCount} ochiq kun × {activePairSlots.length} para = {openDaysCount * activePairSlots.length} para
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setPairSlots(DEFAULT_PARA_SLOTS)}
-                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100"
-              >
-                08:00 dan (4 para × 80 daq)
-              </button>
-              <button
-                type="button"
-                onClick={() => setPairSlots(PRESET_0830_PARA_SLOTS)}
-                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100"
-              >
-                08:30 dan (4 para × 80 daq)
-              </button>
-            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
-            {activePairSlots.map((slot, idx) => (
-              <div
-                key={idx}
-                className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-2"
-              >
-                <div className="text-xs font-bold text-indigo-600 dark:text-indigo-400">{idx + 1}-para</div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="time"
-                    value={slot.start}
-                    onChange={(e) => updatePairTime(idx, 'start', e.target.value)}
-                    className="w-full px-2 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                  />
-                  <span className="text-xs text-slate-400">–</span>
-                  <input
-                    type="time"
-                    value={slot.end}
-                    onChange={(e) => updatePairTime(idx, 'end', e.target.value)}
-                    className="w-full px-2 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-2 mb-6">
-            <button
-              type="button"
-              onClick={addPairSlot}
-              disabled={activePairSlots.length >= 8}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
-            >
-              <Plus className="w-3.5 h-3.5" /> Para qo&apos;shish
-            </button>
-            <button
-              type="button"
-              onClick={removePairSlot}
-              disabled={activePairSlots.length <= 1}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
-            >
-              <Minus className="w-3.5 h-3.5" /> Oxirgisini olib tashlash
-            </button>
+          <div className="mb-6">
+            <PairSlotsEditor value={pairDraft} onChange={handlePairDraftChange} />
           </div>
 
           {/* Closed Weekdays */}

@@ -29,6 +29,88 @@ export const PRESET_0830_PARA_SLOTS: PairSlotConfig[] = [
 
 export const DEFAULT_PAIRS_PER_DAY = DEFAULT_PARA_SLOTS.length; // 4
 
+export const MIN_PAIRS_PER_DAY = 1;
+export const MAX_PAIRS_PER_DAY = 8;
+
+const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+export function parseTimeToMinutes(value: string): number | null {
+  const m = TIME_RE.exec((value || '').trim());
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+export function formatMinutesToTime(minutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(minutes)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function getPairDurationMinutes(slot: PairSlotConfig): number | null {
+  const start = parseTimeToMinutes(slot.start);
+  const end = parseTimeToMinutes(slot.end);
+  if (start === null || end === null || end <= start) return null;
+  return end - start;
+}
+
+export function getPairSlotsSummary(pairSlots?: PairSlotConfig[]): string {
+  const slots = getNormalizedPairSlots(pairSlots);
+  const durations = slots.map(getPairDurationMinutes);
+  if (durations.every((d): d is number => d !== null && d === durations[0])) {
+    return `${durations[0]} daqiqa`;
+  }
+  return 'maxsus vaqt';
+}
+
+export function validatePairSlots(slots: PairSlotConfig[]): string[] {
+  const errors: string[] = [];
+  if (!Array.isArray(slots) || slots.length === 0) {
+    return ['Kamida 1 ta para bo‘lishi kerak.'];
+  }
+
+  let prevEnd: number | null = null;
+  slots.forEach((slot, idx) => {
+    const start = parseTimeToMinutes(slot.start);
+    const end = parseTimeToMinutes(slot.end);
+    if (start === null || end === null) {
+      errors.push(`${idx + 1}-para vaqti noto‘g‘ri formatda (masalan: 08:00 – 09:20).`);
+      prevEnd = null;
+      return;
+    }
+    if (end <= start) {
+      errors.push(`${idx + 1}-para tugash vaqti boshlanish vaqtidan keyin bo‘lishi kerak.`);
+    }
+    if (prevEnd !== null && start < prevEnd) {
+      errors.push(`${idx + 1}-para boshlanishi ${idx}-para tugash vaqti bilan kesishmoqda.`);
+    }
+    prevEnd = end;
+  });
+
+  return errors;
+}
+
+export function generateSequentialPairSlots(params: {
+  start: string;
+  count: number;
+  durationMin: number;
+  breakMin: number;
+}): PairSlotConfig[] {
+  const startMin = parseTimeToMinutes(params.start) ?? 8 * 60;
+  const count = Math.max(MIN_PAIRS_PER_DAY, Math.min(MAX_PAIRS_PER_DAY, Math.round(params.count) || DEFAULT_PAIRS_PER_DAY));
+  const durationMin = Math.max(15, Math.min(240, Math.round(params.durationMin) || 80));
+  const breakMin = Math.max(0, Math.min(120, Math.round(params.breakMin) || 0));
+
+  const out: PairSlotConfig[] = [];
+  let cursor = startMin;
+  for (let i = 0; i < count; i++) {
+    const end = Math.min(23 * 60 + 59, cursor + durationMin);
+    out.push({ start: formatMinutesToTime(cursor), end: formatMinutesToTime(end) });
+    cursor = Math.min(23 * 60 + 58, end + breakMin);
+  }
+  return out;
+}
+
 export function getNormalizedPairSlots(pairSlots?: PairSlotConfig[]): PairSlotConfig[] {
   if (Array.isArray(pairSlots) && pairSlots.length > 0) return pairSlots;
   return DEFAULT_PARA_SLOTS;

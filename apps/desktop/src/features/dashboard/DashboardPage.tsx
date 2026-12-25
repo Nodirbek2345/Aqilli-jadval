@@ -124,7 +124,7 @@ export function DashboardPage() {
                       {progress === 100 && <ShieldCheck className="w-6 h-6 text-green-500" />}
                     </h4>
                     <p className="text-muted-foreground mt-2 max-w-sm">
-                      <span className="font-semibold text-foreground">{timetableCount}</span> ta dars soati joylashtirildi. 
+                      <span className="font-semibold text-foreground">{timetableCount}</span> ta dars parasi joylashtirildi. 
                       {progress === 100 ? ' Konfliktlarsiz, barcha qoidalarga javob beradigan mukammal jadval.' : ' Hali to\'liq emas, darslarni joylashtirishni davom eting.'}
                     </p>
                   </div>

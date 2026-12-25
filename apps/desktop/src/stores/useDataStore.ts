@@ -279,10 +279,10 @@ export const useDataStore = create<DataState>()(
       academicYear: '2024-2025',
       geminiApiKey: '',
       exportHeader: {
-        directorLine: 'Direktor:\n________________',
-        dateLine: '«___» __________ 202__ yil',
+        directorLine: 'Surxondaryo yuridik texnikumi\ndirektori v.v.b:________ Boltayev K.J.',
+        dateLine: '“_______” ______________ 2026 yil',
         methodistTitle: 'O‘quv metodik bo‘lim boshlig‘i:',
-        methodistName: '________________',
+        methodistName: 'K. Xurramov',
       },
       pairSlots: DEFAULT_PAIR_SLOTS,
       closedDays: [],
@@ -463,9 +463,9 @@ export const useDataStore = create<DataState>()(
 
       autoRules: [
         { id: 'auto_1', name: "O'qituvchilar uchun fortochka (oyna) qoldirmaslik", desc: "AI iloji boricha o'qituvchilarni darslari orasida bo'shliq qoldirmaslikka harakat qiladi.", active: true },
-        { id: 'auto_2', name: "Sinflar uchun fortochka (oyna) qoldirmaslik", desc: "O'quvchilar dars jadvalida ochiq soatlar (bo'sh dars) bo'lmaydi.", active: true },
-        { id: 'auto_3', name: "Asosiy fanlarni erta qo'yish", desc: "Matematika, Ona tili, Fizika kabi qiyin fanlarni kunning birinchi yarmiga (1-3 soatlarga) joylashtirish.", active: false },
-        { id: 'auto_4', name: "Tanaffus va tushlik (O'qituvchilar)", desc: "O'qituvchilarga kun o'rtasida tushlik uchun kamida 1 soat bo'sh vaqt ajratish.", active: false },
+        { id: 'auto_2', name: "Sinflar uchun fortochka (oyna) qoldirmaslik", desc: "O'quvchilar dars jadvalida ochiq paralar (bo'sh dars) bo'lmaydi.", active: true },
+        { id: 'auto_3', name: "Asosiy fanlarni erta qo'yish", desc: "Matematika, Ona tili, Fizika kabi qiyin fanlarni kunning birinchi yarmiga (1-2 paralarga) joylashtirish.", active: false },
+        { id: 'auto_4', name: "Tanaffus va tushlik (O'qituvchilar)", desc: "O'qituvchilarga kun o'rtasida tushlik uchun kamida 1 para bo'sh vaqt ajratish.", active: false },
       ],
       toggleAutoRule: (id) => set((s) => ({
         autoRules: s.autoRules.map(r => r.id === id ? { ...r, active: !r.active } : r)
@@ -660,6 +660,32 @@ export const useDataStore = create<DataState>()(
     }),
     {
       name: 'aqilli-jadval-data',
+      merge: (persistedState: any, currentState) => {
+        const persisted = persistedState && typeof persistedState === 'object' ? persistedState : {};
+        const legacy = new Set([
+          'Direktor:\n________________',
+          '«___» __________ 202__ yil',
+          '________________',
+        ]);
+        const ph = persisted.exportHeader;
+        const ch = currentState.exportHeader;
+        const pick = (v: string | undefined, fb: string) =>
+          !v || !v.trim() || legacy.has(v.trim()) ? fb : v;
+        return {
+          ...currentState,
+          ...persisted,
+          exportHeader: {
+            directorLine: pick(ph?.directorLine, ch.directorLine),
+            dateLine: pick(ph?.dateLine, ch.dateLine),
+            methodistTitle: pick(ph?.methodistTitle, ch.methodistTitle),
+            methodistName: pick(ph?.methodistName, ch.methodistName),
+          },
+          pairSlots:
+            Array.isArray(persisted.pairSlots) && persisted.pairSlots.length > 0
+              ? persisted.pairSlots
+              : DEFAULT_PAIR_SLOTS,
+        };
+      },
     }
   )
 );

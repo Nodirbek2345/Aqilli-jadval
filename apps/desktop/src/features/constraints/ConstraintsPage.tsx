@@ -5,8 +5,8 @@ import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 
 const CONSTRAINT_TYPES: { value: Constraint['type']; label: string; desc: string }[] = [
-  { value: 'max_hours_per_day', label: 'Kunlik maksimal soat', desc: "O'qituvchi kuniga necha soatdan ortiq dars o'tmasligi kerak" },
-  { value: 'no_gaps', label: "Bo'sh dars yo'q", desc: "Guruh darslar orasida bo'sh soat bo'lmasligi kerak" },
+  { value: 'max_hours_per_day', label: 'Kunlik maksimal para', desc: "O'qituvchi kuniga necha paradan ortiq dars o'tmasligi kerak" },
+  { value: 'no_gaps', label: "Bo'sh dars yo'q", desc: "Guruh darslar orasida bo'sh para bo'lmasligi kerak" },
   { value: 'teacher_unavailable', label: "O'qituvchi band", desc: "O'qituvchi ma'lum kunlarda dars bermaydi" },
   { value: 'room_preference', label: 'Xona afzalligi', desc: "Fan ma'lum xonada o'tilishi kerak" },
   { value: 'consecutive_lessons', label: 'Ketma-ket darslar', desc: "Ma'lum darslar ketma-ket bo'lishi kerak" },
@@ -69,7 +69,7 @@ export function ConstraintsPage() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-sm font-medium mb-1">Qoida nomi *</label>
-            <input type="text" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full px-3 py-2 border rounded-md bg-background focus:outline-none focus:ring-2 focus:ring-brand-500" placeholder="Masalan: Kuniga 6 soatdan ko'p bo'lmasin" autoFocus />
+            <input type="text" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full px-3 py-2 border rounded-md bg-background focus:outline-none focus:ring-2 focus:ring-brand-500" placeholder="Masalan: Kuniga 4 paradan ko'p bo'lmasin" autoFocus />
           </div>
           <div>
             <label className="block text-sm font-medium mb-1">Turi</label>

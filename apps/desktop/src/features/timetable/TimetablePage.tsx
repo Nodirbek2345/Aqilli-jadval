@@ -1,13 +1,14 @@
 import { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useDataStore, type TimetableEntry } from '../../stores/useDataStore';
-import { Calendar, Loader2, Trash2, Printer, FileText, FileSpreadsheet, Image as ImageIcon, ChevronDown, Sparkles, Filter, Users, UserCog, DoorOpen, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Calendar, Clock, Loader2, Trash2, Printer, FileText, FileSpreadsheet, Image as ImageIcon, ChevronDown, Sparkles, Filter, Users, UserCog, DoorOpen, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeFile } from '@tauri-apps/plugin-fs';
 import { useNavigate } from 'react-router-dom';
 import { AiAuditPanel } from '../../components/AiAuditPanel';
 import { OfficialExportModal } from '../../components/OfficialExportModal';
+import { PairTimesModal } from '../../components/PairTimesModal';
 import { useTerminology } from '../../hooks/useTerminology';
 import { analyzeTimetableConflicts } from '../../lib/conflictResolver';
 import { buildScheduleSnapshot } from '../../lib/scheduleSnapshot';
@@ -90,6 +91,12 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
   const [exporting, setExporting] = useState(false);
   const [exportDropdownOpen, setExportDropdownOpen] = useState(false);
   const [showOfficialExport, setShowOfficialExport] = useState(false);
+  const [showPairTimes, setShowPairTimes] = useState(false);
+
+  const hiddenSlotEntriesCount = useMemo(
+    () => timetable.filter((e) => e.slot >= SLOTS.length).length,
+    [timetable, SLOTS.length]
+  );
   
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>('');
@@ -213,7 +220,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
             timetable,
             header: exportHeader,
             institutionType,
-            minPairs: 4,
+            minPairs: SLOTS.length,
           });
           await invoke('export_schedule_xlsx', { doc, path });
           alert("Namunaviy Excel fayl saqlandi! (Har bir kurs alohida varaq, har bir guruh alohida A4 bet)");
@@ -400,6 +407,14 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
           )}
         </div>
         <div className="flex gap-2 relative">
+          <button
+            type="button"
+            onClick={() => setShowPairTimes(true)}
+            className="flex items-center gap-2 px-3.5 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200 dark:hover:bg-indigo-900/20 dark:hover:border-indigo-800 transition-colors text-slate-700 dark:text-slate-200 font-medium shadow-sm"
+            title="Para soni va dars vaqtlarini qo'lda kiritish"
+          >
+            <Clock className="w-4 h-4 text-indigo-500" /> Dars vaqtlari ({SLOTS.length} para)
+          </button>
           {timetable.length > 0 && (
             <>
               <div className="relative">
@@ -572,6 +587,33 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
             )}
           </div>
 
+          {hiddenSlotEntriesCount > 0 && (
+            <div className="print:hidden flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 text-xs text-amber-800 dark:text-amber-200">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                <span>
+                  Eski jadvalda {SLOTS.length} paraga sig&apos;maydigan <strong>{hiddenSlotEntriesCount} ta dars</strong> ({SLOTS.length + 1}+ qatorda) bor. Para sonini oshiring yoki jadvalni {SLOTS.length} para sifatida qayta tuzing.
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowPairTimes(true)}
+                  className="px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-800 font-semibold hover:bg-amber-100"
+                >
+                  Dars vaqtlari
+                </button>
+                <button
+                  type="button"
+                  onClick={generate}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+                >
+                  {SLOTS.length} para qilib qayta tuzish
+                </button>
+              </div>
+            </div>
+          )}
+
           <AiAuditPanel timetableId={timetableId || ''} />
 
           {/* Table Container */}
@@ -621,7 +663,12 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                         <th className="border p-2 bg-slate-50 dark:bg-slate-800/50 sticky left-0 z-20"></th>
                         {DAYS.map((_day, dIndex) => (
                           SLOTS.map((slot, sIndex) => (
-                            <th key={`${dIndex}-${sIndex}`} className="border p-1 bg-slate-50 dark:bg-slate-800/50 text-[10px] font-medium text-slate-500 text-center whitespace-pre-line w-20">
+                            <th
+                              key={`${dIndex}-${sIndex}`}
+                              title={`${slot.replace('\n', ' (')}) — vaqtni tahrirlash uchun bosing`}
+                              onClick={() => setShowPairTimes(true)}
+                              className="border p-1 bg-slate-50 dark:bg-slate-800/50 text-[10px] font-medium text-slate-500 text-center whitespace-pre-line w-20 cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-900/20 hover:text-indigo-700"
+                            >
                               {slot.split('\n')[0]}
                             </th>
                           ))
@@ -706,7 +753,12 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                           Sinf / Guruh
                         </th>
                         {SLOTS.map((slot, sIndex) => (
-                          <th key={sIndex} className="border p-3 bg-brand-50 dark:bg-brand-900/30 font-bold text-brand-800 dark:text-brand-200 text-center whitespace-pre-line min-w-[120px]">
+                          <th
+                            key={sIndex}
+                            onClick={() => setShowPairTimes(true)}
+                            title="Dars vaqtlarini o'zgartirish uchun bosing"
+                            className="border p-3 bg-brand-50 dark:bg-brand-900/30 font-bold text-brand-800 dark:text-brand-200 text-center whitespace-pre-line min-w-[120px] cursor-pointer hover:bg-brand-100/70 dark:hover:bg-brand-900/50 transition-colors"
+                          >
                             {slot}
                           </th>
                         ))}
@@ -739,8 +791,15 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                 <table className="w-full border-collapse">
                   <thead>
                     <tr>
-                      <th className="border p-4 bg-slate-100 dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-300 w-32 shadow-sm rounded-tl-lg">
-                        Vaqt
+                      <th
+                        onClick={() => setShowPairTimes(true)}
+                        title="Dars vaqtlarini qo'lda kiritish uchun bosing"
+                        className="border p-4 bg-slate-100 dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-300 w-32 shadow-sm rounded-tl-lg cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-900/25 hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors"
+                      >
+                        <span className="inline-flex items-center justify-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-indigo-500 print:hidden" />
+                          Vaqt
+                        </span>
                       </th>
                       {DAYS.map((day, dIdx) => (
                         <th
@@ -759,7 +818,11 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                   <tbody>
                     {SLOTS.map((slotTime, slotIndex) => (
                       <tr key={slotIndex} className="hover:bg-slate-50/30 dark:hover:bg-slate-800/20 transition-colors">
-                        <td className="border p-3 bg-slate-50 dark:bg-slate-800/50 text-xs text-center whitespace-pre-line font-semibold text-slate-500 dark:text-slate-400">
+                        <td
+                          onClick={() => setShowPairTimes(true)}
+                          title="Dars vaqtlarini o'zgartirish uchun bosing"
+                          className="border p-3 bg-slate-50 dark:bg-slate-800/50 text-xs text-center whitespace-pre-line font-semibold text-slate-500 dark:text-slate-400 cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-900/25 hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors"
+                        >
                           <span className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1">{slotTime.split('\n')[0]}</span>
                           {slotTime.split('\n')[1]}
                         </td>
@@ -795,6 +858,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
       )}
 
       <OfficialExportModal isOpen={showOfficialExport} onClose={() => setShowOfficialExport(false)} />
+      <PairTimesModal isOpen={showPairTimes} onClose={() => setShowPairTimes(false)} />
       <style>{`
         @media print {
           @page { size: landscape; margin: 10mm; }

@@ -242,7 +242,7 @@ impl ExportEngine {
 
             t_sheet.write_with_format(2, 0, "O'qituvchi", &header_format)?;
             t_sheet.set_column_width(0, 24)?;
-            t_sheet.write_with_format(2, 1, "Jami soat", &header_format)?;
+            t_sheet.write_with_format(2, 1, "Jami para", &header_format)?;
             t_sheet.set_column_width(1, 11)?;
 
             for (d_idx, day) in DAYS.iter().enumerate() {

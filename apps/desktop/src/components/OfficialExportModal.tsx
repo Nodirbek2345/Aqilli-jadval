@@ -1,13 +1,26 @@
 import { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
-import { X, FileSpreadsheet, Printer, Image as ImageIcon, Loader2 } from 'lucide-react';
+import { X, FileSpreadsheet, Printer, Image as ImageIcon, Loader2, RotateCcw } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeFile } from '@tauri-apps/plugin-fs';
+import { toPng } from 'html-to-image';
 import { useDataStore } from '../stores/useDataStore';
-import { buildScheduleDoc } from '../lib/scheduleDoc';
+import { DEFAULT_HEADER, buildScheduleDoc, resolveExportHeader } from '../lib/scheduleDoc';
+import { getNormalizedPairSlots } from '../lib/scheduleConfig';
 import { ScheduleSheet } from './ScheduleSheet';
+
+const dataUrlToBytes = (dataUrl: string): Uint8Array => {
+  const base64 = dataUrl.split(',')[1] || '';
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+};
+
+export const sheetToPng = (sheet: HTMLElement) =>
+  toPng(sheet, { pixelRatio: 2, backgroundColor: '#fff', style: { margin: '0' } });
 
 export function OfficialExportModal({
   isOpen,
@@ -25,15 +38,20 @@ export function OfficialExportModal({
       rooms: s.rooms,
       timetable: s.timetable,
       institutionType: s.institutionType,
+      pairSlots: s.pairSlots,
       exportHeader: s.exportHeader,
       setExportHeader: s.setExportHeader,
     }))
   );
 
   const [scope, setScope] = useState<'ALL' | string>('ALL');
-  const [showApproval, setShowApproval] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
+
+  const effectiveHeader = useMemo(
+    () => resolveExportHeader(store.exportHeader),
+    [store.exportHeader]
+  );
 
   const doc = useMemo(
     () =>
@@ -44,10 +62,10 @@ export function OfficialExportModal({
         subjects: store.subjects,
         rooms: store.rooms,
         timetable: store.timetable,
-        header: store.exportHeader,
+        header: effectiveHeader,
         institutionType: store.institutionType,
         targetGroupId: scope === 'ALL' ? undefined : scope,
-        minPairs: 4,
+        minPairs: getNormalizedPairSlots(store.pairSlots).length,
       }),
     [
       store.groups,
@@ -56,8 +74,9 @@ export function OfficialExportModal({
       store.subjects,
       store.rooms,
       store.timetable,
-      store.exportHeader,
+      effectiveHeader,
       store.institutionType,
+      store.pairSlots,
       scope,
     ]
   );
@@ -103,26 +122,27 @@ export function OfficialExportModal({
     if (!previewRef.current) return;
     setBusy('png');
     try {
+      const selectedGroup =
+        scope !== 'ALL' ? store.groups.find((g) => g.id === scope)?.name : undefined;
+      const safeGroup = selectedGroup
+        ? selectedGroup.replace(/[\\/?*[\]:]/g, '-')
+        : 'barcha';
       const path = await save({
-        defaultPath: scope === 'ALL' ? 'jadval-barcha.png' : 'jadval-guruh.png',
+        defaultPath: `jadval-${safeGroup}.png`,
         filters: [{ name: 'PNG Image', extensions: ['png'] }],
       });
       if (!path) return;
 
-      const [{ default: html2canvas }] = await Promise.all([import('html2canvas')]);
-      const canvas = await html2canvas(previewRef.current, {
-        scale: 2,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-      });
-      const blob = await new Promise<Blob>((resolve, reject) =>
-        canvas.toBlob(
-          (b) => (b ? resolve(b) : reject(new Error('PNG yaratib bo‘lmadi'))),
-          'image/png'
-        )
-      );
-      await writeFile(path, new Uint8Array(await blob.arrayBuffer()));
-      alert('PNG rasm muvaffaqiyatli saqlandi!');
+      // Capture the full .schedule-sheet block (header + table + footer) for crisp single-group Telegram PNG
+      const target =
+        flatGroups.length === 1
+          ? (previewRef.current.querySelector('.schedule-sheet') as HTMLElement | null) ||
+            previewRef.current
+          : previewRef.current;
+
+      const dataUrl = await sheetToPng(target);
+      await writeFile(path, dataUrlToBytes(dataUrl));
+      alert('PNG rasm muvaffaqiyatli saqlandi! (Tepa yozuvlar va imzo bilan)');
     } catch (err: any) {
       alert('PNG eksportda xatolik:\n' + (err?.message || String(err)));
     } finally {
@@ -175,21 +195,24 @@ export function OfficialExportModal({
                 </select>
               </div>
 
-              <label className="flex items-center gap-2 text-xs cursor-pointer p-2.5 rounded-lg border bg-muted/30">
-                <input
-                  type="checkbox"
-                  checked={showApproval}
-                  onChange={(e) => setShowApproval(e.target.checked)}
-                  className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
-                />
-                <span>“Tasdiqlayman” va imzo qismi (Telegram PNG uchun o&apos;chirish mumkin)</span>
-              </label>
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Tepa yozuvlar va imzo (majburiy)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => store.setExportHeader(DEFAULT_HEADER)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-600 hover:underline"
+                >
+                  <RotateCcw className="w-3 h-3" /> Standart
+                </button>
+              </div>
 
               <div>
                 <label className="block text-xs font-semibold mb-1">Direktor satri</label>
                 <textarea
                   rows={2}
-                  value={store.exportHeader.directorLine}
+                  value={effectiveHeader.directorLine}
                   onChange={(e) => store.setExportHeader({ directorLine: e.target.value })}
                   className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-background"
                 />
@@ -199,7 +222,7 @@ export function OfficialExportModal({
                 <label className="block text-xs font-semibold mb-1">Sana satri</label>
                 <input
                   type="text"
-                  value={store.exportHeader.dateLine}
+                  value={effectiveHeader.dateLine}
                   onChange={(e) => store.setExportHeader({ dateLine: e.target.value })}
                   className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-background"
                 />
@@ -209,7 +232,7 @@ export function OfficialExportModal({
                 <label className="block text-xs font-semibold mb-1">Metodist / bo‘lim boshlig‘i lavozimi</label>
                 <input
                   type="text"
-                  value={store.exportHeader.methodistTitle}
+                  value={effectiveHeader.methodistTitle}
                   onChange={(e) => store.setExportHeader({ methodistTitle: e.target.value })}
                   className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-background"
                 />
@@ -219,7 +242,7 @@ export function OfficialExportModal({
                 <label className="block text-xs font-semibold mb-1">Metodist ismi</label>
                 <input
                   type="text"
-                  value={store.exportHeader.methodistName}
+                  value={effectiveHeader.methodistName}
                   onChange={(e) => store.setExportHeader({ methodistName: e.target.value })}
                   className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-background"
                 />
@@ -268,7 +291,7 @@ export function OfficialExportModal({
               <div ref={previewRef} className="flex flex-col gap-6 items-center bg-white py-4 px-2 mx-auto w-fit">
                 {flatGroups.map((g, idx) => (
                   <div key={`${g.title}-${idx}`} className="shadow-sm border border-slate-300 bg-white p-4">
-                    <ScheduleSheet group={g} header={doc.header} showApproval={showApproval} />
+                    <ScheduleSheet group={g} header={doc.header} />
                   </div>
                 ))}
               </div>
@@ -281,7 +304,7 @@ export function OfficialExportModal({
       {createPortal(
         <div className="official-print-portal">
           {flatGroups.map((g, idx) => (
-            <ScheduleSheet key={`print-${g.title}-${idx}`} group={g} header={doc.header} showApproval={showApproval} />
+            <ScheduleSheet key={`print-${g.title}-${idx}`} group={g} header={doc.header} />
           ))}
         </div>,
         document.body

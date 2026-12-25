@@ -30,7 +30,7 @@ export function WorkloadPage() {
             Dars Yuklamalari
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            O'qituvchilarning jami dars soatlari va limitlari hisoboti
+            O'qituvchilarning jami dars paralari va limitlari hisoboti
           </p>
         </div>
         <button 
@@ -48,7 +48,7 @@ export function WorkloadPage() {
               <tr>
                 <th className="px-6 py-4 font-medium text-muted-foreground w-1/3">O'qituvchi</th>
                 <th className="px-6 py-4 font-medium text-muted-foreground">Biriktirilgan darslar</th>
-                <th className="px-6 py-4 font-medium text-muted-foreground text-center">Jami soat</th>
+                <th className="px-6 py-4 font-medium text-muted-foreground text-center">Jami para</th>
                 <th className="px-6 py-4 font-medium text-muted-foreground w-1/3">Yuklama holati</th>
               </tr>
             </thead>
@@ -75,7 +75,7 @@ export function WorkloadPage() {
                       <div className={`inline-flex items-center justify-center w-10 h-10 rounded-full font-bold ${w.isOverloaded ? 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400' : 'bg-brand-50 text-brand-600 dark:bg-brand-900/30 dark:text-brand-400'}`}>
                         {w.totalHours}
                       </div>
-                      <div className="text-[10px] text-muted-foreground mt-1">/ {w.maxHoursPerWeek} soat</div>
+                      <div className="text-[10px] text-muted-foreground mt-1">/ {w.maxHoursPerWeek} para</div>
                     </td>
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">

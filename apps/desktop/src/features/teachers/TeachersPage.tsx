@@ -95,7 +95,7 @@ export function TeachersPage() {
                   <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Ism-familiya</th>
                   <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Telefon</th>
                   <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Email</th>
-                  <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Haftalik soat</th>
+                  <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Haftalik para</th>
                   <th className="text-right px-4 py-3 text-sm font-medium text-muted-foreground">Amallar</th>
                 </tr>
               </thead>
@@ -142,7 +142,7 @@ export function TeachersPage() {
             </div>
           </div>
           <div>
-            <label className="block text-sm font-medium mb-1">Haftalik maksimal soat</label>
+            <label className="block text-sm font-medium mb-1">Haftalik maksimal para</label>
             <input type="number" value={form.maxHoursPerWeek} onChange={(e) => setForm({ ...form, maxHoursPerWeek: Number(e.target.value) })} className="w-full px-3 py-2 border rounded-md bg-background focus:outline-none focus:ring-2 focus:ring-brand-500" min={1} max={40} />
           </div>
           <div className="flex justify-end gap-3 pt-2">
