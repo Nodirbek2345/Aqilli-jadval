@@ -137,7 +137,12 @@ export function TimetableGeneratePage() {
     groupsCovered: number;
     unplacedCount: number;
     unplacedLessons: { lessonId: string; groupName: string; subjectName: string; count: number; reason?: string }[];
+    fourthParaCount: number;
+    elapsedSec: number;
+    usedStrictThree: boolean;
+    groupBalance: { groupId: string; groupName: string; counts: number[]; total: number }[];
   } | null>(null);
+  const [elapsedMs, setElapsedMs] = useState(0);
   const [copyNotice, setCopyNotice] = useState<string>('');
   const [showPairTimes, setShowPairTimes] = useState(false);
   const [activeTab, setActiveTab] = useState<ConfigTab>('groups');
@@ -145,7 +150,8 @@ export function TimetableGeneratePage() {
   const [subjectSearch, setSubjectSearch] = useState('');
   const [keepPreviousTimetable, setKeepPreviousTimetable] = useState(true);
   const [oldArchiveName, setOldArchiveName] = useState('');
-  const [onlyThreeParas, setOnlyThreeParas] = useState(true);
+  // Default FALSE = smart mode (1-3-para FIRST, auto-overflow extra paras to 4-para so nothing gets left unplaced!)
+  const [onlyThreeParas, setOnlyThreeParas] = useState(false);
   const [groupScopeMode, setGroupScopeMode] = useState<'all' | 'selected'>('all');
   const [selectedGenGroupIds, setSelectedGenGroupIds] = useState<string[]>([]);
   const [genGroupSearch, setGenGroupSearch] = useState('');
@@ -248,17 +254,31 @@ export function TimetableGeneratePage() {
       blockers.push("Kamida 1 ta hafta kuni ochiq bo'lishi kerak.");
     }
 
+    const openThreeCap = openDaysCount * 3;
+    const overflowGroups = effectiveGenGroups
+      .map((g) => {
+        const hrs = lessons
+          .filter((l) => l.groupId === g.id)
+          .reduce((sum, l) => sum + Math.max(0, l.weeklyHours), 0);
+        return { id: g.id, name: g.name, hours: hrs };
+      })
+      .filter((x) => pairCount >= 4 && x.hours > openThreeCap);
+
     return {
       filledGroups,
       emptyGroups,
       templateGroup,
       blockers,
       totalRoomSlotsNeeded,
+      overflowGroups,
+      openThreeCap,
     };
   }, [
     groups,
+    effectiveGenGroups,
     lessons,
     openDaysCount,
+    pairCount,
   ]);
 
   const isReady =
@@ -280,13 +300,23 @@ export function TimetableGeneratePage() {
     );
   };
 
-  const startGeneration = async () => {
+  const startGeneration = async (opts?: { forceAllowFourthPara?: boolean; skipArchive?: boolean }) => {
     if (!isReady) return;
+    const useStrictThree = opts?.forceAllowFourthPara ? false : onlyThreeParas;
+    if (opts?.forceAllowFourthPara) {
+      setOnlyThreeParas(false);
+    }
+    const startedAt = performance.now();
+    setElapsedMs(0);
     setGenerating(true);
     setCurrentStep(0);
-    setProgress(0);
+    setProgress(4);
     setErrorMsg('');
     setGenSummary(null);
+
+    const timerId = setInterval(() => {
+      setElapsedMs(Math.round(performance.now() - startedAt));
+    }, 100);
 
     let unlisten: any;
 
@@ -377,7 +407,7 @@ export function TimetableGeneratePage() {
             pairCount,
           }),
           preferEarlyDays,
-          allowFourthParaAuto: !onlyThreeParas,
+          allowFourthParaAuto: !useStrictThree,
         },
       });
 
@@ -400,15 +430,47 @@ export function TimetableGeneratePage() {
         if (gid) coveredSet.add(gid);
       }
 
-      if (keepPreviousTimetable && timetable.length > 0) {
+      if (!opts?.skipArchive && keepPreviousTimetable && timetable.length > 0) {
         archiveCurrentTimetable(oldArchiveName.trim() || undefined);
       }
       const unplacedLessons: { lessonId: string; groupName: string; subjectName: string; count: number; reason?: string }[] =
         Array.isArray(result.unplacedLessons) ? result.unplacedLessons : [];
       const unplacedCount: number = result.unplacedCount ?? unplacedLessons.reduce((acc, u) => acc + u.count, 0);
 
+      // Compute exact 4th-para usage and per-group daily para balance for transparent verification
+      const openDays = getOpenDayIndices(closedDays);
+      let fourthParaCount = 0;
+      const groupDayMap = new Map<string, Map<number, number>>();
+      for (const e of generatedEntries) {
+        if (e.slot >= 3) fourthParaCount++;
+        const gid = lessonGroupMap.get(e.lessonId);
+        if (!gid) continue;
+        let dm = groupDayMap.get(gid);
+        if (!dm) {
+          dm = new Map();
+          groupDayMap.set(gid, dm);
+        }
+        dm.set(e.day, (dm.get(e.day) || 0) + 1);
+      }
+      const groupBalance = targetGroups
+        .filter((g) => groupDayMap.has(g.id))
+        .map((g) => {
+          const dm = groupDayMap.get(g.id)!;
+          const counts = openDays.map((d) => dm.get(d) || 0);
+          return {
+            groupId: g.id,
+            groupName: g.name,
+            counts,
+            total: counts.reduce((a, b) => a + b, 0),
+          };
+        });
+      const elapsedSec = Number(((performance.now() - startedAt) / 1000).toFixed(1));
+
       setTimetable(entries);
       setTimetableId(result.timetableId);
+      setCurrentStep(7);
+      setProgress(100);
+      setElapsedMs(Math.round(performance.now() - startedAt));
       setGenSummary({
         entries: entries.length,
         hardConflicts: result.hardConflicts ?? 0,
@@ -416,19 +478,18 @@ export function TimetableGeneratePage() {
         groupsCovered: coveredSet.size,
         unplacedCount,
         unplacedLessons,
+        fourthParaCount,
+        elapsedSec,
+        usedStrictThree: useStrictThree,
+        groupBalance,
       });
-
-      if (unplacedCount === 0) {
-        setTimeout(() => {
-          navigate('/timetable/weekly');
-        }, 1500);
-      }
     } catch (e: any) {
       console.error(e);
       const errorStr = typeof e === 'string' ? e : e?.message || JSON.stringify(e);
       setErrorMsg(errorStr);
       setGenerating(false);
     } finally {
+      clearInterval(timerId);
       if (unlisten) unlisten();
     }
   };
@@ -480,22 +541,54 @@ export function TimetableGeneratePage() {
             </div>
 
             {pairCount >= 4 && (
-              <label className="w-full text-left flex items-start gap-2.5 p-3 rounded-xl border border-emerald-400/45 bg-emerald-500/10 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={onlyThreeParas}
-                  onChange={(e) => setOnlyThreeParas(e.target.checked)}
-                  className="mt-0.5 rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500"
-                />
-                <div className="text-xs">
-                  <div className="font-bold text-slate-800 dark:text-slate-100">
-                    Avval faqat 1-, 2-, 3-paralarni bo&apos;sh qoldirmasdan to&apos;ldirish (4-para qo&apos;lda qo&apos;yish uchun bo&apos;sh qoladi)
-                  </div>
-                  <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                    Yoqilgan bo&apos;lsa, AI darslarni faqat 1–3-paralarga zich joylashtiradi. 4-paraga ehtiyoj tug&apos;ilsa, Muharrirda qo&apos;lda qo&apos;shasiz.
+              <div className="w-full text-left p-3.5 rounded-xl border border-emerald-400/45 bg-emerald-500/10 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                    Para taqsimoti rejimi:
+                  </span>
+                  <div className="inline-flex rounded-lg border border-border/70 overflow-hidden text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setOnlyThreeParas(false)}
+                      className={`px-3 py-1.5 font-bold transition-colors ${
+                        !onlyThreeParas ? 'bg-emerald-600 text-white' : 'bg-card hover:bg-muted'
+                      }`}
+                    >
+                      Aqlli: 1–3-para → 4-para
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOnlyThreeParas(true)}
+                      className={`px-3 py-1.5 font-bold transition-colors border-l border-border/60 ${
+                        onlyThreeParas ? 'bg-amber-600 text-white' : 'bg-card hover:bg-muted'
+                      }`}
+                    >
+                      Faqat 1–3-para
+                    </button>
                   </div>
                 </div>
-              </label>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                  {!onlyThreeParas ? (
+                    <>
+                      <strong>Tavsiya etilgan rejim:</strong> AI avval barcha ochiq kunlarga <strong>1–3-paralarni</strong> zich joylashtiradi.
+                      Agar biror guruh <strong>{readiness.openThreeCap} paraga</strong> sig&apos;masa, faqat ortiqcha darslar avtomatik <strong>4-paraga</strong> konfliktsiz qo&apos;yiladi.
+                    </>
+                  ) : (
+                    <>
+                      AI faqat <strong>1–3-paralarni</strong> ({readiness.openThreeCap} ta joy) to&apos;ldiradi va 4-parani bo&apos;sh qoldiradi.
+                      {readiness.openThreeCap} paradan ortiq darslar keyinroq 1 tugma bilan 4-paraga avtomatik joylanishi yoki qo&apos;lda qo&apos;shilishi mumkin.
+                    </>
+                  )}
+                </p>
+                {readiness.overflowGroups.length > 0 && (
+                  <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-white/40 dark:bg-white/10 border border-border/40 text-slate-700 dark:text-slate-200">
+                    <strong>{readiness.openThreeCap} paradan ortiq yuklamali guruhlar ({readiness.overflowGroups.length} ta):</strong>{' '}
+                    {readiness.overflowGroups.slice(0, 8).map((g) => `${g.name} (${g.hours}p)`).join(', ')}
+                    {readiness.overflowGroups.length > 8 ? ` va yana ${readiness.overflowGroups.length - 8} ta` : ''}{' '}
+                    → {!onlyThreeParas ? 'ortiqcha paralar avtomatik 4-paraga qo‘yiladi.' : 'ortiqcha paralar 4-para uchun qoladi.'}
+                  </div>
+                )}
+              </div>
             )}
 
             {/* Group scope selector: ALL groups OR choose specific multiple groups with FULL visible names */}
@@ -1259,8 +1352,8 @@ export function TimetableGeneratePage() {
             <div>
               {isReady ? (
                 <button
-                  onClick={startGeneration}
-                  className="w-full relative overflow-hidden group flex items-center justify-center gap-3 bg-gradient-to-r from-brand-600 via-indigo-600 to-brand-700 text-white p-4 rounded-xl text-base font-bold transition-all hover:shadow-[0_0_30px_rgba(79,70,229,0.35)] hover:-translate-y-0.5"
+                  onClick={() => void startGeneration()}
+                  className="w-full relative overflow-hidden group flex items-center justify-center gap-3 bg-gradient-to-r from-brand-600 via-indigo-600 to-brand-700 text-white p-4 rounded-xl text-base font-bold transition-[transform,box-shadow] duration-150 hover:shadow-[0_0_30px_rgba(79,70,229,0.35)] hover:-translate-y-0.5"
                 >
                   <Sparkles className="w-5 h-5" />
                   <span>
@@ -1293,8 +1386,34 @@ export function TimetableGeneratePage() {
               />
             </div>
 
-            <h3 className="font-extrabold text-2xl text-center bg-clip-text text-transparent bg-gradient-to-r from-brand-600 to-indigo-600 mb-6">
-              {errorMsg ? 'Xatolik yuz berdi' : STEPS[currentStep]}
+            <div className="flex items-center justify-center gap-2 mb-2">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-brand-500/15 text-brand-700 dark:text-blue-200 border border-brand-400/30 tabular-nums">
+                <Clock className="w-3 h-3" />
+                {genSummary ? `${genSummary.elapsedSec.toFixed(1)}s` : `${(elapsedMs / 1000).toFixed(1)}s`}
+              </span>
+              <span className="text-[11px] font-semibold text-muted-foreground tabular-nums">
+                {progress}%
+              </span>
+            </div>
+
+            <h3 className={`font-extrabold text-2xl text-center mb-5 ${
+              errorMsg
+                ? 'text-red-600 dark:text-rose-300'
+                : genSummary && genSummary.hardConflicts > 0
+                  ? 'text-red-600 dark:text-rose-300'
+                  : genSummary && genSummary.unplacedCount > 0
+                    ? 'text-amber-600 dark:text-amber-300'
+                    : 'bg-clip-text text-transparent bg-gradient-to-r from-brand-600 to-indigo-600'
+            }`}>
+              {errorMsg
+                ? 'Xatolik yuz berdi'
+                : currentStep >= 7 && genSummary
+                  ? genSummary.hardConflicts > 0
+                    ? `Jadval tayyor — ${genSummary.hardConflicts} ta konflikt bor`
+                    : genSummary.unplacedCount > 0
+                      ? `Jadval tayyor — ${genSummary.unplacedCount} ta dars qoldi`
+                      : 'Konfliktsiz jadval tayyor!'
+                  : STEPS[currentStep]}
             </h3>
 
             {errorMsg && (
@@ -1326,23 +1445,94 @@ export function TimetableGeneratePage() {
               </div>
             </div>
 
-            {currentStep >= 7 && (
-              <div className="pt-6 flex flex-col items-center">
-                <div className="w-16 h-16 bg-green-100 dark:bg-green-900/30 text-green-500 rounded-full flex items-center justify-center mb-4 border border-green-200 dark:border-green-800">
-                  <CheckCircle2 className="w-8 h-8" />
+            {currentStep >= 7 && genSummary && (
+              <div className="pt-6 flex flex-col items-center gap-4">
+                <div className={`w-14 h-14 rounded-full flex items-center justify-center border ${
+                  genSummary.hardConflicts === 0 && genSummary.unplacedCount === 0
+                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-400/40'
+                    : 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-400/40'
+                }`}>
+                  {genSummary.hardConflicts === 0 && genSummary.unplacedCount === 0 ? (
+                    <CheckCircle2 className="w-7 h-7" />
+                  ) : (
+                    <AlertTriangle className="w-7 h-7" />
+                  )}
                 </div>
-                <p className="text-lg font-bold text-green-600 dark:text-emerald-300 mb-1">Jadval muvaffaqiyatli yaratildi!</p>
-                {genSummary && (
-                  <p className="text-xs text-slate-500 mb-3">
-                    {genSummary.groupsCovered} ta guruh · {genSummary.entries} ta para · Kritik to&apos;qnashuv:{' '}
-                    <strong>{genSummary.hardConflicts}</strong> · Yumshoq ogohlantirish: {genSummary.softViolations}
-                  </p>
+
+                {/* Exact KPI Summary Grid */}
+                <div className="w-full max-w-2xl grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                  <div className="rounded-xl border border-border/60 bg-white/40 dark:bg-white/10 p-2.5">
+                    <div className="text-xl font-extrabold tabular-nums">{genSummary.entries}</div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Joylashtirilgan para</div>
+                  </div>
+                  <div className="rounded-xl border border-border/60 bg-white/40 dark:bg-white/10 p-2.5">
+                    <div className="text-xl font-extrabold tabular-nums">{genSummary.groupsCovered}</div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Guruhlar</div>
+                  </div>
+                  <div className="rounded-xl border border-border/60 bg-white/40 dark:bg-white/10 p-2.5">
+                    <div className={`text-xl font-extrabold tabular-nums ${
+                      genSummary.hardConflicts === 0 ? 'text-emerald-600 dark:text-emerald-300' : 'text-red-600 dark:text-rose-300'
+                    }`}>
+                      {genSummary.hardConflicts}
+                    </div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Kritik konflikt</div>
+                  </div>
+                  <div className="rounded-xl border border-border/60 bg-white/40 dark:bg-white/10 p-2.5">
+                    <div className="text-xl font-extrabold tabular-nums text-indigo-600 dark:text-indigo-300">
+                      {genSummary.fourthParaCount}
+                    </div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">4-para band</div>
+                  </div>
+                </div>
+
+                {/* Per-group daily para balance verification */}
+                {genSummary.groupBalance.length > 0 && (
+                  <div className="w-full max-w-2xl rounded-xl border border-border/60 bg-white/35 dark:bg-white/5 p-3 text-left">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                        Kunlik taqsimot ({openDaysCount} ochiq kun)
+                      </span>
+                      <span className="text-[10px] text-muted-foreground">
+                        Yumshoq ogohlantirish: {genSummary.softViolations}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
+                      {genSummary.groupBalance.map((gb) => (
+                        <div
+                          key={gb.groupId}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-white/45 dark:bg-white/5 border border-border/40 text-[11px]"
+                        >
+                          <span className="font-semibold truncate" title={gb.groupName}>
+                            {gb.groupName}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0 tabular-nums">
+                            {gb.counts.map((c, idx) => (
+                              <span
+                                key={idx}
+                                className={`w-4 h-4 rounded text-[10px] font-bold flex items-center justify-center ${
+                                  c >= 4
+                                    ? 'bg-amber-500/25 text-amber-800 dark:text-amber-200'
+                                    : c === 3
+                                      ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-200'
+                                      : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                {c}
+                              </span>
+                            ))}
+                            <span className="text-[10px] font-bold text-muted-foreground ml-1">{gb.total}p</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 )}
-                {genSummary && genSummary.unplacedCount > 0 && (
-                  <div className="w-full max-w-lg mb-4 p-3.5 rounded-xl border border-amber-400/50 bg-amber-500/10 text-left text-xs space-y-1.5">
+
+                {genSummary.unplacedCount > 0 && (
+                  <div className="w-full max-w-2xl p-3.5 rounded-xl border border-amber-400/50 bg-amber-500/10 text-left text-xs space-y-2">
                     <div className="font-bold text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
-                      {genSummary.unplacedCount} ta dars {onlyThreeParas && pairCount >= 4 ? '1–3-paraga' : `kuniga ${pairCount} parali bo'sh joyga`} sig&apos;madi (qolganlari to&apos;liq joylashtirildi):
+                      {genSummary.unplacedCount} ta dars {genSummary.usedStrictThree && pairCount >= 4 ? '1–3-paraga' : `kuniga ${pairCount} parali bo'sh joyga`} sig&apos;madi (qolganlari to&apos;liq joylashtirildi):
                     </div>
                     <ul className="space-y-1 text-slate-700 dark:text-slate-200 max-h-40 overflow-y-auto pl-5 list-disc">
                       {genSummary.unplacedLessons.map((u) => (
@@ -1352,25 +1542,45 @@ export function TimetableGeneratePage() {
                         </li>
                       ))}
                     </ul>
-                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                      Ehtiyoj bo&apos;lsa ularni Muharrirda 4-paraga qo&apos;lda joylashtirishingiz yoki yopiq kun/paralarni ochishingiz mumkin.
-                    </p>
+                    {genSummary.usedStrictThree && pairCount >= 4 && (
+                      <button
+                        type="button"
+                        onClick={() => void startGeneration({ forceAllowFourthPara: true, skipArchive: true })}
+                        className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Qolgan {genSummary.unplacedCount} ta darsni 4-paraga avtomatik joylash
+                      </button>
+                    )}
                   </div>
                 )}
-                <div className="flex flex-wrap items-center justify-center gap-3">
-                  {genSummary && genSummary.unplacedCount > 0 && (
+
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                  {genSummary.unplacedCount > 0 && (
                     <button
                       onClick={() => navigate('/timetable/editor')}
-                      className="flex items-center gap-2 px-5 py-3 bg-brand-600 hover:bg-brand-700 text-white rounded-xl font-bold text-sm"
+                      className="flex items-center gap-2 px-4 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl font-bold text-sm"
                     >
-                      Qo&apos;lda joylashtirish <ArrowRight className="w-4 h-4" />
+                      Muharrirda joylash <ArrowRight className="w-4 h-4" />
                     </button>
                   )}
                   <button
                     onClick={() => navigate('/timetable/weekly')}
-                    className="flex items-center gap-2 px-6 py-3 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-xl font-bold text-sm"
+                    className="flex items-center gap-2 px-5 py-2.5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-xl font-bold text-sm"
                   >
                     Jadvalni ko&apos;rish <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGenerating(false);
+                      setGenSummary(null);
+                      setCurrentStep(0);
+                      setProgress(0);
+                    }}
+                    className="px-4 py-2.5 bg-card border border-border rounded-xl font-semibold text-sm hover:bg-muted transition-colors"
+                  >
+                    Sozlamalarga qaytish
                   </button>
                 </div>
               </div>

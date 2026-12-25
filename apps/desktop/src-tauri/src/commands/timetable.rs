@@ -876,7 +876,8 @@ pub async fn generate_timetable(
             slot_id_by_num.insert(ts.slot_number, ts.id);
         }
 
-        let allow_fourth_para_auto = request.allow_fourth_para_auto.unwrap_or(false);
+        // Default to smart mode: fill 1..3-para FIRST, and automatically overflow ONLY excess paras to 4-para.
+        let allow_fourth_para_auto = request.allow_fourth_para_auto.unwrap_or(true);
         let max_auto_pairs_per_day = if !allow_fourth_para_auto && time_slots.len() > 3 {
             Some(3)
         } else {
