@@ -33,6 +33,21 @@ import {
   getSlotLabels,
 } from '../../lib/scheduleConfig';
 
+/* ───────── Smart Empty-Slot Recommendation Types ───────── */
+interface SlotRecommendation {
+  lesson: any;
+  subject: any;
+  teacherNames: string;
+  placed: number;
+  required: number;
+  missing: number;
+  sameDayCount: number;
+  conflicts: string[];
+  tier: 'best' | 'available' | 'blocked';
+  score: number;
+  reason: string;
+}
+
 /* ───────── Modal ───────── */
 function CellEditModal({
   onClose,
@@ -43,9 +58,11 @@ function CellEditModal({
   subjects,
   teachers,
   groups,
+  defaultGroupId,
   existingEntry,
   existingConflicts,
   suggestion,
+  recommendations,
   onSave,
   onDelete,
   onApplySuggestion,
@@ -58,36 +75,43 @@ function CellEditModal({
   subjects: any[];
   teachers: any[];
   groups: any[];
+  defaultGroupId?: string;
   existingEntry?: any;
   existingConflicts: string[];
   suggestion: PlacementSuggestion | null;
+  recommendations: SlotRecommendation[];
   onSave: (lessonId: string, roomId: string) => void;
   onDelete?: () => void;
   onApplySuggestion?: () => void;
 }) {
   const [lessonId, setLessonId] = useState(existingEntry?.lessonId || '');
   const [roomId] = useState(existingEntry?.roomId || 'no-room');
-  const [filterGroup, setFilterGroup] = useState('');
+  const [filterGroup, setFilterGroup] = useState(defaultGroupId || '');
+  const [showBlocked, setShowBlocked] = useState(false);
 
   const filtered = filterGroup ? lessons.filter((l: any) => l.groupId === filterGroup) : lessons;
   const selLesson = lessons.find((l: any) => l.id === lessonId);
   const selSubject = selLesson ? subjects.find((s: any) => s.id === selLesson.subjectId) : null;
   const getName = (list: any[], id: string) => list.find((x: any) => x.id === id)?.name || '';
 
+  const goodRecs = recommendations.filter((r) => r.tier !== 'blocked');
+  const blockedRecs = recommendations.filter((r) => r.tier === 'blocked');
+
   return (
-    <div className="fixed inset-0 bg-slate-950/45 backdrop-blur-sm flex items-center justify-center z-50" onClick={onClose}>
+    <div className="fixed inset-0 bg-slate-950/45 backdrop-blur-sm flex items-center justify-center z-50 p-3" onClick={onClose}>
       <div
-        className="glass-modal rounded-2xl w-full max-w-lg mx-4 overflow-hidden"
+        className="glass-modal rounded-2xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between p-4 border-b border-border/60 bg-white/20 dark:bg-white/5">
+        <div className="flex items-center justify-between p-4 border-b border-border/60 bg-white/20 dark:bg-white/5 shrink-0">
           <div>
             <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
-              {existingEntry ? <Edit3 className="w-4 h-4 text-brand-500" /> : <Plus className="w-4 h-4 text-green-500" />}
+              {existingEntry ? <Edit3 className="w-4 h-4 text-brand-500" /> : <Plus className="w-4 h-4 text-emerald-500" />}
               {existingEntry ? 'Darsni tahrirlash' : "Dars qo'shish"}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               {SCHEDULE_DAYS[day]} — {slotLabel}
+              {defaultGroupId ? ` · ${getName(groups, defaultGroupId)}` : ''}
             </p>
           </div>
           <button onClick={onClose} className="p-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg">
@@ -95,7 +119,7 @@ function CellEditModal({
           </button>
         </div>
 
-        <div className="p-4 space-y-3">
+        <div className="p-4 space-y-3 overflow-y-auto flex-1">
           {existingConflicts.length > 0 && (
             <div className="p-3 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 space-y-2">
               <div className="flex items-start gap-2 text-xs text-red-700 dark:text-red-300 font-medium">
@@ -119,35 +143,149 @@ function CellEditModal({
             </div>
           )}
 
-          <select
-            value={filterGroup}
-            onChange={(e) => {
-              setFilterGroup(e.target.value);
-              setLessonId('');
-            }}
-            className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-sm"
-          >
-            <option value="">Barcha sinflar / guruhlar</option>
-            {groups.map((g: any) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
+          {/* Smart Recommendations for Empty/Current Slot */}
+          {!existingEntry && recommendations.length > 0 && (
+            <div className="rounded-xl border border-emerald-400/45 bg-emerald-500/10 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Aqilli tavsiyalar ({goodRecs.length} ta konfliktsiz)
+                </span>
+                {blockedRecs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowBlocked((v) => !v)}
+                    className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:underline"
+                  >
+                    {showBlocked ? 'Bandlarini yashirish' : `Band / yopiq (${blockedRecs.length})`}
+                  </button>
+                )}
+              </div>
 
-          <select
-            value={lessonId}
-            onChange={(e) => setLessonId(e.target.value)}
-            className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-sm"
-          >
-            <option value="">— Darsni tanlang —</option>
-            {filtered.map((l: any) => (
-              <option key={l.id} value={l.id}>
-                {getName(subjects, l.subjectId)} — {getName(groups, l.groupId)} (
-                {l.teacherIds?.map((t: string) => getName(teachers, t)).join(', ')})
-              </option>
-            ))}
-          </select>
+              {goodRecs.length > 0 ? (
+                <div className="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">
+                  {goodRecs.map((rec) => {
+                    const isBest = rec.tier === 'best';
+                    return (
+                      <div
+                        key={rec.lesson.id}
+                        className={`flex items-center justify-between gap-2 p-2 rounded-lg border text-xs transition-colors ${
+                          isBest
+                            ? 'bg-white/75 dark:bg-white/10 border-emerald-400/60'
+                            : 'bg-white/45 dark:bg-white/5 border-border/50'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2 min-w-0 flex-1">
+                          <div
+                            className="w-2.5 h-2.5 rounded-full shrink-0 mt-1"
+                            style={{ backgroundColor: rec.subject?.color || '#3b82f6' }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-slate-900 dark:text-white leading-tight truncate">
+                              {rec.subject?.name || 'Fan'}
+                            </div>
+                            <div className="text-[10px] text-slate-600 dark:text-slate-300 truncate">
+                              {rec.teacherNames || '—'}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1 mt-1">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-bold tabular-nums ${
+                                  rec.placed === 0
+                                    ? 'bg-amber-500/25 text-amber-800 dark:text-amber-200'
+                                    : rec.missing > 0
+                                      ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-200'
+                                      : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                {rec.placed}/{rec.required} para
+                              </span>
+                              <span className="text-[9px] font-medium text-slate-600 dark:text-slate-300">
+                                {rec.reason}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onSave(rec.lesson.id, roomId || 'no-room')}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold shrink-0 transition-colors ${
+                            isBest
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              : 'bg-brand-600 hover:bg-brand-700 text-white'
+                          }`}
+                        >
+                          Qo&apos;yish
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="text-xs text-amber-800 dark:text-amber-200 font-medium py-1">
+                  Bu joyga konfliktsiz qo&apos;ysa bo&apos;ladigan fan topilmadi — pastda «Band / yopiq» tugmasi orqali sababini ko&apos;ring.
+                </div>
+              )}
+
+              {showBlocked && blockedRecs.length > 0 && (
+                <div className="pt-2 border-t border-border/40 space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-300">
+                    Nega qo&apos;yib bo&apos;lmaydi:
+                  </div>
+                  {blockedRecs.map((rec) => (
+                    <div
+                      key={rec.lesson.id}
+                      className="flex items-start justify-between gap-2 px-2 py-1.5 rounded-lg bg-red-500/10 border border-red-400/30 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-semibold text-slate-800 dark:text-slate-100">
+                          {rec.subject?.name || 'Fan'}
+                        </span>
+                        <span className="text-slate-500 dark:text-slate-300"> ({rec.teacherNames})</span>
+                        <div className="text-[10px] text-red-700 dark:text-rose-200 mt-0.5">
+                          {rec.conflicts[0]}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="pt-1 border-t border-border/40 space-y-2">
+            <div className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
+              Qo&apos;lda tanlash
+            </div>
+            <select
+              value={filterGroup}
+              onChange={(e) => {
+                setFilterGroup(e.target.value);
+                setLessonId('');
+              }}
+              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-sm"
+            >
+              <option value="">Barcha sinflar / guruhlar</option>
+              {groups.map((g: any) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={lessonId}
+              onChange={(e) => setLessonId(e.target.value)}
+              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-sm"
+            >
+              <option value="">— Darsni tanlang —</option>
+              {filtered.map((l: any) => (
+                <option key={l.id} value={l.id}>
+                  {getName(subjects, l.subjectId)} — {getName(groups, l.groupId)} (
+                  {l.teacherIds?.map((t: string) => getName(teachers, t)).join(', ')})
+                </option>
+              ))}
+            </select>
+          </div>
 
           {rooms.length > 0 && roomId !== 'no-room' && (
             <div className="text-[11px] text-slate-500">
@@ -167,7 +305,7 @@ function CellEditModal({
           )}
         </div>
 
-        <div className="flex items-center justify-between p-4 border-t border-border/60 bg-white/15 dark:bg-white/5">
+        <div className="flex items-center justify-between p-4 border-t border-border/60 bg-white/15 dark:bg-white/5 shrink-0">
           {existingEntry && onDelete ? (
             <button
               onClick={onDelete}
@@ -602,6 +740,82 @@ export function TimetableEditorPage() {
     if (!activeModalEntry || activeModalConflicts.length === 0) return null;
     return findBestPlacement(activeModalEntry, timetable, lessons, groups, rooms, constraints, teachers, scheduleOpts);
   }, [activeModalEntry, activeModalConflicts.length, timetable, lessons, groups, rooms, constraints, teachers, scheduleOpts]);
+
+  const computeRecommendationsForSlot = useCallback(
+    (groupId: string, day: number, slot: number): SlotRecommendation[] => {
+      if (!groupId) return [];
+      const groupLessons = lessons.filter((l) => l.groupId === groupId);
+      const daySubjectCounts = new Map<string, number>();
+      for (const e of timetable) {
+        if (e.day !== day) continue;
+        const l = lessonMap.get(e.lessonId);
+        if (!l || l.groupId !== groupId) continue;
+        daySubjectCounts.set(l.subjectId, (daySubjectCounts.get(l.subjectId) || 0) + 1);
+      }
+
+      const recs: SlotRecommendation[] = groupLessons.map((l) => {
+        const subject = subjectMap.get(l.subjectId);
+        const teacherNames = (l.teacherIds || [])
+          .map((tid) => teacherMap.get(tid)?.name || '')
+          .filter(Boolean)
+          .join(', ');
+        const placed = lessonPlacedCounts.get(l.id) || 0;
+        const required = l.weeklyHours;
+        const missing = Math.max(0, required - placed);
+        const sameDayCount = daySubjectCounts.get(l.subjectId) || 0;
+        const conflicts = checkConflicts(l.id, day, slot, 'no-room', []);
+
+        let tier: SlotRecommendation['tier'];
+        let score = 0;
+        let reason = '';
+
+        if (conflicts.length > 0) {
+          tier = 'blocked';
+          score = -1000;
+          reason = conflicts[0];
+        } else if (missing > 0 && sameDayCount === 0) {
+          tier = 'best';
+          score = (placed === 0 ? 500 : 250) + missing * 40;
+          reason = placed === 0 ? 'Jadvalda yo‘q · konfliktsiz' : `${missing} para yetishmayapti · bu kunda yo‘q`;
+        } else if (missing > 0) {
+          tier = 'available';
+          score = (placed === 0 ? 180 : 120) + missing * 15;
+          reason = `${missing} para qolgan (bu kunda ${sameDayCount} marta bor)`;
+        } else if (sameDayCount === 0) {
+          tier = 'available';
+          score = 60;
+          reason = 'Konfliktsiz (reja to‘lgan)';
+        } else {
+          tier = 'available';
+          score = 10;
+          reason = `Reja to‘lgan · bu kunda ${sameDayCount} marta bor`;
+        }
+
+        return {
+          lesson: l,
+          subject,
+          teacherNames,
+          placed,
+          required,
+          missing,
+          sameDayCount,
+          conflicts,
+          tier,
+          score,
+          reason,
+        };
+      });
+
+      recs.sort((a, b) => b.score - a.score || (a.subject?.name || '').localeCompare(b.subject?.name || ''));
+      return recs;
+    },
+    [lessons, timetable, lessonMap, subjectMap, teacherMap, lessonPlacedCounts, checkConflicts]
+  );
+
+  const activeModalRecommendations = useMemo(() => {
+    if (!editModal || activeModalEntry || !selectedGroupId) return [];
+    return computeRecommendationsForSlot(selectedGroupId, editModal.day, editModal.slot);
+  }, [editModal, activeModalEntry, selectedGroupId, computeRecommendationsForSlot]);
 
   const handleApplySuggestion = useCallback(() => {
     if (!activeModalEntry || !activeModalSuggestion) return;
@@ -1090,12 +1304,14 @@ export function TimetableEditorPage() {
                                 Yopiq
                               </div>
                             ) : (
-                              <div className="w-full h-full flex items-center justify-center opacity-0 group-hover/cell:opacity-100">
-                                {si >= 3 ? (
-                                  <span className="text-[10px] font-semibold text-slate-400">+ qo&apos;lda</span>
-                                ) : (
-                                  <Plus className="w-4 h-4 text-slate-500 dark:text-slate-300" />
-                                )}
+                              <div
+                                className="w-full h-full flex flex-col items-center justify-center gap-0.5 opacity-0 group-hover/cell:opacity-100 transition-opacity"
+                                title="Bo‘sh joyga tavsiya qilinadigan fanlarni ko‘rish uchun bosing"
+                              >
+                                <Plus className="w-4 h-4 text-emerald-600 dark:text-emerald-300" />
+                                <span className="text-[9px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                  {si >= 3 ? "4-p tavsiya" : "Tavsiya"}
+                                </span>
                               </div>
                             )}
                           </td>
@@ -1215,9 +1431,11 @@ export function TimetableEditorPage() {
           subjects={subjects}
           teachers={teachers}
           groups={groups}
+          defaultGroupId={selectedGroupId || undefined}
           existingEntry={activeModalEntry}
           existingConflicts={activeModalConflicts}
           suggestion={activeModalSuggestion}
+          recommendations={activeModalRecommendations}
           onSave={handleSave}
           onDelete={editModal.entryId ? handleDelete : undefined}
           onApplySuggestion={activeModalSuggestion ? handleApplySuggestion : undefined}
