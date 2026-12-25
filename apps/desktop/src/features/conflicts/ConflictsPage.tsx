@@ -207,8 +207,8 @@ export function ConflictsPage() {
               <p className="font-medium">
                 Avtomatik ko&apos;chirish orqali qo&apos;shimcha yaxshilanish topilmadi (kritik:{' '}
                 <strong>{resolveSummary.afterHard}</strong>, yumshoq:{' '}
-                <strong>{resolveSummary.afterSoft}</strong>). Xonalar/sig&apos;imni tekshiring yoki
-                &quot;AI qayta tuzish&quot; ni ishlating.
+                <strong>{resolveSummary.afterSoft}</strong>). Yopiq kun/paralar yoki o&apos;qituvchi
+                bandligini tekshiring, yoki &quot;AI qayta tuzish&quot; ni ishlating.
               </p>
             )}
           </div>
@@ -358,13 +358,22 @@ export function ConflictsPage() {
                         <p className="font-bold text-sm text-red-700 dark:text-red-400">{c.type}</p>
                         <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">{c.description}</p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => openInEditor(c.groupId, c.day, c.slot)}
-                        className="shrink-0 px-3 py-1.5 text-xs font-semibold bg-white dark:bg-slate-800 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors flex items-center gap-1"
-                      >
-                        Muharrirda <ArrowRight className="w-3 h-3" />
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={handleAutoResolve}
+                          className="px-2.5 py-1.5 text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white rounded-lg transition-colors flex items-center gap-1"
+                        >
+                          <Wrench className="w-3 h-3" /> Tuzatish
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openInEditor(c.groupId, c.day, c.slot)}
+                          className="px-3 py-1.5 text-xs font-semibold bg-white dark:bg-slate-800 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors flex items-center gap-1"
+                        >
+                          Muharrirda <ArrowRight className="w-3 h-3" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -432,7 +441,7 @@ export function ConflictsPage() {
                 </div>
                 <h3 className="text-xl font-bold">Hech qanday konflikt topilmadi!</h3>
                 <p className="text-sm text-muted-foreground mt-1 max-w-md">
-                  O&apos;qituvchi, guruh, xona, sig&apos;im, oynalar va fan taqsimoti bo&apos;yicha muammo yo&apos;q.
+                  O&apos;qituvchi, guruh, yopiq kun/para, oynalar va fan taqsimoti bo&apos;yicha muammo yo&apos;q.
                 </p>
               </div>
             )}

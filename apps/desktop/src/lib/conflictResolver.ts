@@ -871,8 +871,23 @@ export function autoResolveConflicts(
   const allowedConsecutive = getAllowedConsecutiveSubjectIds(constraints);
   const movedIds = new Set<string>();
 
-  // Phase 1: Resolve hard conflicts (direct move first, then safe 2-entry swap)
-  const MAX_HARD_PASSES = 3;
+  // Phase 1: Resolve hard conflicts using ALL involved entries (not just slice(1)):
+  //   1a) Direct conflict-free empty-slot move
+  //   1b) Safe 2-entry swap (same-group preferred, then cross-group)
+  //   1c) Safe 2-step chain relocation (evict single blocker B -> free slot, place A -> B's slot)
+  const MAX_HARD_PASSES = 6;
+  const countHard = () =>
+    analyzeTimetableConflicts(
+      working,
+      lessons,
+      teachers,
+      groups,
+      rooms,
+      subjects,
+      constraints,
+      options
+    ).criticalConflicts.length;
+
   for (let pass = 0; pass < MAX_HARD_PASSES; pass++) {
     const analysis = analyzeTimetableConflicts(
       working,
@@ -887,17 +902,35 @@ export function autoResolveConflicts(
     if (analysis.criticalConflicts.length === 0) break;
 
     let improved = false;
+    // Try EVERY entry involved in every conflict (later entries first, then first entry too!)
     const conflictEntryIds = new Set<string>();
     for (const c of analysis.criticalConflicts) {
-      // Keep first entry anchored if possible, move later ones first
-      const ids = c.entryIds.length > 1 ? c.entryIds.slice(1) : c.entryIds;
-      for (const id of ids) conflictEntryIds.add(id);
+      for (let k = c.entryIds.length - 1; k >= 0; k--) {
+        conflictEntryIds.add(c.entryIds[k]);
+      }
     }
 
     for (const entryId of conflictEntryIds) {
       const idx = working.findIndex((e) => e.id === entryId);
       if (idx === -1) continue;
       const entry = working[idx];
+      const lessonA = lessonMap.get(entry.lessonId);
+      if (!lessonA) continue;
+      const curHard = countHard();
+      if (curHard === 0) break;
+
+      // Skip moving a conflict-free entry that already got resolved by an earlier step in this pass
+      const entryAnalysis = analyzeTimetableConflicts(
+        working,
+        lessons,
+        teachers,
+        groups,
+        rooms,
+        subjects,
+        constraints,
+        options
+      );
+      if (!entryAnalysis.cellConflicts.has(entry.id)) continue;
 
       // 1a. Try direct conflict-free move
       const suggestion = findBestPlacement(
@@ -917,78 +950,79 @@ export function autoResolveConflicts(
         continue;
       }
 
-      // 1b. Try swapping (day, slot) with another entry if it strictly reduces hard conflicts
-      const curHard = analyzeTimetableConflicts(
-        working,
-        lessons,
-        teachers,
-        groups,
-        rooms,
-        subjects,
-        constraints,
-        options
-      ).criticalConflicts.length;
-      const lessonA = lessonMap.get(entry.lessonId);
-      if (!lessonA) continue;
+      // 1b. Safe 2-entry swap (check same-group first — keeps every other group untouched!)
+      const isSplitA = lessonA.teachingMode === 'SplitTeaching';
+      if (!isSplitA) {
+        const swapCandidates: number[] = [];
+        for (let j = 0; j < working.length; j++) {
+          if (j === idx) continue;
+          const other = working[j];
+          if (other.day === entry.day && other.slot === entry.slot) continue;
+          const lessonB = lessonMap.get(other.lessonId);
+          if (!lessonB || lessonB.teachingMode === 'SplitTeaching') continue;
+          if (lessonB.groupId === lessonA.groupId) swapCandidates.unshift(j);
+          else swapCandidates.push(j);
+        }
 
-      let bestSwapIdx = -1;
-      let bestSwapHard = curHard;
+        let bestSwapIdx = -1;
+        let bestSwapHard = curHard;
+        let bestSwapSoft = Infinity;
 
-      for (let j = 0; j < working.length; j++) {
-        if (j === idx) continue;
-        const other = working[j];
-        if (other.day === entry.day && other.slot === entry.slot) continue;
-        const lessonB = lessonMap.get(other.lessonId);
-        if (!lessonB) continue;
+        for (const j of swapCandidates) {
+          const other = working[j];
+          const lessonB = lessonMap.get(other.lessonId)!;
+          const aDay = entry.day;
+          const aSlot = entry.slot;
+          const bDay = other.day;
+          const bSlot = other.slot;
+          const excl = new Set([entry.id, other.id]);
 
-        // Swap in-place, check, revert
-        const aDay = entry.day, aSlot = entry.slot;
-        const bDay = other.day, bSlot = other.slot;
-        working[idx].day = bDay;
-        working[idx].slot = bSlot;
-        working[j].day = aDay;
-        working[j].slot = aSlot;
+          const conflictA = hasHardConflictAt(
+            lessonA,
+            bDay,
+            bSlot,
+            entry.roomId,
+            excl,
+            working,
+            lessonMap,
+            groupMap,
+            roomMap,
+            vacantTeacherIds,
+            closedDaySet,
+            blockedTeacherSet,
+            blockedSubjectSet,
+            blockedGroupSet,
+            teacherNameMap,
+            blockedTeacherGroupSet
+          );
+          if (conflictA) continue;
 
-        const excl = new Set([working[idx].id, working[j].id]);
-        const conflictA = hasHardConflictAt(
-          lessonA,
-          bDay,
-          bSlot,
-          working[idx].roomId,
-          excl,
-          working,
-          lessonMap,
-          groupMap,
-          roomMap,
-          vacantTeacherIds,
-          closedDaySet,
-          blockedTeacherSet,
-          blockedSubjectSet,
-          blockedGroupSet,
-          teacherNameMap,
-          blockedTeacherGroupSet
-        );
-        const conflictB = hasHardConflictAt(
-          lessonB,
-          aDay,
-          aSlot,
-          working[j].roomId,
-          excl,
-          working,
-          lessonMap,
-          groupMap,
-          roomMap,
-          vacantTeacherIds,
-          closedDaySet,
-          blockedTeacherSet,
-          blockedSubjectSet,
-          blockedGroupSet,
-          teacherNameMap,
-          blockedTeacherGroupSet
-        );
+          const conflictB = hasHardConflictAt(
+            lessonB,
+            aDay,
+            aSlot,
+            other.roomId,
+            excl,
+            working,
+            lessonMap,
+            groupMap,
+            roomMap,
+            vacantTeacherIds,
+            closedDaySet,
+            blockedTeacherSet,
+            blockedSubjectSet,
+            blockedGroupSet,
+            teacherNameMap,
+            blockedTeacherGroupSet
+          );
+          if (conflictB) continue;
 
-        if (!conflictA && !conflictB) {
-          const nextHard = analyzeTimetableConflicts(
+          working[idx].day = bDay;
+          working[idx].slot = bSlot;
+          working[j].day = aDay;
+          working[j].slot = aSlot;
+
+          const nextAnalysis = analyzeTimetableConflicts(
             working,
             lessons,
             teachers,
@@ -997,72 +1031,374 @@ export function autoResolveConflicts(
             subjects,
             constraints,
             options
-          ).criticalConflicts.length;
-          if (nextHard < bestSwapHard) {
+          );
+          const nextHard = nextAnalysis.criticalConflicts.length;
+          const nextSoft =
+            nextAnalysis.teacherGapCount + nextAnalysis.groupGapCount + nextAnalysis.sameDayDuplicateCount;
+
+          if (nextHard < bestSwapHard || (nextHard === bestSwapHard && nextHard < curHard && nextSoft < bestSwapSoft)) {
             bestSwapHard = nextHard;
+            bestSwapSoft = nextSoft;
             bestSwapIdx = j;
           }
+
+          working[idx].day = aDay;
+          working[idx].slot = aSlot;
+          working[j].day = bDay;
+          working[j].slot = bSlot;
+
+          if (bestSwapHard === 0) break;
         }
 
-        // Restore
-        working[idx].day = aDay;
-        working[idx].slot = aSlot;
-        working[j].day = bDay;
-        working[j].slot = bSlot;
+        if (bestSwapIdx !== -1) {
+          const tmpDay = working[idx].day;
+          const tmpSlot = working[idx].slot;
+          working[idx].day = working[bestSwapIdx].day;
+          working[idx].slot = working[bestSwapIdx].slot;
+          working[bestSwapIdx].day = tmpDay;
+          working[bestSwapIdx].slot = tmpSlot;
+          movedIds.add(working[idx].id);
+          movedIds.add(working[bestSwapIdx].id);
+          improved = true;
+          continue;
+        }
 
-        if (bestSwapHard === 0) break;
-      }
+        // 1c. Safe 2-step chain relocation: find a non-split entry B in the same group
+        //     where A fits in B's slot AND B can relocate to a conflict-free empty slot!
+        const pairCount = Math.max(1, options.pairCount || SLOTS_PER_DAY);
+        let chained = false;
+        for (let j = 0; j < working.length; j++) {
+          if (j === idx) continue;
+          const blocker = working[j];
+          if (blocker.day === entry.day && blocker.slot === entry.slot) continue;
+          const lessonB = lessonMap.get(blocker.lessonId);
+          if (!lessonB || lessonB.groupId !== lessonA.groupId || lessonB.teachingMode === 'SplitTeaching') continue;
 
-      if (bestSwapIdx !== -1) {
-        const tmpDay = working[idx].day;
-        const tmpSlot = working[idx].slot;
-        working[idx].day = working[bestSwapIdx].day;
-        working[idx].slot = working[bestSwapIdx].slot;
-        working[bestSwapIdx].day = tmpDay;
-        working[bestSwapIdx].slot = tmpSlot;
-        movedIds.add(working[idx].id);
-        movedIds.add(working[bestSwapIdx].id);
-        improved = true;
+          const excl = new Set([entry.id, blocker.id]);
+          const aFitsInB = !hasHardConflictAt(
+            lessonA,
+            blocker.day,
+            blocker.slot,
+            entry.roomId,
+            excl,
+            working,
+            lessonMap,
+            groupMap,
+            roomMap,
+            vacantTeacherIds,
+            closedDaySet,
+            blockedTeacherSet,
+            blockedSubjectSet,
+            blockedGroupSet,
+            teacherNameMap,
+            blockedTeacherGroupSet
+          );
+          if (!aFitsInB) continue;
+
+          // Save state and tentatively put A into B's slot
+          const aDay = entry.day;
+          const aSlot = entry.slot;
+          const bDay = blocker.day;
+          const bSlot = blocker.slot;
+          working[idx].day = bDay;
+          working[idx].slot = bSlot;
+
+          // Find a conflict-free empty slot for B (excluding B itself; A is now in B's old slot)
+          let bTargetDay = -1;
+          let bTargetSlot = -1;
+          for (let d = 0; d < SCHEDULE_DAYS.length && bTargetDay === -1; d++) {
+            if (closedDaySet.has(d)) continue;
+            for (let s = 0; s < pairCount; s++) {
+              if (d === bDay && s === bSlot) continue;
+              if (
+                !hasHardConflictAt(
+                  lessonB,
+                  d,
+                  s,
+                  blocker.roomId,
+                  new Set([blocker.id]),
+                  working,
+                  lessonMap,
+                  groupMap,
+                  roomMap,
+                  vacantTeacherIds,
+                  closedDaySet,
+                  blockedTeacherSet,
+                  blockedSubjectSet,
+                  blockedGroupSet,
+                  teacherNameMap,
+                  blockedTeacherGroupSet
+                )
+              ) {
+                bTargetDay = d;
+                bTargetSlot = s;
+                break;
+              }
+            }
+          }
+
+          if (bTargetDay !== -1) {
+            working[j].day = bTargetDay;
+            working[j].slot = bTargetSlot;
+            if (countHard() < curHard) {
+              movedIds.add(working[idx].id);
+              movedIds.add(working[j].id);
+              improved = true;
+              chained = true;
+              break;
+            }
+            working[j].day = bDay;
+            working[j].slot = bSlot;
+          }
+
+          // Rollback A
+          working[idx].day = aDay;
+          working[idx].slot = aSlot;
+        }
+        if (chained) continue;
+
+        // 1d. Cross-group single-blocker relocation: find an empty slot (d, s) for A where
+        //     only ONE non-split entry B (from another group) blocks A, put A at (d, s),
+        //     and move B to any conflict-free empty slot (d2, s2)!
+        const teacherPersonsA = new Set<string>();
+        for (const tid of lessonA.teacherIds) {
+          if (vacantTeacherIds.has(tid)) continue;
+          for (const p of splitIndividualTeacherNames(teacherNameMap.get(tid) || '')) {
+            teacherPersonsA.add(p.key);
+          }
+        }
+        let crossChained = false;
+        for (let d = 0; d < SCHEDULE_DAYS.length && !crossChained; d++) {
+          if (closedDaySet.has(d)) continue;
+          if (blockedGroupSet.has(`${lessonA.groupId}|${d}|0`) && pairCount === 1) continue;
+          for (let s = 0; s < pairCount && !crossChained; s++) {
+            if (d === entry.day && s === entry.slot) continue;
+            if (blockedGroupSet.has(`${lessonA.groupId}|${d}|${s}`)) continue;
+            if (blockedSubjectSet.has(`${lessonA.subjectId}|${d}|${s}`)) continue;
+            if (
+              lessonA.teacherIds.some(
+                (tid) =>
+                  blockedTeacherSet.has(`${tid}|${d}|${s}`) ||
+                  blockedTeacherGroupSet.has(`${tid}|${lessonA.groupId}|${d}|${s}`)
+              )
+            ) {
+              continue;
+            }
+
+            // Gather ALL blockers at (d, s) for A (group or teacher overlap)
+            const blockerIndices: number[] = [];
+            let groupBlockedHere = false;
+            for (let j = 0; j < working.length; j++) {
+              if (j === idx) continue;
+              const other = working[j];
+              if (other.day !== d || other.slot !== s) continue;
+              const lessonB = lessonMap.get(other.lessonId);
+              if (!lessonB) continue;
+              if (lessonB.groupId === lessonA.groupId && !canShareGroupSlot(lessonA, lessonB)) {
+                groupBlockedHere = true;
+                break;
+              }
+              let sharesTeacher = lessonA.teacherIds.some(
+                (tid) => !vacantTeacherIds.has(tid) && lessonB.teacherIds.includes(tid)
+              );
+              if (!sharesTeacher && teacherPersonsA.size > 0) {
+                for (const otid of lessonB.teacherIds) {
+                  if (vacantTeacherIds.has(otid)) continue;
+                  if (splitIndividualTeacherNames(teacherNameMap.get(otid) || '').some((p) => teacherPersonsA.has(p.key))) {
+                    sharesTeacher = true;
+                    break;
+                  }
+                }
+              }
+              if (sharesTeacher) blockerIndices.push(j);
+            }
+            if (groupBlockedHere || blockerIndices.length !== 1) continue;
+
+            const bIdx = blockerIndices[0];
+            const blocker = working[bIdx];
+            const lessonB = lessonMap.get(blocker.lessonId);
+            if (!lessonB || lessonB.teachingMode === 'SplitTeaching') continue;
+
+            const aDay = entry.day;
+            const aSlot = entry.slot;
+            const bDay = blocker.day;
+            const bSlot = blocker.slot;
+
+            // Temporarily move A to (d, s) and search for a conflict-free empty slot for B
+            working[idx].day = d;
+            working[idx].slot = s;
+
+            let bTargetDay = -1;
+            let bTargetSlot = -1;
+            for (let d2 = 0; d2 < SCHEDULE_DAYS.length && bTargetDay === -1; d2++) {
+              if (closedDaySet.has(d2)) continue;
+              for (let s2 = 0; s2 < pairCount; s2++) {
+                if (d2 === d && s2 === s) continue;
+                if (
+                  !hasHardConflictAt(
+                    lessonB,
+                    d2,
+                    s2,
+                    blocker.roomId,
+                    new Set([blocker.id]),
+                    working,
+                    lessonMap,
+                    groupMap,
+                    roomMap,
+                    vacantTeacherIds,
+                    closedDaySet,
+                    blockedTeacherSet,
+                    blockedSubjectSet,
+                    blockedGroupSet,
+                    teacherNameMap,
+                    blockedTeacherGroupSet
+                  )
+                ) {
+                  bTargetDay = d2;
+                  bTargetSlot = s2;
+                  break;
+                }
+              }
+            }
+
+            if (bTargetDay !== -1) {
+              working[bIdx].day = bTargetDay;
+              working[bIdx].slot = bTargetSlot;
+              if (countHard() < curHard) {
+                movedIds.add(working[idx].id);
+                movedIds.add(working[bIdx].id);
+                improved = true;
+                crossChained = true;
+                break;
+              }
+              working[bIdx].day = bDay;
+              working[bIdx].slot = bSlot;
+            }
+
+            working[idx].day = aDay;
+            working[idx].slot = aSlot;
+          }
+        }
+        if (crossChained) continue;
       }
     }
 
     if (!improved) break;
   }
 
-  // Phase 2: Relocate same-day duplicate subjects & gaps without introducing hard conflicts
-  const afterHardPhase = analyzeTimetableConflicts(
-    working,
-    lessons,
-    teachers,
-    groups,
-    rooms,
-    subjects,
-    constraints,
-    options
-  );
-  if (afterHardPhase.criticalConflicts.length === 0) {
-    for (let i = 0; i < working.length; i++) {
-      const entry = working[i];
-      const lesson = lessonMap.get(entry.lessonId);
-      if (!lesson) continue;
-      const curSoft = softPenaltyAt(lesson, entry.day, entry.slot, entry.id, working, lessonMap, allowedConsecutive);
-      if (curSoft.penalty <= 0) continue;
+  // Phase 2: Reduce teacher/group gaps & same-day duplicates WITHOUT ever increasing hard or total soft conflicts
+  const currentHardAfterP1 = countHard();
+  const computeTotalSoft = () => {
+    const a = analyzeTimetableConflicts(
+      working,
+      lessons,
+      teachers,
+      groups,
+      rooms,
+      subjects,
+      constraints,
+      options
+    );
+    return a.teacherGapCount + a.groupGapCount + a.sameDayDuplicateCount;
+  };
+  let bestSoftSoFar = computeTotalSoft();
 
-      const suggestion = findBestPlacement(
-        entry,
-        working,
-        lessons,
-        groups,
-        rooms,
-        constraints,
-        teachers,
-        options
+  // 2a. Direct empty-slot moves that strictly lower total soft count
+  for (let i = 0; i < working.length; i++) {
+    const entry = working[i];
+    const lesson = lessonMap.get(entry.lessonId);
+    if (!lesson || lesson.teachingMode === 'SplitTeaching') continue;
+    const curSoft = softPenaltyAt(lesson, entry.day, entry.slot, entry.id, working, lessonMap, allowedConsecutive);
+    if (curSoft.penalty <= 0) continue;
+
+    const suggestion = findBestPlacement(
+      entry,
+      working,
+      lessons,
+      groups,
+      rooms,
+      constraints,
+      teachers,
+      options
+    );
+    if (suggestion && suggestion.softPenalty + 0.1 < curSoft.penalty) {
+      const prevDay = entry.day;
+      const prevSlot = entry.slot;
+      const prevRoom = entry.roomId;
+      working[i] = { ...entry, day: suggestion.day, slot: suggestion.slot, roomId: suggestion.roomId };
+      const nextA = analyzeTimetableConflicts(
+        working, lessons, teachers, groups, rooms, subjects, constraints, options
       );
-      if (suggestion && suggestion.softPenalty + 0.1 < curSoft.penalty) {
-        working[i] = { ...entry, day: suggestion.day, slot: suggestion.slot, roomId: suggestion.roomId };
+      const nextSoft = nextA.teacherGapCount + nextA.groupGapCount + nextA.sameDayDuplicateCount;
+      if (nextA.criticalConflicts.length <= currentHardAfterP1 && nextSoft < bestSoftSoFar) {
+        bestSoftSoFar = nextSoft;
         movedIds.add(entry.id);
+      } else {
+        working[i] = { ...entry, day: prevDay, slot: prevSlot, roomId: prevRoom };
       }
     }
+  }
+
+  // 2b. Same-group slot swaps that strictly reduce total gaps/duplicates (max 16 improving swaps)
+  const maxSoftSwaps = 16;
+  for (let step = 0; step < maxSoftSwaps && bestSoftSoFar > 0; step++) {
+    let swappedAny = false;
+    for (let i = 0; i < working.length && !swappedAny; i++) {
+      const a = working[i];
+      const lessonA = lessonMap.get(a.lessonId);
+      if (!lessonA || lessonA.teachingMode === 'SplitTeaching') continue;
+      const softA = softPenaltyAt(lessonA, a.day, a.slot, a.id, working, lessonMap, allowedConsecutive);
+      if (softA.penalty <= 0) continue;
+
+      for (let j = 0; j < working.length; j++) {
+        if (j === i) continue;
+        const b = working[j];
+        if (b.day === a.day && b.slot === a.slot) continue;
+        const lessonB = lessonMap.get(b.lessonId);
+        if (!lessonB || lessonB.groupId !== lessonA.groupId || lessonB.teachingMode === 'SplitTeaching') continue;
+
+        const excl = new Set([a.id, b.id]);
+        if (
+          hasHardConflictAt(
+            lessonA, b.day, b.slot, a.roomId, excl, working, lessonMap, groupMap, roomMap,
+            vacantTeacherIds, closedDaySet, blockedTeacherSet, blockedSubjectSet, blockedGroupSet,
+            teacherNameMap, blockedTeacherGroupSet
+          )
+        ) continue;
+        if (
+          hasHardConflictAt(
+            lessonB, a.day, a.slot, b.roomId, excl, working, lessonMap, groupMap, roomMap,
+            vacantTeacherIds, closedDaySet, blockedTeacherSet, blockedSubjectSet, blockedGroupSet,
+            teacherNameMap, blockedTeacherGroupSet
+          )
+        ) continue;
+
+        const aDay = a.day, aSlot = a.slot;
+        const bDay = b.day, bSlot = b.slot;
+        working[i].day = bDay;
+        working[i].slot = bSlot;
+        working[j].day = aDay;
+        working[j].slot = aSlot;
+
+        const nextA = analyzeTimetableConflicts(
+          working, lessons, teachers, groups, rooms, subjects, constraints, options
+        );
+        const nextSoft = nextA.teacherGapCount + nextA.groupGapCount + nextA.sameDayDuplicateCount;
+        if (nextA.criticalConflicts.length <= currentHardAfterP1 && nextSoft < bestSoftSoFar) {
+          bestSoftSoFar = nextSoft;
+          movedIds.add(a.id);
+          movedIds.add(b.id);
+          swappedAny = true;
+          break;
+        }
+
+        working[i].day = aDay;
+        working[i].slot = aSlot;
+        working[j].day = bDay;
+        working[j].slot = bSlot;
+      }
+    }
+    if (!swappedAny) break;
   }
 
   const after = analyzeTimetableConflicts(
