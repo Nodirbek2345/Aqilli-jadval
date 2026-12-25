@@ -725,3 +725,53 @@ fn test_compact_schedule_gaps_closes_empty_first_para() {
         placed
     );
 }
+
+#[test]
+fn test_all_assigned_subjects_represented_by_reducing_multi_para_subjects() {
+    // 1 group with 10 subjects totaling 22 paras on 6 open days × 3 paras = 18 slots:
+    // Subjects 0..=2 have 4, 3, 3 paras (10 paras) and Subjects 3..=9 have 2,2,2,2,2,1,1 (12 paras).
+    // In strict 3-para mode (18 slots < 22 paras), ALL 10 distinct subjects MUST appear >= 1 time,
+    // by reducing ONLY multi-para subjects!
+    let (mut ctx, groups, _time_slots, _lessons, _tids, _sids) =
+        build_para_context(1, 10, 1, &[], &[], &[], true);
+    let hours = [4, 3, 3, 2, 2, 2, 2, 2, 1, 1];
+    for (i, l) in ctx.lessons.iter_mut().enumerate() {
+        l.hours_per_week = hours[i];
+    }
+
+    let engine = SchedulingEngine::new();
+    let (entries, unplaced) = engine
+        .generate_best_effort_candidate_with_options(
+            &ctx,
+            &ScheduleOptions {
+                closed_days: vec![],
+                prefer_early_days: true,
+                max_auto_pairs_per_day: Some(3),
+            },
+        )
+        .expect("Best-effort 3-para schedule with 22 paras across 10 subjects must succeed");
+
+    assert_eq!(entries.len(), 18, "Expected all 18 slots filled");
+    assert_eq!(unplaced.len(), 4, "Expected exactly 4 multi-para excesses reduced");
+
+    let lesson_map: HashMap<Uuid, &Lesson> = ctx.lessons.iter().map(|l| (l.id, l)).collect();
+    let mut by_subj: HashMap<Uuid, usize> = HashMap::new();
+    for e in &entries {
+        let l = lesson_map[&e.lesson_id];
+        assert_eq!(l.group_id, groups[0].id);
+        *by_subj.entry(l.subject_id).or_insert(0) += 1;
+    }
+
+    assert_eq!(
+        by_subj.len(),
+        10,
+        "Expected ALL 10 assigned subjects to appear in timetable, got only {}: {:?}",
+        by_subj.len(),
+        by_subj
+    );
+    for l in &ctx.lessons {
+        let cnt = by_subj.get(&l.subject_id).copied().unwrap_or(0);
+        assert!(cnt >= 1, "Subject {} has 0 placed paras!", l.subject_id);
+        assert!(cnt <= l.hours_per_week as usize, "Subject {} exceeded assigned hours!", l.subject_id);
+    }
+}

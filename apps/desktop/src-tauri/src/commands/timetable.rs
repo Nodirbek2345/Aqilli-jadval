@@ -1042,9 +1042,11 @@ pub async fn generate_timetable(
         let unplaced_count = unplaced_domain_ids.len();
         let grid_capacity = active_days.len() * ctx.time_slots.len();
         let mut group_placed_counts: HashMap<Uuid, usize> = HashMap::new();
+        let mut group_subject_placed_counts: HashMap<(Uuid, Uuid), usize> = HashMap::new();
         for e in &initial {
             if let Some(l) = lesson_map.get(&e.lesson_id) {
                 *group_placed_counts.entry(l.group_id).or_insert(0) += 1;
+                *group_subject_placed_counts.entry((l.group_id, l.subject_id)).or_insert(0) += 1;
             }
         }
         let mut unplaced_counts: HashMap<String, (String, String, usize, String)> = HashMap::new();
@@ -1063,15 +1065,29 @@ pub async fn generate_timetable(
                     .map(|s| s.name.clone())
                     .unwrap_or_else(|| "Fan".to_string());
                 let g_placed = group_placed_counts.get(&lesson.group_id).copied().unwrap_or(0);
-                let reason = if max_auto_pairs_per_day == Some(3) && g_placed >= grid_capacity {
+                let subj_placed = group_subject_placed_counts
+                    .get(&(lesson.group_id, lesson.subject_id))
+                    .copied()
+                    .unwrap_or(0);
+                let reason = if subj_placed > 0 && max_auto_pairs_per_day == Some(3) {
                     format!(
-                        "1–3-paralardagi {} ta joy to‘ldi — ehtiyoj bo‘lsa Muharrirda 4-paraga qo‘lda qo‘ying.",
+                        "Jadvalda {} parasi bor — barcha fanlar sig‘ishi uchun ortiqcha para qisqartirildi (4-paraga qo‘lda qo‘shish mumkin).",
+                        subj_placed
+                    )
+                } else if subj_placed > 0 {
+                    format!(
+                        "Jadvalda {} parasi bor — barcha fanlar jadvalga kirishi uchun ko‘p parali dars qisqartirildi.",
+                        subj_placed
+                    )
+                } else if max_auto_pairs_per_day == Some(3) && g_placed >= grid_capacity {
+                    format!(
+                        "1–3-paralardagi {} ta joy yagona fanlar bilan to‘ldi — Muharrirda 4-paraga qo‘yish mumkin.",
                         grid_capacity
                     )
                 } else if g_placed >= grid_capacity {
-                    format!("Guruhdagi {} ta bo‘sh joy to‘lgan.", grid_capacity)
+                    format!("Guruhdagi {} ta bo‘sh joy yagona fanlar bilan to‘lgan.", grid_capacity)
                 } else if max_auto_pairs_per_day == Some(3) {
-                    "O‘qituvchi bandligi yoki yopilgan kun/para tufayli 1–3-parada joy topilmadi — Muharrirda 4-paraga qo‘lda qo‘yish mumkin.".to_string()
+                    "O‘qituvchi bandligi yoki yopilgan kun/para tufayli 1–3-parada joy topilmadi — Muharrirda 4-paraga qo‘yish mumkin.".to_string()
                 } else {
                     "O‘qituvchi bandligi yoki yopilgan kun/para tufayli bo‘sh joy topilmadi.".to_string()
                 };

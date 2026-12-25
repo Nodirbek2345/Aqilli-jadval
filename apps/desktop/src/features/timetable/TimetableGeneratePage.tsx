@@ -141,6 +141,8 @@ export function TimetableGeneratePage() {
     elapsedSec: number;
     usedStrictThree: boolean;
     groupBalance: { groupId: string; groupName: string; counts: number[]; total: number }[];
+    subjectsCovered: number;
+    subjectsTotal: number;
   } | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [copyNotice, setCopyNotice] = useState<string>('');
@@ -471,6 +473,18 @@ export function TimetableGeneratePage() {
       setCurrentStep(7);
       setProgress(100);
       setElapsedMs(Math.round(performance.now() - startedAt));
+      const lessonSubjectMap = new Map(lessons.map((l) => [l.id, l.subjectId]));
+      const totalGSSet = new Set<string>();
+      for (const l of targetLessons) {
+        if (l.weeklyHours > 0) totalGSSet.add(`${l.groupId}|${l.subjectId}`);
+      }
+      const coveredGSSet = new Set<string>();
+      for (const e of generatedEntries) {
+        const gid = lessonGroupMap.get(e.lessonId);
+        const sid = lessonSubjectMap.get(e.lessonId);
+        if (gid && sid) coveredGSSet.add(`${gid}|${sid}`);
+      }
+
       setGenSummary({
         entries: entries.length,
         hardConflicts: result.hardConflicts ?? 0,
@@ -482,6 +496,8 @@ export function TimetableGeneratePage() {
         elapsedSec,
         usedStrictThree: useStrictThree,
         groupBalance,
+        subjectsCovered: coveredGSSet.size,
+        subjectsTotal: totalGSSet.size,
       });
     } catch (e: any) {
       console.error(e);
@@ -1460,10 +1476,20 @@ export function TimetableGeneratePage() {
                 </div>
 
                 {/* Exact KPI Summary Grid */}
-                <div className="w-full max-w-2xl grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                <div className="w-full max-w-2xl grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
                   <div className="rounded-xl border border-border/60 bg-white/40 dark:bg-white/10 p-2.5">
                     <div className="text-xl font-extrabold tabular-nums">{genSummary.entries}</div>
-                    <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Joylashtirilgan para</div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Joylashtirilgan</div>
+                  </div>
+                  <div className="rounded-xl border border-border/60 bg-white/40 dark:bg-white/10 p-2.5">
+                    <div className={`text-xl font-extrabold tabular-nums ${
+                      genSummary.subjectsCovered === genSummary.subjectsTotal
+                        ? 'text-emerald-600 dark:text-emerald-300'
+                        : 'text-amber-600 dark:text-amber-300'
+                    }`}>
+                      {genSummary.subjectsCovered}/{genSummary.subjectsTotal}
+                    </div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Fan qamrovi</div>
                   </div>
                   <div className="rounded-xl border border-border/60 bg-white/40 dark:bg-white/10 p-2.5">
                     <div className="text-xl font-extrabold tabular-nums">{genSummary.groupsCovered}</div>
@@ -1475,7 +1501,7 @@ export function TimetableGeneratePage() {
                     }`}>
                       {genSummary.hardConflicts}
                     </div>
-                    <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Kritik konflikt</div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Konflikt</div>
                   </div>
                   <div className="rounded-xl border border-border/60 bg-white/40 dark:bg-white/10 p-2.5">
                     <div className="text-xl font-extrabold tabular-nums text-indigo-600 dark:text-indigo-300">

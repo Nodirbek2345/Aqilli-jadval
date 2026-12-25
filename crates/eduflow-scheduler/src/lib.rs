@@ -290,7 +290,8 @@ impl SchedulingEngine {
 
         let mut best_error: Option<(usize, DomainError)> = None;
         let mut best_complete: Option<((usize, usize, usize), Vec<TimetableEntry>)> = None;
-        let mut best_partial: Option<(Vec<TimetableEntry>, Vec<Uuid>)> = None;
+        // (distinct (group, subject) pairs covered, total entries placed, negated same-day duplicates)
+        let mut best_partial: Option<((usize, usize, isize), Vec<TimetableEntry>, Vec<Uuid>)> = None;
         let stagger_slots_for_full_three = opts.max_auto_pairs_per_day == Some(3) && sorted_slots.len() == 3;
         let max_g_load_val = group_load.values().copied().max().unwrap_or(0) as usize;
         let all_three_full = stagger_slots_for_full_three && max_g_load_val == active_days.len() * 3;
@@ -305,10 +306,14 @@ impl SchedulingEngine {
         for attempt in 0..attempts {
             let mut order: Vec<(usize, &Lesson)> = units.iter().copied().enumerate().collect();
             if attempt == 0 {
-                order.sort_by(|(_, a), (_, b)| {
+                // Coverage-first MRV: every assigned (group, subject) gets its 1st para FIRST
+                // (unit_copy_idx == 0) before any subject receives a 2nd or 3rd para!
+                order.sort_by(|(ia, a), (ib, b)| {
                     let ka = base_key(a);
                     let kb = base_key(b);
-                    kb.0.cmp(&ka.0)
+                    unit_copy_idx[*ia]
+                        .cmp(&unit_copy_idx[*ib])
+                        .then_with(|| kb.0.cmp(&ka.0))
                         .then_with(|| kb.1.cmp(&ka.1))
                         .then_with(|| kb.2.cmp(&ka.2))
                         .then_with(|| kb.3.cmp(&ka.3))
@@ -337,9 +342,10 @@ impl SchedulingEngine {
                     let bucket_a = ka.2 + ka.3 + ka.0 * 4;
                     let bucket_b = kb.2 + kb.3 + kb.0 * 4;
                     if attempt < MAX_ATTEMPTS / 2 {
-                        // Keep heavily constrained lessons near the front, shuffle within tight bands.
-                        (bucket_b / 4)
-                            .cmp(&(bucket_a / 4))
+                        // Preserve coverage-first tiering while shuffling within constrained bands.
+                        unit_copy_idx[*ia]
+                            .cmp(&unit_copy_idx[*ib])
+                            .then_with(|| (bucket_b / 4).cmp(&(bucket_a / 4)))
                             .then_with(|| noise[ib].cmp(&noise[ia]))
                     } else {
                         // Full deterministic random restart for stubborn tight instances.
@@ -382,12 +388,15 @@ impl SchedulingEngine {
                             best_complete = Some((quality_key, entries));
                         }
                     } else {
+                        let cov = Self::count_distinct_group_subjects(&entries, &ctx.lessons);
+                        let dups = Self::count_same_day_duplicates(&entries, &ctx.lessons) as isize;
+                        let key = (cov, entries.len(), -dups);
                         let replace = match &best_partial {
                             None => true,
-                            Some((best_entries, _)) => entries.len() > best_entries.len(),
+                            Some((best_key, _, _)) => key > *best_key,
                         };
                         if replace {
-                            best_partial = Some((entries, unplaced));
+                            best_partial = Some((key, entries, unplaced));
                         }
                     }
                 }
@@ -407,7 +416,7 @@ impl SchedulingEngine {
             return Ok((entries, Vec::new()));
         }
 
-        if let Some((entries, unplaced)) = best_partial {
+        if let Some((_, entries, unplaced)) = best_partial {
             if !entries.is_empty() {
                 return Ok((entries, unplaced));
             }
@@ -711,18 +720,282 @@ impl SchedulingEngine {
 
         // Post-construction passes:
         // 1) If any lessons remained unplaced, run smart 1-swap repair to relocate single blockers.
-        // 2) Rebalance any 4th+ lesson from overloaded days onto open days with < 3 lessons.
-        // 3) Eliminate internal group gaps (e.g. [0, 1, 3] -> [0, 1, 2]) strictly preserving hard constraints.
+        // 2) Guarantee every assigned (group, subject) appears at least once by reducing multi-para subjects if needed.
+        // 3) Rebalance any 4th+ lesson from overloaded days onto open days with < 3 lessons.
+        // 4) Eliminate internal group gaps (e.g. [0, 1, 3] -> [0, 1, 2]) and same-day duplicates strictly preserving hard constraints.
         if !unplaced_lesson_ids.is_empty() {
             Self::repair_unplaced_via_swap(ctx, &mut timetable, &mut unplaced_lesson_ids, sorted_slots, active_days);
+            if !unplaced_lesson_ids.is_empty() {
+                Self::ensure_all_subjects_represented(ctx, &mut timetable, &mut unplaced_lesson_ids, sorted_slots);
+            }
         }
         Self::rebalance_to_three_pairs(ctx, &mut timetable, sorted_slots, active_days);
         Self::compact_group_gaps(ctx, &mut timetable, sorted_slots, active_days, prefer_early_days);
-        if unplaced_lesson_ids.is_empty() && Self::count_same_day_duplicates(&timetable, &ctx.lessons) > 0 {
+        if Self::count_same_day_duplicates(&timetable, &ctx.lessons) > 0 {
             Self::repair_same_day_duplicates(ctx, &mut timetable, sorted_slots);
         }
 
         Ok((timetable, unplaced_lesson_ids))
+    }
+
+    fn count_distinct_group_subjects(entries: &[TimetableEntry], lessons: &[Lesson]) -> usize {
+        let lesson_map: HashMap<Uuid, &Lesson> = lessons.iter().map(|l| (l.id, l)).collect();
+        let mut seen: std::collections::HashSet<(Uuid, Uuid)> = std::collections::HashSet::new();
+        for e in entries {
+            if let Some(l) = lesson_map.get(&e.lesson_id) {
+                seen.insert((l.group_id, l.subject_id));
+            }
+        }
+        seen.len()
+    }
+
+    /// Ensures every assigned (group, subject) has at least 1 para in the timetable.
+    /// If a subject is missing (0 placed paras), smartly reduces a multi-para (>= 2) subject
+    /// in the same group (preferring same-day duplicates, highest weekly count, and latest slot),
+    /// using either direct replacement or a 2-step same-group swap.
+    fn ensure_all_subjects_represented(
+        ctx: &SchedulerContext,
+        timetable: &mut Vec<TimetableEntry>,
+        unplaced_lesson_ids: &mut Vec<Uuid>,
+        sorted_slots: &[&TimeSlot],
+    ) {
+        if unplaced_lesson_ids.is_empty() || ctx.rooms.is_empty() {
+            return;
+        }
+        let lesson_map: HashMap<Uuid, &Lesson> = ctx.lessons.iter().map(|l| (l.id, l)).collect();
+        let slot_num_by_id: HashMap<Uuid, i32> = sorted_slots.iter().map(|s| (s.id, s.slot_number)).collect();
+        let now = Utc::now();
+
+        let mut gs_count: HashMap<(Uuid, Uuid), usize> = HashMap::new();
+        let mut gsd_count: HashMap<(Uuid, Uuid, DayOfWeek), usize> = HashMap::new();
+        for e in timetable.iter() {
+            if let Some(&l) = lesson_map.get(&e.lesson_id) {
+                *gs_count.entry((l.group_id, l.subject_id)).or_insert(0) += 1;
+                *gsd_count.entry((l.group_id, l.subject_id, e.day_of_week)).or_insert(0) += 1;
+            }
+        }
+
+        // Process missing lessons whose (group_id, subject_id) currently has 0 placed entries.
+        let mut idx = 0usize;
+        while idx < unplaced_lesson_ids.len() {
+            let lid = unplaced_lesson_ids[idx];
+            let Some(&missing_lesson) = lesson_map.get(&lid) else {
+                idx += 1;
+                continue;
+            };
+            let missing_key = (missing_lesson.group_id, missing_lesson.subject_id);
+            if gs_count.get(&missing_key).copied().unwrap_or(0) > 0 {
+                idx += 1;
+                continue;
+            }
+
+            let mut rooms_sorted: Vec<&Room> = ctx.rooms.iter().collect();
+            rooms_sorted.sort_by_key(|r| {
+                (if missing_lesson.preferred_room_id == Some(r.id) { 0u8 } else { 1u8 }, r.capacity)
+            });
+
+            // Collect eligible donors by entry UUID (safe across swap_remove/push!):
+            // same group, non-split, subject appears >= 2 times in group.
+            let mut donors: Vec<(u8, usize, i32, Uuid)> = Vec::new();
+            for e in timetable.iter() {
+                let Some(&dl) = lesson_map.get(&e.lesson_id) else {
+                    continue;
+                };
+                if dl.group_id != missing_lesson.group_id || matches!(dl.teaching_mode, TeachingMode::SplitTeaching) {
+                    continue;
+                }
+                let cnt = gs_count.get(&(dl.group_id, dl.subject_id)).copied().unwrap_or(0);
+                if cnt < 2 {
+                    continue;
+                }
+                let same_day = gsd_count.get(&(dl.group_id, dl.subject_id, e.day_of_week)).copied().unwrap_or(0);
+                let is_dup: u8 = if same_day >= 2 { 1 } else { 0 };
+                let s_num = slot_num_by_id.get(&e.slot_id).copied().unwrap_or(0);
+                donors.push((is_dup, cnt, s_num, e.id));
+            }
+            // Prefer: 1) same-day duplicate, 2) highest count in group, 3) latest slot.
+            donors.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)).then_with(|| b.2.cmp(&a.2)));
+
+            let mut replaced = false;
+
+            // Pass A: direct replacement into a donor's slot.
+            for &(_, _, _, d_id) in &donors {
+                let Some(d_idx) = timetable.iter().position(|e| e.id == d_id) else {
+                    continue;
+                };
+                let removed = timetable.swap_remove(d_idx);
+                let mut placed_entry: Option<TimetableEntry> = None;
+                for room in &rooms_sorted {
+                    let cand = TimetableEntry {
+                        id: Uuid::new_v4(),
+                        timetable_id: Uuid::nil(),
+                        lesson_id: missing_lesson.id,
+                        room_id: room.id,
+                        day_of_week: removed.day_of_week,
+                        slot_id: removed.slot_id,
+                        is_locked: false,
+                        created_at: now,
+                        updated_at: now,
+                    };
+                    if Self::is_valid_entry(ctx, &cand, timetable) {
+                        placed_entry = Some(cand);
+                        break;
+                    }
+                }
+                if let Some(new_e) = placed_entry {
+                    if let Some(&rl) = lesson_map.get(&removed.lesson_id) {
+                        *gs_count.entry((rl.group_id, rl.subject_id)).or_insert(1) -= 1;
+                        if let Some(dc) = gsd_count.get_mut(&(rl.group_id, rl.subject_id, removed.day_of_week)) {
+                            *dc = dc.saturating_sub(1);
+                        }
+                    }
+                    *gs_count.entry(missing_key).or_insert(0) += 1;
+                    *gsd_count.entry((missing_key.0, missing_key.1, new_e.day_of_week)).or_insert(0) += 1;
+                    timetable.push(new_e);
+                    unplaced_lesson_ids[idx] = removed.lesson_id;
+                    replaced = true;
+                    break;
+                } else {
+                    timetable.push(removed);
+                }
+            }
+
+            // Pass B: 2-step same-group swap — put missing_lesson into ANY non-split slot `m_id`
+            // of the same group, and move that displaced entry `M` into a redundant donor `d_id` (>= 2 paras).
+            if !replaced && !donors.is_empty() {
+                let same_group_ids: Vec<Uuid> = timetable
+                    .iter()
+                    .filter_map(|e| {
+                        let l = lesson_map.get(&e.lesson_id)?;
+                        if l.group_id == missing_lesson.group_id && !matches!(l.teaching_mode, TeachingMode::SplitTeaching) {
+                            Some(e.id)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+
+                'two_step: for mid_id in same_group_ids {
+                    let Some(m_idx) = timetable.iter().position(|e| e.id == mid_id) else {
+                        continue;
+                    };
+                    let mid_entry = timetable.swap_remove(m_idx);
+                    let Some(&mid_lesson) = lesson_map.get(&mid_entry.lesson_id) else {
+                        timetable.push(mid_entry);
+                        continue;
+                    };
+                    // If mid_entry itself is a donor (>= 2), Pass A already tried it.
+                    if gs_count.get(&(mid_lesson.group_id, mid_lesson.subject_id)).copied().unwrap_or(0) >= 2 {
+                        timetable.push(mid_entry);
+                        continue;
+                    }
+                    let mut placed_missing: Option<TimetableEntry> = None;
+                    for room in &rooms_sorted {
+                        let cand = TimetableEntry {
+                            id: Uuid::new_v4(),
+                            timetable_id: Uuid::nil(),
+                            lesson_id: missing_lesson.id,
+                            room_id: room.id,
+                            day_of_week: mid_entry.day_of_week,
+                            slot_id: mid_entry.slot_id,
+                            is_locked: false,
+                            created_at: now,
+                            updated_at: now,
+                        };
+                        if Self::is_valid_entry(ctx, &cand, timetable) {
+                            placed_missing = Some(cand);
+                            break;
+                        }
+                    }
+                    let Some(new_missing) = placed_missing else {
+                        timetable.push(mid_entry);
+                        continue;
+                    };
+                    timetable.push(new_missing);
+
+                    // Now try placing `mid_entry` into any eligible donor slot (>= 2 paras in group).
+                    let mut mid_rooms: Vec<&Room> = ctx.rooms.iter().collect();
+                    mid_rooms.sort_by_key(|r| {
+                        (if mid_lesson.preferred_room_id == Some(r.id) { 0u8 } else { 1u8 }, r.capacity)
+                    });
+                    let mut donor_snapshot: Vec<(u8, usize, i32, Uuid)> = timetable
+                        .iter()
+                        .filter_map(|e| {
+                            if e.id == mid_id || e.id == timetable.last()?.id {
+                                return None;
+                            }
+                            let dl = lesson_map.get(&e.lesson_id)?;
+                            if dl.group_id != missing_lesson.group_id || matches!(dl.teaching_mode, TeachingMode::SplitTeaching) {
+                                return None;
+                            }
+                            let cnt = gs_count.get(&(dl.group_id, dl.subject_id)).copied().unwrap_or(0);
+                            if cnt < 2 {
+                                return None;
+                            }
+                            let same_day = gsd_count.get(&(dl.group_id, dl.subject_id, e.day_of_week)).copied().unwrap_or(0);
+                            let is_dup: u8 = if same_day >= 2 { 1 } else { 0 };
+                            let s_num = slot_num_by_id.get(&e.slot_id).copied().unwrap_or(0);
+                            Some((is_dup, cnt, s_num, e.id))
+                        })
+                        .collect();
+                    donor_snapshot.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)).then_with(|| b.2.cmp(&a.2)));
+
+                    for &(_, _, _, d_id) in &donor_snapshot {
+                        let Some(d_pos) = timetable.iter().position(|e| e.id == d_id) else {
+                            continue;
+                        };
+                        let removed_d = timetable.swap_remove(d_pos);
+                        let mut relocated_mid: Option<TimetableEntry> = None;
+                        for r2 in &mid_rooms {
+                            let cand_m = TimetableEntry {
+                                id: mid_entry.id,
+                                timetable_id: mid_entry.timetable_id,
+                                lesson_id: mid_entry.lesson_id,
+                                room_id: r2.id,
+                                day_of_week: removed_d.day_of_week,
+                                slot_id: removed_d.slot_id,
+                                is_locked: mid_entry.is_locked,
+                                created_at: mid_entry.created_at,
+                                updated_at: now,
+                            };
+                            if Self::is_valid_entry(ctx, &cand_m, timetable) {
+                                relocated_mid = Some(cand_m);
+                                break;
+                            }
+                        }
+                        if let Some(new_mid) = relocated_mid {
+                            if let Some(&rl) = lesson_map.get(&removed_d.lesson_id) {
+                                *gs_count.entry((rl.group_id, rl.subject_id)).or_insert(1) -= 1;
+                                if let Some(dc) = gsd_count.get_mut(&(rl.group_id, rl.subject_id, removed_d.day_of_week)) {
+                                    *dc = dc.saturating_sub(1);
+                                }
+                            }
+                            if let Some(dc_old) = gsd_count.get_mut(&(mid_lesson.group_id, mid_lesson.subject_id, mid_entry.day_of_week)) {
+                                *dc_old = dc_old.saturating_sub(1);
+                            }
+                            *gsd_count.entry((mid_lesson.group_id, mid_lesson.subject_id, new_mid.day_of_week)).or_insert(0) += 1;
+                            *gs_count.entry(missing_key).or_insert(0) += 1;
+                            *gsd_count.entry((missing_key.0, missing_key.1, mid_entry.day_of_week)).or_insert(0) += 1;
+                            timetable.push(new_mid);
+                            unplaced_lesson_ids[idx] = removed_d.lesson_id;
+                            replaced = true;
+                            break 'two_step;
+                        } else {
+                            timetable.push(removed_d);
+                        }
+                    }
+
+                    // Rollback tentative missing_lesson placement.
+                    if let Some(pos) = timetable.iter().position(|e| e.lesson_id == missing_lesson.id && e.day_of_week == mid_entry.day_of_week && e.slot_id == mid_entry.slot_id) {
+                        timetable.swap_remove(pos);
+                    }
+                    timetable.push(mid_entry);
+                }
+            }
+
+            let _ = replaced;
+            idx += 1;
+        }
     }
 
     fn is_valid_entry(
