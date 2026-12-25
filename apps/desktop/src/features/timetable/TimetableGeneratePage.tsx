@@ -145,6 +145,7 @@ export function TimetableGeneratePage() {
   const [subjectSearch, setSubjectSearch] = useState('');
   const [keepPreviousTimetable, setKeepPreviousTimetable] = useState(true);
   const [oldArchiveName, setOldArchiveName] = useState('');
+  const [onlyThreeParas, setOnlyThreeParas] = useState(true);
   const [groupScopeMode, setGroupScopeMode] = useState<'all' | 'selected'>('all');
   const [selectedGenGroupIds, setSelectedGenGroupIds] = useState<string[]>([]);
   const [genGroupSearch, setGenGroupSearch] = useState('');
@@ -307,7 +308,7 @@ export function TimetableGeneratePage() {
         else if (p === 'COMPLETED') { setCurrentStep(7); setProgress(100); }
         else if (p === 'UNFEASIBLE') {
           setErrorMsg(
-            "Jadval tuzish imkonsiz (Unfeasible). Qoidalarni biroz yumshatib ko'ring yoki xonalar/o'qituvchilar sonini tekshiring."
+            "Jadval tuzish imkonsiz. Yopiq kun/paralarni yoki o'qituvchi bandligini tekshiring."
           );
           setGenerating(false);
         }
@@ -376,6 +377,7 @@ export function TimetableGeneratePage() {
             pairCount,
           }),
           preferEarlyDays,
+          allowFourthParaAuto: !onlyThreeParas,
         },
       });
 
@@ -470,13 +472,31 @@ export function TimetableGeneratePage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <StatusItem label={t('teachers')} count={teachers.length} />
               <StatusItem label={t('groups')} count={groups.length} />
               <StatusItem label={t('subjects')} count={subjects.length} />
-              <StatusItem label={t('rooms')} count={rooms.length} forceReady />
               <StatusItem label={t('lessons')} count={lessons.length} />
             </div>
+
+            {pairCount >= 4 && (
+              <label className="w-full text-left flex items-start gap-2.5 p-3 rounded-xl border border-emerald-400/45 bg-emerald-500/10 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onlyThreeParas}
+                  onChange={(e) => setOnlyThreeParas(e.target.checked)}
+                  className="mt-0.5 rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500"
+                />
+                <div className="text-xs">
+                  <div className="font-bold text-slate-800 dark:text-slate-100">
+                    Avval faqat 1-, 2-, 3-paralarni bo&apos;sh qoldirmasdan to&apos;ldirish (4-para qo&apos;lda qo&apos;yish uchun bo&apos;sh qoladi)
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                    Yoqilgan bo&apos;lsa, AI darslarni faqat 1–3-paralarga zich joylashtiradi. 4-paraga ehtiyoj tug&apos;ilsa, Muharrirda qo&apos;lda qo&apos;shasiz.
+                  </div>
+                </div>
+              </label>
+            )}
 
             {/* Group scope selector: ALL groups OR choose specific multiple groups with FULL visible names */}
             <div className="text-left rounded-xl border border-blue-400/35 bg-blue-500/10 p-3.5 space-y-2.5">
@@ -710,7 +730,7 @@ export function TimetableGeneratePage() {
                     onChange={(e) => setPreferEarlyDays(e.target.checked)}
                     className="rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
                   />
-                  Avval har bir kunga 3 paradan (sig&apos;masa 4-paraga)
+                  Haftaning dastlabki kunlariga ustuvorlik (Du→Sh)
                 </label>
               </div>
 
@@ -1322,7 +1342,7 @@ export function TimetableGeneratePage() {
                   <div className="w-full max-w-lg mb-4 p-3.5 rounded-xl border border-amber-400/50 bg-amber-500/10 text-left text-xs space-y-1.5">
                     <div className="font-bold text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
-                      {genSummary.unplacedCount} ta dars kuniga {pairCount} parali bo&apos;sh joyga sig&apos;madi (qolganlari to&apos;liq joylashtirildi):
+                      {genSummary.unplacedCount} ta dars {onlyThreeParas && pairCount >= 4 ? '1–3-paraga' : `kuniga ${pairCount} parali bo'sh joyga`} sig&apos;madi (qolganlari to&apos;liq joylashtirildi):
                     </div>
                     <ul className="space-y-1 text-slate-700 dark:text-slate-200 max-h-40 overflow-y-auto pl-5 list-disc">
                       {genSummary.unplacedLessons.map((u) => (
@@ -1333,7 +1353,7 @@ export function TimetableGeneratePage() {
                       ))}
                     </ul>
                     <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                      Istasangiz ularni tahrirlash oynasida qo&apos;lda joylashtirishingiz yoki yopiq kun/paralarni ochishingiz mumkin.
+                      Ehtiyoj bo&apos;lsa ularni Muharrirda 4-paraga qo&apos;lda joylashtirishingiz yoki yopiq kun/paralarni ochishingiz mumkin.
                     </p>
                   </div>
                 )}

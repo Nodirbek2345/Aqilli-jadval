@@ -63,7 +63,7 @@ export const AiAuditPanel: React.FC<AiAuditPanelProps> = ({ timetableId }) => {
             Sun&apos;iy Intellekt Tahlili (AI Audit)
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Barcha guruhlar kesimida 9 ta qattiq va 7 ta yumshoq qoida bo&apos;yicha tekshiruv
+            O&apos;qituvchi (qo&apos;shma ismlar kesimida ham), guruh, yopiq kun/para, 1–3-para bo&apos;shliqlari va takroriy fanlar bo&apos;yicha qat&apos;iy o&apos;zbekcha tekshiruv
           </p>
         </div>
         <button
@@ -123,6 +123,17 @@ export const AiAuditPanel: React.FC<AiAuditPanelProps> = ({ timetableId }) => {
               <ul className="list-disc pl-5 space-y-1 text-red-700 dark:text-red-300 max-h-40 overflow-y-auto">
                 {result.keyIssues.map((issue, idx) => (
                   <li key={idx}>{issue}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {result.recommendations && result.recommendations.length > 0 && (
+            <div className="bg-amber-50 dark:bg-amber-900/20 p-3.5 rounded-lg border border-amber-200 dark:border-amber-800/50 text-sm">
+              <h3 className="font-semibold text-amber-800 dark:text-amber-300 mb-1.5">Tavsiyalar</h3>
+              <ul className="list-disc pl-5 space-y-1 text-amber-900 dark:text-amber-100">
+                {result.recommendations.map((rec, idx) => (
+                  <li key={idx}>{rec}</li>
                 ))}
               </ul>
             </div>

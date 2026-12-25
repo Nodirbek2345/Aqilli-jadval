@@ -42,7 +42,31 @@ export type HardConflictKind =
 export type SoftConflictKind =
   | 'teacher_gap'
   | 'group_gap'
+  | 'morning_gap'
   | 'subject_same_day';
+
+function splitIndividualTeacherNames(raw: string): { key: string; display: string }[] {
+  const out: { key: string; display: string }[] = [];
+  for (const part of raw.split(/[,;\n]/)) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const key = trimmed.replace(/\s+/g, ' ').toLowerCase();
+    if (key === 'vakant' || !key) continue;
+    if (!out.some((x) => x.key === key)) out.push({ key, display: trimmed });
+  }
+  return out;
+}
+
+function computeMorningAndInternalGaps(slotList: number[]): { count: number; missing: number[]; maxSlot: number } {
+  if (slotList.length === 0) return { count: 0, missing: [], maxSlot: -1 };
+  const set = new Set(slotList);
+  const maxSlot = Math.max(...set);
+  const missing: number[] = [];
+  for (let s = 0; s < maxSlot; s++) {
+    if (!set.has(s)) missing.push(s);
+  }
+  return { count: missing.length, missing, maxSlot };
+}
 
 export interface CriticalConflictItem {
   id: string;
@@ -174,7 +198,7 @@ export function analyzeTimetableConflicts(
   const lessonMap = new Map(lessons.map((l) => [l.id, l]));
   const teacherNameMap = new Map(teachers.map((x) => [x.id, x.name]));
   const groupMap = new Map(groups.map((g) => [g.id, g]));
-  const roomMap = new Map(rooms.map((r) => [r.id, r]));
+  void rooms;
   const subjectNameMap = new Map(subjects.map((s) => [s.id, s.name]));
   const allowedConsecutive = getAllowedConsecutiveSubjectIds(constraints);
   const closedDaySet = new Set(options.closedDays || []);
@@ -193,6 +217,7 @@ export function analyzeTimetableConflicts(
   const teacherDaySlots = new Map<string, number[]>();
   const groupDaySlots = new Map<string, number[]>();
   const subjectGroupDay = new Map<string, { count: number; day: number; groupId: string; subjectId: string }>();
+  const seenSplitSubjSlot = new Set<string>();
 
   for (const e of timetable) {
     const key = `${e.day}-${e.slot}`;
@@ -276,25 +301,7 @@ export function analyzeTimetableConflicts(
       });
     }
 
-    // Room capacity check
-    if (e.roomId && e.roomId !== 'no-room') {
-      const room = roomMap.get(e.roomId);
-      const group = groupMap.get(lesson.groupId);
-      if (room && group && group.studentCount > room.capacity) {
-        const msg = `Xona sig'imi yetarli emas: ${room.name} (${room.capacity} o'rin, ${group.name}da ${group.studentCount} o'quvchi)`;
-        pushCellConflict(cellConflicts, e.id, msg);
-        criticalConflicts.push({
-          id: `cap-${e.id}`,
-          kind: 'room_capacity',
-          type: "Xona sig'imi yetarli emas",
-          description: `${msg} (${SCHEDULE_DAYS[e.day] || `Kun ${e.day + 1}`}, ${e.slot + 1}-para)`,
-          day: e.day,
-          slot: e.slot,
-          entryIds: [e.id],
-          groupId: lesson.groupId,
-        });
-      }
-    }
+    // Room capacity & overlap checks intentionally disabled (Xonalar section removed)
 
     // Soft-analysis indexes
     for (const tid of lesson.teacherIds) {
@@ -310,16 +317,24 @@ export function analyzeTimetableConflicts(
     else groupDaySlots.set(gk, [e.slot]);
 
     if (!allowedConsecutive.has(lesson.subjectId)) {
-      const sk = `${lesson.groupId}|${lesson.subjectId}|${e.day}`;
-      const cur = subjectGroupDay.get(sk);
-      if (cur) cur.count++;
-      else {
-        subjectGroupDay.set(sk, {
-          count: 1,
-          day: e.day,
-          groupId: lesson.groupId,
-          subjectId: lesson.subjectId,
-        });
+      let countIt = true;
+      if (lesson.teachingMode === 'SplitTeaching') {
+        const spKey = `${lesson.groupId}|${lesson.subjectId}|${e.day}|${e.slot}`;
+        if (seenSplitSubjSlot.has(spKey)) countIt = false;
+        else seenSplitSubjSlot.add(spKey);
+      }
+      if (countIt) {
+        const sk = `${lesson.groupId}|${lesson.subjectId}|${e.day}`;
+        const cur = subjectGroupDay.get(sk);
+        if (cur) cur.count++;
+        else {
+          subjectGroupDay.set(sk, {
+            count: 1,
+            day: e.day,
+            groupId: lesson.groupId,
+            subjectId: lesson.subjectId,
+          });
+        }
       }
     }
   }
@@ -330,61 +345,68 @@ export function analyzeTimetableConflicts(
     const [day, slot] = key.split('-').map(Number);
     const dayName = SCHEDULE_DAYS[day] || `Kun ${day + 1}`;
 
-    const byTeacher = new Map<string, TimetableEntry[]>();
-    const byRoom = new Map<string, TimetableEntry[]>();
+    const byTeacherPerson = new Map<string, { display: string; list: TimetableEntry[] }>();
     const byGroup = new Map<string, { entry: TimetableEntry; lesson: Lesson }[]>();
 
     for (const e of entries) {
       const lesson = lessonMap.get(e.lessonId);
       if (lesson) {
+        const seenInLesson = new Set<string>();
         for (const tid of lesson.teacherIds) {
           const tName = teacherNameMap.get(tid) || '';
-          // EKSPORT_YECHIMI.md §6: "Vakant" is not a real teacher clash
-          if (tName.trim().toLowerCase() === 'vakant') continue;
-          const list = byTeacher.get(tid);
-          if (list) list.push(e);
-          else byTeacher.set(tid, [e]);
+          const parts = splitIndividualTeacherNames(tName);
+          if (parts.length === 0) {
+            if (tName.trim().toLowerCase() === 'vakant') continue;
+            if (!seenInLesson.has(`id:${tid}`)) {
+              seenInLesson.add(`id:${tid}`);
+              const cur = byTeacherPerson.get(`id:${tid}`);
+              if (cur) cur.list.push(e);
+              else byTeacherPerson.set(`id:${tid}`, { display: tName || "O'qituvchi", list: [e] });
+            }
+          } else {
+            for (const p of parts) {
+              if (!seenInLesson.has(p.key)) {
+                seenInLesson.add(p.key);
+                const cur = byTeacherPerson.get(p.key);
+                if (cur) cur.list.push(e);
+                else byTeacherPerson.set(p.key, { display: p.display, list: [e] });
+              }
+            }
+          }
         }
         const gList = byGroup.get(lesson.groupId);
         if (gList) gList.push({ entry: e, lesson });
         else byGroup.set(lesson.groupId, [{ entry: e, lesson }]);
       }
-      if (e.roomId && e.roomId !== 'no-room') {
-        const list = byRoom.get(e.roomId);
-        if (list) list.push(e);
-        else byRoom.set(e.roomId, [e]);
-      }
     }
 
-    for (const [tid, list] of byTeacher) {
+    for (const [personKey, { display, list }] of byTeacherPerson) {
       if (list.length < 2) continue;
-      const tName = teacherNameMap.get(tid) || "O'qituvchi";
+      // Do not flag two halves of the exact same SplitTeaching lesson in the same slot as a parallel conflict
+      let hasRealCollision = false;
+      for (let i = 0; i < list.length; i++) {
+        for (let j = i + 1; j < list.length; j++) {
+          const a = lessonMap.get(list[i].lessonId);
+          const b = lessonMap.get(list[j].lessonId);
+          const sameSplit =
+            a && b && a.id === b.id && a.teachingMode === 'SplitTeaching';
+          if (!sameSplit) {
+            hasRealCollision = true;
+            break;
+          }
+        }
+        if (hasRealCollision) break;
+      }
+      if (!hasRealCollision) continue;
       const firstLesson = lessonMap.get(list[0].lessonId);
-      const msg = `O'qituvchi konflikti: ${tName} bir vaqtda ${list.length} ta darsda`;
+      const groupNames = [...new Set(list.map((e) => groupMap.get(lessonMap.get(e.lessonId)?.groupId || '')?.name || 'Guruh'))].join(', ');
+      const msg = `O'qituvchi parallel to'qnashuvi: ${display} bir vaqtda ${list.length} ta guruhda (${groupNames})`;
       for (const e of list) pushCellConflict(cellConflicts, e.id, msg);
       criticalConflicts.push({
-        id: `t-${key}-${tid}`,
+        id: `t-${key}-${personKey}`,
         kind: 'teacher_overlap',
         type: "O'qituvchi bandligi to'qnashuvi",
-        description: `${tName} bir vaqtda ${list.length} ta darsda! (${dayName}, ${slot + 1}-para)`,
-        day,
-        slot,
-        entryIds: list.map((e) => e.id),
-        groupId: firstLesson?.groupId,
-      });
-    }
-
-    for (const [rid, list] of byRoom) {
-      if (list.length < 2) continue;
-      const rName = roomMap.get(rid)?.name || 'Xona';
-      const firstLesson = lessonMap.get(list[0].lessonId);
-      const msg = `Xona konflikti: ${rName} bir vaqtda ${list.length} ta guruhga berilgan`;
-      for (const e of list) pushCellConflict(cellConflicts, e.id, msg);
-      criticalConflicts.push({
-        id: `r-${key}-${rid}`,
-        kind: 'room_overlap',
-        type: "Xona bandligi to'qnashuvi",
-        description: `${rName} da bir vaqtda ${list.length} ta guruh! (${dayName}, ${slot + 1}-para)`,
+        description: `${display} bir vaqtda ${list.length} ta guruhda parallel qo'yilgan (${groupNames})! (${dayName}, ${slot + 1}-para)`,
         day,
         slot,
         entryIds: list.map((e) => e.id),
@@ -441,21 +463,22 @@ export function analyzeTimetableConflicts(
     });
   }
 
-  // Real soft conflicts: Group gaps
+  // Real soft conflicts: Group leading/morning AND internal gaps (catches empty 1-para when 2..4-para has lessons!)
   let groupGapCount = 0;
   for (const [gk, slots] of groupDaySlots) {
-    const gaps = computeGaps(slots);
-    if (gaps <= 0) continue;
-    groupGapCount += gaps;
+    const info = computeMorningAndInternalGaps(slots);
+    if (info.count <= 0) continue;
+    groupGapCount += info.count;
     const sep = gk.lastIndexOf('|');
     const gid = gk.slice(0, sep);
     const day = Number(gk.slice(sep + 1));
+    const missingLabel = info.missing.map((s) => `${s + 1}-para`).join(', ');
     softConflicts.push({
       id: `gg-${gk}`,
-      kind: 'group_gap',
-      type: "Guruh jadvalida oyna (bo'sh vaqt)",
-      description: `${groupMap.get(gid)?.name || 'Guruh'} — ${SCHEDULE_DAYS[day] || `Kun ${day + 1}`}: ${gaps} para bo'shliq`,
-      count: gaps,
+      kind: 'morning_gap',
+      type: "1–3-parada bo'sh qolgan dars o'rni",
+      description: `${groupMap.get(gid)?.name || 'Guruh'} — ${SCHEDULE_DAYS[day] || `Kun ${day + 1}`}: ${missingLabel} bo'sh, lekin ${info.maxSlot + 1}-parada dars bor`,
+      count: info.count,
       day,
       groupId: gid,
     });
@@ -498,7 +521,7 @@ export function analyzeTimetableConflicts(
   }
   if (groupGapCount > 0) {
     recommendations.push(
-      `Guruhlarda jami ${groupGapCount} para oyna bor — bo'sh paralarni qisqartirish o'quvchilar uchun qulayroq.`
+      `Guruhlarda jami ${groupGapCount} ta bo'sh 1–3-para bor (masalan, 1-para bo'sh, lekin keyingi paralarda dars bor) — darslarni 1-, 2-, 3-paralarga zichlashtiring.`
     );
   }
 
@@ -526,41 +549,54 @@ function hasHardConflictAt(
   lesson: Lesson,
   day: number,
   slot: number,
-  roomId: string,
+  _roomId: string,
   excludeIds: Set<string>,
   timetable: TimetableEntry[],
   lessonMap: Map<string, Lesson>,
-  groupMap: Map<string, Group>,
-  roomMap: Map<string, Room>,
+  _groupMap: Map<string, Group>,
+  _roomMap: Map<string, Room>,
   vacantTeacherIds: Set<string> = new Set(),
   closedDaySet: Set<number> = new Set(),
   blockedTeacherSet: Set<string> = new Set(),
   blockedSubjectSet: Set<string> = new Set(),
-  blockedGroupSet: Set<string> = new Set()
+  blockedGroupSet: Set<string> = new Set(),
+  teacherNameMap?: Map<string, string>
 ): boolean {
   if (blockedGroupSet.has(`${lesson.groupId}|${day}|${slot}`)) return true;
   if (closedDaySet.has(day)) return true;
   if (blockedSubjectSet.has(`${lesson.subjectId}|${day}|${slot}`)) return true;
   if (lesson.teacherIds.some((tid) => blockedTeacherSet.has(`${tid}|${day}|${slot}`))) return true;
 
-  if (roomId && roomId !== 'no-room') {
-    const room = roomMap.get(roomId);
-    const group = groupMap.get(lesson.groupId);
-    if (room && group && group.studentCount > room.capacity) return true;
+  const lessonPersons = new Set<string>();
+  if (teacherNameMap) {
+    for (const tid of lesson.teacherIds) {
+      if (vacantTeacherIds.has(tid)) continue;
+      for (const p of splitIndividualTeacherNames(teacherNameMap.get(tid) || '')) {
+        lessonPersons.add(p.key);
+      }
+    }
   }
 
   for (const e of timetable) {
     if (excludeIds.has(e.id) || e.day !== day || e.slot !== slot) continue;
-    if (roomId && roomId !== 'no-room' && e.roomId === roomId) return true;
     const other = lessonMap.get(e.lessonId);
     if (!other) continue;
     if (other.groupId === lesson.groupId && !canShareGroupSlot(lesson, other)) return true;
+    if (other.id === lesson.id && lesson.teachingMode === 'SplitTeaching') continue;
     if (
       lesson.teacherIds.some(
         (tid) => !vacantTeacherIds.has(tid) && other.teacherIds.includes(tid)
       )
     ) {
       return true;
+    }
+    if (teacherNameMap && lessonPersons.size > 0) {
+      for (const otid of other.teacherIds) {
+        if (vacantTeacherIds.has(otid)) continue;
+        for (const p of splitIndividualTeacherNames(teacherNameMap.get(otid) || '')) {
+          if (lessonPersons.has(p.key)) return true;
+        }
+      }
     }
   }
   return false;
@@ -596,7 +632,7 @@ function softPenaltyAt(
   const penalty =
     (sameDayDuplicate ? sameDayCount * 5 : 0) +
     computeGaps(teacherSlots) * 2 +
-    computeGaps(groupSlots) * 2.5;
+    computeMorningAndInternalGaps(groupSlots).count * 4;
 
   return { penalty, sameDayDuplicate };
 }
@@ -614,6 +650,7 @@ export function findBestPlacement(
   const lessonMap = new Map(lessons.map((l) => [l.id, l]));
   const groupMap = new Map(groups.map((g) => [g.id, g]));
   const roomMap = new Map(rooms.map((r) => [r.id, r]));
+  const teacherNameMap = new Map(teachers.map((t) => [t.id, t.name]));
   const vacantTeacherIds = new Set(
     teachers.filter((t) => t.name.trim().toLowerCase() === 'vakant').map((t) => t.id)
   );
@@ -634,24 +671,10 @@ export function findBestPlacement(
   if (!lesson) return null;
 
   const allowedConsecutive = getAllowedConsecutiveSubjectIds(constraints);
-  const group = groupMap.get(lesson.groupId);
-  const studentCount = group?.studentCount || 0;
   const excludeIds = new Set([entry.id]);
 
-  // Prefer current room first, then smallest rooms that fit
-  const candidateRooms =
-    rooms.length > 0
-      ? [...rooms]
-          .filter((r) => r.capacity >= studentCount)
-          .sort((a, b) => {
-            if (a.id === entry.roomId) return -1;
-            if (b.id === entry.roomId) return 1;
-            return a.capacity - b.capacity;
-          })
-          .map((r) => r.id)
-      : [entry.roomId || 'no-room'];
-
-  if (candidateRooms.length === 0) return null;
+  // Rooms section removed: never fail due to room capacity/availability.
+  const candidateRooms = [entry.roomId || 'no-room'];
 
   let best: PlacementSuggestion | null = null;
   let bestScore = Infinity;
@@ -692,7 +715,8 @@ export function findBestPlacement(
               closedDaySet,
               blockedTeacherSet,
               blockedSubjectSet,
-              blockedGroupSet
+              blockedGroupSet,
+              teacherNameMap
             )
           ) {
             const soft = softPenaltyAt(lesson, day, slot, entry.id, timetable, lessonMap, allowedConsecutive);
@@ -725,7 +749,8 @@ export function findBestPlacement(
             closedDaySet,
             blockedTeacherSet,
             blockedSubjectSet,
-            blockedGroupSet
+            blockedGroupSet,
+            teacherNameMap
           )
         ) {
           pickedRoom = roomId;
@@ -792,6 +817,7 @@ export function autoResolveConflicts(
   const lessonMap = new Map(lessons.map((l) => [l.id, l]));
   const groupMap = new Map(groups.map((g) => [g.id, g]));
   const roomMap = new Map(rooms.map((r) => [r.id, r]));
+  const teacherNameMap = new Map(teachers.map((t) => [t.id, t.name]));
   const vacantTeacherIds = new Set(
     teachers.filter((t) => t.name.trim().toLowerCase() === 'vakant').map((t) => t.id)
   );
@@ -901,7 +927,8 @@ export function autoResolveConflicts(
           closedDaySet,
           blockedTeacherSet,
           blockedSubjectSet,
-          blockedGroupSet
+          blockedGroupSet,
+          teacherNameMap
         );
         const conflictB = hasHardConflictAt(
           lessonB,
@@ -917,7 +944,8 @@ export function autoResolveConflicts(
           closedDaySet,
           blockedTeacherSet,
           blockedSubjectSet,
-          blockedGroupSet
+          blockedGroupSet,
+          teacherNameMap
         );
 
         if (!conflictA && !conflictB) {

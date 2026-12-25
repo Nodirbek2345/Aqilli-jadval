@@ -305,6 +305,7 @@ fn test_four_80min_para_with_closed_saturday() {
             &ScheduleOptions {
                 closed_days: closed.clone(),
                 prefer_early_days: true,
+                max_auto_pairs_per_day: None,
             },
         )
         .expect("8 groups × 18 para must fit into 5 open days × 4 para (20 para max)");
@@ -343,6 +344,7 @@ fn test_blocked_teacher_and_subject_days() {
             &ScheduleOptions {
                 closed_days: closed,
                 prefer_early_days: true,
+                max_auto_pairs_per_day: None,
             },
         )
         .expect("Schedule with blocked teacher Friday & blocked subject Monday must succeed");
@@ -379,6 +381,7 @@ fn test_fills_three_paras_per_day_first_across_all_open_days() {
             &ScheduleOptions {
                 closed_days: vec![],
                 prefer_early_days: true,
+                max_auto_pairs_per_day: None,
             },
         )
         .expect("8 groups × 18 para must succeed across 6 open days");
@@ -444,6 +447,7 @@ fn test_optimizer_respects_closed_days() {
             &ScheduleOptions {
                 closed_days: closed,
                 prefer_early_days: true,
+                max_auto_pairs_per_day: None,
             },
         )
         .expect("Initial candidate must succeed");
@@ -476,6 +480,7 @@ fn test_overflow_to_fourth_para_when_load_exceeds_three_per_day() {
             &ScheduleOptions {
                 closed_days: vec![],
                 prefer_early_days: true,
+                max_auto_pairs_per_day: None,
             },
         )
         .expect("20 para/group must succeed with 4th-para overflow");
@@ -520,6 +525,7 @@ fn test_best_effort_handles_25_paras_without_weekly_limit_error() {
             &ScheduleOptions {
                 closed_days: vec![],
                 prefer_early_days: true,
+                max_auto_pairs_per_day: None,
             },
         )
         .expect("25 paras on 6×4 grid must return best-effort 24-para schedule instead of error");
@@ -573,6 +579,7 @@ fn test_blocked_shared_teachers_placed_cleanly_with_priority_and_swap_repair() {
             &ScheduleOptions {
                 closed_days: vec![],
                 prefer_early_days: true,
+                max_auto_pairs_per_day: None,
             },
         )
         .expect("Tight schedule with blocked shared teachers must succeed");
@@ -595,4 +602,126 @@ fn test_blocked_shared_teachers_placed_cleanly_with_priority_and_swap_repair() {
     let optimizer = Optimizer::new(42);
     let (_entries, score) = optimizer.optimize_with_options(initial, &ctx, 200, &active_days);
     assert_eq!(score.hard_conflicts_count, 0, "Expected 0 hard conflicts, got {}", score.hard_conflicts_count);
+}
+
+#[test]
+fn test_max_auto_pairs_3_keeps_4th_para_empty_and_no_morning_gaps() {
+    // 8 groups × 9 subjects × 2 para = 18 para/group.
+    // With max_auto_pairs_per_day = Some(3): 4-para MUST stay 100% empty,
+    // and NO group day may have an empty 1-para/2-para while a later para is occupied!
+    let (ctx, groups, time_slots, lessons, _tids, _sids) =
+        build_para_context(8, 9, 2, &[], &[], &[], true);
+    let lesson_map: HashMap<Uuid, &Lesson> = lessons.iter().map(|l| (l.id, l)).collect();
+    let slot_num: HashMap<Uuid, i32> = time_slots.iter().map(|ts| (ts.id, ts.slot_number)).collect();
+    let active_days = [
+        DayOfWeek::Monday,
+        DayOfWeek::Tuesday,
+        DayOfWeek::Wednesday,
+        DayOfWeek::Thursday,
+        DayOfWeek::Friday,
+        DayOfWeek::Saturday,
+    ];
+
+    let engine = SchedulingEngine::new();
+    let (mut entries, _unplaced) = engine
+        .generate_best_effort_candidate_with_options(
+            &ctx,
+            &ScheduleOptions {
+                closed_days: vec![],
+                prefer_early_days: true,
+                max_auto_pairs_per_day: Some(3),
+            },
+        )
+        .expect("Best-effort 1..3-para generation must succeed");
+
+    // Final compaction pass matching timetable.rs
+    SchedulingEngine::compact_schedule_gaps(&ctx, &mut entries, &active_days, true, Some(3));
+
+    for g in &groups {
+        let mut by_day: HashMap<DayOfWeek, Vec<i32>> = HashMap::new();
+        for e in &entries {
+            if lesson_map[&e.lesson_id].group_id == g.id {
+                let sn = slot_num[&e.slot_id];
+                assert!(
+                    sn < 3,
+                    "Group {} got slot {} (4-para) even though max_auto_pairs_per_day = Some(3)!",
+                    g.name,
+                    sn + 1
+                );
+                by_day.entry(e.day_of_week).or_default().push(sn);
+            }
+        }
+        for (d, mut slots) in by_day {
+            slots.sort_unstable();
+            slots.dedup();
+            // Must start at slot 0 (1-para) with ZERO empty morning holes!
+            for (expected, &actual) in slots.iter().enumerate() {
+                assert_eq!(
+                    actual, expected as i32,
+                    "Group {} on {:?} has empty morning/internal para! Expected {:?}, got {:?}",
+                    g.name, d, (0..slots.len()).collect::<Vec<_>>(), slots
+                );
+            }
+        }
+    }
+
+    let score = ScoringEngine::calculate_score(&entries, &ctx.hard_constraints, &ctx.soft_constraints);
+    assert_eq!(score.hard_conflicts_count, 0, "Expected 0 hard conflicts, got {}", score.hard_conflicts_count);
+}
+
+#[test]
+fn test_compact_schedule_gaps_closes_empty_first_para() {
+    // Reproduces exact Screenshot 1 bug: [1, 2, 3] (1-para empty, 2..4-para filled) MUST shift to [0, 1, 2]!
+    let (ctx, _groups, time_slots, lessons, _tids, _sids) =
+        build_para_context(1, 3, 1, &[], &[], &[], true);
+    let slot_num: HashMap<Uuid, i32> = time_slots.iter().map(|ts| (ts.id, ts.slot_number)).collect();
+    let active_days = [DayOfWeek::Wednesday];
+    let now = Utc::now();
+
+    let mut entries = vec![
+        eduflow_domain::entities::timetable::TimetableEntry {
+            id: Uuid::new_v4(),
+            timetable_id: Uuid::nil(),
+            lesson_id: lessons[0].id,
+            room_id: ctx.rooms[0].id,
+            day_of_week: DayOfWeek::Wednesday,
+            slot_id: time_slots[1].id, // 2-para
+            is_locked: false,
+            created_at: now,
+            updated_at: now,
+        },
+        eduflow_domain::entities::timetable::TimetableEntry {
+            id: Uuid::new_v4(),
+            timetable_id: Uuid::nil(),
+            lesson_id: lessons[1].id,
+            room_id: ctx.rooms[0].id,
+            day_of_week: DayOfWeek::Wednesday,
+            slot_id: time_slots[2].id, // 3-para
+            is_locked: false,
+            created_at: now,
+            updated_at: now,
+        },
+        eduflow_domain::entities::timetable::TimetableEntry {
+            id: Uuid::new_v4(),
+            timetable_id: Uuid::nil(),
+            lesson_id: lessons[2].id,
+            room_id: ctx.rooms[0].id,
+            day_of_week: DayOfWeek::Wednesday,
+            slot_id: time_slots[3].id, // 4-para
+            is_locked: false,
+            created_at: now,
+            updated_at: now,
+        },
+    ];
+
+    SchedulingEngine::compact_schedule_gaps(&ctx, &mut entries, &active_days, true, None);
+
+    let mut placed: Vec<i32> = entries.iter().map(|e| slot_num[&e.slot_id]).collect();
+    placed.sort_unstable();
+    assert_eq!(
+        placed,
+        vec![0, 1, 2],
+        "Expected [1, 2, 3] (empty 1-para) to compact cleanly to [0, 1, 2], got {:?}",
+        placed
+    );
 }

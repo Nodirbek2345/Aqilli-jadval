@@ -3,8 +3,10 @@ use tauri::State;
 use uuid::Uuid;
 use crate::state::AppState;
 use crate::error::AppError;
-use crate::commands::timetable::{build_domain_from_snapshot, LiveScheduleSnapshot};
-use std::collections::{HashMap, HashSet};
+use crate::commands::timetable::{
+    build_domain_from_snapshot, split_individual_teacher_names, LiveScheduleSnapshot,
+};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use eduflow_database::repositories::{
     timetable_repo::TimetableRepository,
@@ -14,18 +16,7 @@ use eduflow_database::repositories::{
     subject_repo::SubjectRepository,
     time_slot_repo::TimeSlotRepository,
 };
-use eduflow_constraints::rules::hard::*;
-use eduflow_constraints::rules::soft::{
-    BalancedThreePairDaysRule, GroupGapRule, MaxConsecutiveLessonsRule, RoomCapacityEfficiencyRule,
-    RoomDistributionBalanceRule, SubjectSpreadRule, TeacherGapRule,
-};
-use eduflow_constraints::evaluator::{ConstraintRule, EvaluationResult};
-use eduflow_scheduler::SchedulerContext;
-use eduflow_constraints::scoring::ScoringEngine;
-
-use eduflow_domain::entities::audit::FactualAuditReport;
-use eduflow_domain::entities::conflict::ConflictContext;
-use eduflow_ai::audit::generate_audit_explanation;
+use eduflow_domain::value_objects::day_of_week::DayOfWeek;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,19 +29,47 @@ pub struct AiAuditResult {
     pub summary: Option<String>,
     pub key_issues: Vec<String>,
     pub positive_aspects: Vec<String>,
+    pub recommendations: Vec<String>,
+}
+
+fn day_name_uz(day: DayOfWeek) -> &'static str {
+    match day {
+        DayOfWeek::Monday => "Dushanba",
+        DayOfWeek::Tuesday => "Seshanba",
+        DayOfWeek::Wednesday => "Chorshanba",
+        DayOfWeek::Thursday => "Payshanba",
+        DayOfWeek::Friday => "Juma",
+        DayOfWeek::Saturday => "Shanba",
+        DayOfWeek::Sunday => "Yakshanba",
+    }
+}
+
+fn count_internal_gaps(slot_nums: &[i32]) -> usize {
+    if slot_nums.len() < 2 {
+        return 0;
+    }
+    let mut unique: Vec<i32> = slot_nums.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+    if unique.len() < 2 {
+        return 0;
+    }
+    let first = unique[0];
+    let last = unique[unique.len() - 1];
+    ((last - first + 1) as usize).saturating_sub(unique.len())
 }
 
 #[tauri::command]
 pub async fn run_ai_audit(
     timetable_id: Option<String>,
-    api_key: Option<String>,
+    _api_key: Option<String>,
     snapshot: Option<LiveScheduleSnapshot>,
     state: State<'_, AppState>,
 ) -> Result<AiAuditResult, AppError> {
     let (
         entries,
         lessons,
-        rooms,
+        teachers,
         groups,
         subjects,
         time_slots,
@@ -59,13 +78,12 @@ pub async fn run_ai_audit(
         teacher_unavail,
         subject_unavail,
         group_unavail,
-        prefer_early_days,
     ) = if let Some(snap) = snapshot {
         let dom = build_domain_from_snapshot(&snap);
         (
             dom.entries,
             dom.lessons,
-            dom.rooms,
+            dom.teachers,
             dom.groups,
             dom.subjects,
             dom.time_slots,
@@ -74,31 +92,33 @@ pub async fn run_ai_audit(
             dom.teacher_unavailable,
             dom.subject_unavailable,
             dom.group_unavailable,
-            dom.prefer_early_days,
         )
     } else {
         let raw_id = timetable_id
             .ok_or_else(|| AppError::Validation("Jadval ID yoki snapshot yuborilmadi".into()))?;
         let parsed_id = Uuid::parse_str(&raw_id)
-            .map_err(|_| AppError::Validation("Noto'g'ri Timetable ID".into()))?;
+            .map_err(|_| AppError::Validation("Noto'g'ri Jadval ID".into()))?;
 
         let repo = TimetableRepository::new(&state.pool);
         let timetable = repo
             .get_by_id(parsed_id)
             .await?
-            .ok_or_else(|| AppError::not_found("Timetable not found"))?;
+            .ok_or_else(|| AppError::not_found("Jadval topilmadi"))?;
         let entries = repo.list_entries(parsed_id).await?;
 
         let inst_id = timetable.institution_id;
         let lessons = LessonRepository::new(&state.pool).list_by_institution(inst_id).await?;
-        let rooms = RoomRepository::new(&state.pool).list_by_institution(inst_id).await?;
+        let _rooms = RoomRepository::new(&state.pool).list_by_institution(inst_id).await?;
         let groups = GroupRepository::new(&state.pool).list_by_institution(inst_id).await?;
         let subjects = SubjectRepository::new(&state.pool).list_by_institution(inst_id).await?;
         let time_slots = TimeSlotRepository::new(&state.pool).list_by_institution(inst_id).await?;
+        let teachers = eduflow_database::repositories::TeacherRepository::new(&state.pool)
+            .list_by_institution(inst_id)
+            .await?;
         (
             entries,
             lessons,
-            rooms,
+            teachers,
             groups,
             subjects,
             time_slots,
@@ -107,138 +127,390 @@ pub async fn run_ai_audit(
             HashMap::new(),
             HashMap::new(),
             HashMap::new(),
-            false,
         )
     };
 
-    let mut lesson_map = HashMap::new();
-    for l in &lessons { lesson_map.insert(l.id, l.clone()); }
-    let mut room_map = HashMap::new();
-    for r in &rooms { room_map.insert(r.id, r.clone()); }
-    let mut group_map = HashMap::new();
-    for g in &groups { group_map.insert(g.id, g.clone()); }
-    let mut subject_map = HashMap::new();
-    for s in &subjects { subject_map.insert(s.id, s.clone()); }
-    let mut slot_map = HashMap::new();
-    for ts in &time_slots { slot_map.insert(ts.id, ts.clone()); }
-    let empty_unavail = HashMap::new();
+    let lesson_map: HashMap<Uuid, _> = lessons.iter().map(|l| (l.id, l)).collect();
+    let group_name_map: HashMap<Uuid, &str> = groups.iter().map(|g| (g.id, g.name.as_str())).collect();
+    let subject_name_map: HashMap<Uuid, &str> = subjects.iter().map(|s| (s.id, s.name.as_str())).collect();
+    let teacher_raw_map: HashMap<Uuid, &str> = teachers.iter().map(|t| (t.id, t.full_name.as_str())).collect();
+    let slot_num_map: HashMap<Uuid, i32> = time_slots.iter().map(|ts| (ts.id, ts.slot_number)).collect();
+    let closed_day_set: HashSet<DayOfWeek> = closed_days.into_iter().collect();
 
-    let hard_constraints: Vec<Box<dyn ConstraintRule>> = vec![
-        Box::new(TeacherOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
-        Box::new(GroupOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
-        Box::new(RoomOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
-        Box::new(RoomCapacityRule { lessons: lesson_map.clone(), rooms: room_map.clone(), groups: group_map.clone() }),
-        Box::new(TeacherAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: teacher_unavail }),
-        Box::new(GroupAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: group_unavail }),
-        Box::new(RoomAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail }),
-        Box::new(SpecialRoomRequirementRule { lessons: lesson_map.clone(), rooms: room_map.clone(), subjects: subject_map.clone() }),
-        Box::new(SubjectAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: subject_unavail }),
-    ];
+    // Room rules intentionally excluded: Xonalar section was removed by user request.
+    let mut hard_conflicts: i32 = 0;
+    let mut soft_violations: i32 = 0;
+    let mut teacher_overlap_count: i32 = 0;
+    let mut group_overlap_count: i32 = 0;
+    let mut blocked_violation_count: i32 = 0;
+    let mut morning_gap_count: i32 = 0;
+    let mut teacher_gap_count: i32 = 0;
+    let mut same_day_dup_count: i32 = 0;
 
-    let active_days: Vec<eduflow_domain::value_objects::day_of_week::DayOfWeek> = [
-        eduflow_domain::value_objects::day_of_week::DayOfWeek::Monday,
-        eduflow_domain::value_objects::day_of_week::DayOfWeek::Tuesday,
-        eduflow_domain::value_objects::day_of_week::DayOfWeek::Wednesday,
-        eduflow_domain::value_objects::day_of_week::DayOfWeek::Thursday,
-        eduflow_domain::value_objects::day_of_week::DayOfWeek::Friday,
-        eduflow_domain::value_objects::day_of_week::DayOfWeek::Saturday,
-    ]
-    .into_iter()
-    .filter(|d| !closed_days.contains(d))
-    .collect();
-    let soft_constraints: Vec<Box<dyn ConstraintRule>> = vec![
-        Box::new(MaxConsecutiveLessonsRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), max_consecutive: 4, weight: 1.5 }),
-        Box::new(TeacherGapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), weight: 2.0 }),
-        Box::new(GroupGapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), weight: 2.5 }),
-        Box::new(RoomCapacityEfficiencyRule { lessons: lesson_map.clone(), rooms: room_map.clone(), groups: group_map.clone(), weight: 0.5 }),
-        Box::new(RoomDistributionBalanceRule { rooms: room_map.clone(), weight: 0.5 }),
-        Box::new(SubjectSpreadRule { lessons: lesson_map.clone(), allow_consecutive_subjects, weight: 3.0 }),
-        Box::new(BalancedThreePairDaysRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), active_days, target_per_day: 3, weight: 6.0 }),
-    ];
-    let _ = prefer_early_days;
+    let mut conflicts: Vec<String> = Vec::new();
+    let mut key_issues: Vec<String> = Vec::new();
+    let mut recommendations: Vec<String> = Vec::new();
 
-    let total_rooms = rooms.len();
-    let open_days = (6i32 - closed_days.len() as i32).max(1);
-    let pairs_per_day = time_slots.len().max(1) as i32;
-    let ctx = SchedulerContext {
-        lessons,
-        rooms,
-        time_slots,
-        hard_constraints,
-        soft_constraints,
-        soft_configs: vec![],
-    };
-
-    let score = ScoringEngine::calculate_score(&entries, &ctx.hard_constraints, &ctx.soft_constraints);
-
-    let mut conflict_details: Vec<ConflictContext> = Vec::new();
-    let mut conflict_strings: Vec<String> = Vec::new();
-    let mut seen_keys: HashSet<String> = HashSet::new();
+    // Group entries by (day, slot_num) for serious physical parallel verification.
+    let mut by_day_slot: HashMap<(DayOfWeek, i32), Vec<(&eduflow_domain::entities::timetable::TimetableEntry, &eduflow_domain::entities::lesson::Lesson)>> = HashMap::new();
+    let mut group_day_slots: HashMap<(Uuid, DayOfWeek), Vec<i32>> = HashMap::new();
+    let mut teacher_day_slots: HashMap<(String, DayOfWeek), (String, Vec<i32>)> = HashMap::new();
+    let mut group_subject_day: HashMap<(Uuid, Uuid, DayOfWeek), usize> = HashMap::new();
+    let mut seen_split_subj_slot: HashSet<(Uuid, Uuid, DayOfWeek, i32)> = HashSet::new();
 
     for entry in &entries {
-        for rule in &ctx.hard_constraints {
-            if let EvaluationResult::HardViolation(c) = rule.evaluate(entry, &entries, &serde_json::Value::Null) {
-                let key = format!("H|{}|{}", c.rule_id, c.description);
-                if seen_keys.insert(key) {
-                    conflict_strings.push(c.description.clone());
-                    if conflict_details.len() < 25 {
-                        conflict_details.push(c);
+        let Some(&lesson) = lesson_map.get(&entry.lesson_id) else { continue };
+        let slot_num = slot_num_map.get(&entry.slot_id).copied().unwrap_or(0);
+        let g_name = group_name_map.get(&lesson.group_id).copied().unwrap_or("Guruh");
+        let s_name = subject_name_map.get(&lesson.subject_id).copied().unwrap_or("Fan");
+        let d_name = day_name_uz(entry.day_of_week);
+
+        // 1. Closed day check
+        if closed_day_set.contains(&entry.day_of_week) {
+            hard_conflicts += 1;
+            blocked_violation_count += 1;
+            let msg = format!("{d_name}, {}-para: {g_name} — \"{s_name}\" yopilgan hafta kuniga qo‘yilgan.", slot_num + 1);
+            conflicts.push(msg.clone());
+            key_issues.push(format!("Yopiq kun buzilishi: {msg}"));
+        } else if group_unavail
+            .get(&lesson.group_id)
+            .map(|v| v.iter().any(|(d, sid)| *d == entry.day_of_week && *sid == entry.slot_id))
+            .unwrap_or(false)
+        {
+            hard_conflicts += 1;
+            blocked_violation_count += 1;
+            let msg = format!("{d_name}, {}-para: {g_name} guruhi bu vaqtda yopilgan (\"{s_name}\").", slot_num + 1);
+            conflicts.push(msg.clone());
+            key_issues.push(format!("Yopiq guruh vaqti: {msg}"));
+        }
+
+        // 2. Blocked subject check
+        if subject_unavail
+            .get(&lesson.subject_id)
+            .map(|v| v.iter().any(|(d, sid)| *d == entry.day_of_week && *sid == entry.slot_id))
+            .unwrap_or(false)
+        {
+            hard_conflicts += 1;
+            blocked_violation_count += 1;
+            let msg = format!("{d_name}, {}-para: \"{s_name}\" fani bu kun/parada yopilgan ({g_name}).", slot_num + 1);
+            conflicts.push(msg.clone());
+            key_issues.push(format!("Yopiq fan vaqti: {msg}"));
+        }
+
+        // 3. Blocked teacher check
+        for &tid in &lesson.teacher_ids {
+            if teacher_unavail
+                .get(&tid)
+                .map(|v| v.iter().any(|(d, sid)| *d == entry.day_of_week && *sid == entry.slot_id))
+                .unwrap_or(false)
+            {
+                let t_name = teacher_raw_map.get(&tid).copied().unwrap_or("O‘qituvchi");
+                hard_conflicts += 1;
+                blocked_violation_count += 1;
+                let msg = format!("{d_name}, {}-para: {t_name} bu vaqtda yopilgan ({g_name} — \"{s_name}\").", slot_num + 1);
+                conflicts.push(msg.clone());
+                key_issues.push(format!("Yopiq o‘qituvchi vaqti: {msg}"));
+            }
+        }
+
+        by_day_slot.entry((entry.day_of_week, slot_num)).or_default().push((entry, lesson));
+        group_day_slots.entry((lesson.group_id, entry.day_of_week)).or_default().push(slot_num);
+
+        // Track individual teacher names (handles "Yusupova S, Xalikova M" vs "Yusupova S")
+        for &tid in &lesson.teacher_ids {
+            if let Some(&raw) = teacher_raw_map.get(&tid) {
+                for (norm, display) in split_individual_teacher_names(raw) {
+                    let entry_vec = teacher_day_slots
+                        .entry((norm, entry.day_of_week))
+                        .or_insert_with(|| (display, Vec::new()));
+                    entry_vec.1.push(slot_num);
+                }
+            }
+        }
+
+        if !allow_consecutive_subjects.contains(&lesson.subject_id) {
+            let is_split = matches!(
+                lesson.teaching_mode,
+                eduflow_domain::entities::lesson::TeachingMode::SplitTeaching
+            );
+            let count_it = if is_split {
+                seen_split_subj_slot.insert((lesson.group_id, lesson.subject_id, entry.day_of_week, slot_num))
+            } else {
+                true
+            };
+            if count_it {
+                *group_subject_day.entry((lesson.group_id, lesson.subject_id, entry.day_of_week)).or_insert(0) += 1;
+            }
+        }
+    }
+
+    // 4. Serious physical parallel check inside every (day, para)
+    for ((day, slot_num), bucket) in &by_day_slot {
+        let d_name = day_name_uz(*day);
+        if bucket.len() < 2 {
+            continue;
+        }
+
+        // 4a. Check individual teacher names (catches composite rows like "Yusupova S, Xalikova M" vs "Yusupova S")
+        let mut by_teacher_person: HashMap<String, (String, Vec<(&eduflow_domain::entities::timetable::TimetableEntry, &eduflow_domain::entities::lesson::Lesson)>)> = HashMap::new();
+        let mut by_group: HashMap<Uuid, Vec<(&eduflow_domain::entities::timetable::TimetableEntry, &eduflow_domain::entities::lesson::Lesson)>> = HashMap::new();
+
+        for &(e, l) in bucket {
+            by_group.entry(l.group_id).or_default().push((e, l));
+
+            let mut seen_person_in_lesson: HashSet<String> = HashSet::new();
+            for &tid in &l.teacher_ids {
+                if let Some(&raw) = teacher_raw_map.get(&tid) {
+                    for (norm, display) in split_individual_teacher_names(raw) {
+                        if seen_person_in_lesson.insert(norm.clone()) {
+                            by_teacher_person
+                                .entry(norm)
+                                .or_insert_with(|| (display, Vec::new()))
+                                .1
+                                .push((e, l));
+                        }
+                    }
+                } else {
+                    let fallback_key = format!("id:{tid}");
+                    if seen_person_in_lesson.insert(fallback_key.clone()) {
+                        by_teacher_person
+                            .entry(fallback_key)
+                            .or_insert_with(|| ("O‘qituvchi".to_string(), Vec::new()))
+                            .1
+                            .push((e, l));
                     }
                 }
             }
         }
-    }
-    if conflict_details.len() < 25 {
-        for entry in &entries {
-            for rule in &ctx.soft_constraints {
-                if let EvaluationResult::SoftViolation(c) = rule.evaluate(entry, &entries, &serde_json::Value::Null) {
-                    let key = format!("S|{}|{}", c.rule_id, c.description);
-                    if seen_keys.insert(key) && conflict_details.len() < 25 {
-                        conflict_details.push(c);
+
+        for (_norm, (display, list)) in by_teacher_person {
+            if list.len() < 2 {
+                continue;
+            }
+            // Do NOT flag two halves of the exact same SplitTeaching lesson in the same slot as a parallel conflict.
+            let mut has_real_collision = false;
+            for i in 0..list.len() {
+                for j in (i + 1)..list.len() {
+                    let a = list[i].1;
+                    let b = list[j].1;
+                    let same_split_lesson = a.id == b.id
+                        && matches!(a.teaching_mode, eduflow_domain::entities::lesson::TeachingMode::SplitTeaching);
+                    if !same_split_lesson {
+                        has_real_collision = true;
+                        break;
                     }
                 }
+                if has_real_collision {
+                    break;
+                }
+            }
+            if !has_real_collision {
+                continue;
+            }
+            teacher_overlap_count += 1;
+            hard_conflicts += 1;
+            let groups_str: BTreeSet<&str> = list
+                .iter()
+                .map(|(_, l)| group_name_map.get(&l.group_id).copied().unwrap_or("Guruh"))
+                .collect();
+            let subjects_str: BTreeSet<&str> = list
+                .iter()
+                .map(|(_, l)| subject_name_map.get(&l.subject_id).copied().unwrap_or("Fan"))
+                .collect();
+            let msg = format!(
+                "{d_name}, {}-para: {display} bir vaqtda {} ta guruhga parallel qo‘yilgan ({} — {}).",
+                slot_num + 1,
+                list.len(),
+                groups_str.into_iter().collect::<Vec<_>>().join(", "),
+                subjects_str.into_iter().collect::<Vec<_>>().join(", ")
+            );
+            conflicts.push(msg.clone());
+            key_issues.push(format!("O‘qituvchi parallel to‘qnashuvi: {msg}"));
+        }
+
+        // 4b. Group overlaps (allow SplitTeaching of the exact same subject)
+        for (gid, list) in by_group {
+            if list.len() < 2 {
+                continue;
+            }
+            let mut has_collision = false;
+            for i in 0..list.len() {
+                for j in (i + 1)..list.len() {
+                    let a = list[i].1;
+                    let b = list[j].1;
+                    let both_split_same_subject = matches!(
+                        (&a.teaching_mode, &b.teaching_mode),
+                        (
+                            eduflow_domain::entities::lesson::TeachingMode::SplitTeaching,
+                            eduflow_domain::entities::lesson::TeachingMode::SplitTeaching
+                        )
+                    ) && a.subject_id == b.subject_id;
+                    if !both_split_same_subject {
+                        has_collision = true;
+                        break;
+                    }
+                }
+                if has_collision {
+                    break;
+                }
+            }
+            if has_collision {
+                group_overlap_count += 1;
+                hard_conflicts += 1;
+                let g_name = group_name_map.get(&gid).copied().unwrap_or("Guruh");
+                let subjects_str: BTreeSet<&str> = list
+                    .iter()
+                    .map(|(_, l)| subject_name_map.get(&l.subject_id).copied().unwrap_or("Fan"))
+                    .collect();
+                let msg = format!(
+                    "{d_name}, {}-para: {g_name} guruhiga bir vaqtda bir nechta dars parallel qo‘yilgan ({}).",
+                    slot_num + 1,
+                    subjects_str.into_iter().collect::<Vec<_>>().join(", ")
+                );
+                conflicts.push(msg.clone());
+                key_issues.push(format!("Guruh parallel to‘qnashuvi: {msg}"));
             }
         }
     }
 
-    let total_possible_room_slots = (total_rooms as i32 * open_days * pairs_per_day).max(1) as f64;
-    let real_room_utilization = ((entries.len() as f64 / total_possible_room_slots) * 100.0).clamp(0.0, 100.0);
+    // 5. Morning & internal gap check for groups (catches empty 1-para / 2-para / 3-para!)
+    for (&(gid, day), slots) in &group_day_slots {
+        if slots.is_empty() {
+            continue;
+        }
+        let mut unique: Vec<i32> = slots.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        let max_slot = *unique.last().unwrap();
+        let missing: Vec<String> = (0..max_slot)
+            .filter(|s| !unique.contains(s))
+            .map(|s| format!("{}-para", s + 1))
+            .collect();
+        if !missing.is_empty() {
+            morning_gap_count += missing.len() as i32;
+            soft_violations += missing.len() as i32;
+            let g_name = group_name_map.get(&gid).copied().unwrap_or("Guruh");
+            let d_name = day_name_uz(day);
+            key_issues.push(format!(
+                "Bo‘sh para ({g_name}, {d_name}): {} bo‘sh qolgan, lekin {}-parada dars bor. Tavsiya: {}-parani {}ga ko‘chiring.",
+                missing.join(", "),
+                max_slot + 1,
+                max_slot + 1,
+                missing[0]
+            ));
+        }
+    }
 
-    let factual_report = FactualAuditReport {
-        hard_conflicts: score.hard_conflicts_count as i32,
-        soft_violations: score.soft_violations_count as i32,
-        quality_score: score.overall_quality,
-        room_utilization: real_room_utilization,
-        teacher_workload_balance: score.teacher_balance_score,
-        conflict_details,
-    };
+    // 6. Teacher internal gap (oyna) check in pure Uzbek
+    for ((_norm, day), (display, slots)) in &teacher_day_slots {
+        let gaps = count_internal_gaps(slots);
+        if gaps > 0 {
+            teacher_gap_count += gaps as i32;
+            soft_violations += gaps as i32;
+            let d_name = day_name_uz(*day);
+            if key_issues.len() < 40 {
+                key_issues.push(format!(
+                    "O‘qituvchi oynasi: {display} — {d_name} kuni {gaps} para bo‘shliq (fortochka) bor."
+                ));
+            }
+        }
+    }
 
-    let clean_key = api_key
-        .map(|k| k.trim().to_string())
-        .filter(|k| !k.is_empty());
-    let ai_explanation = generate_audit_explanation(&factual_report, clean_key).await;
+    // 7. Same-day duplicate subject check in pure Uzbek
+    for (&(gid, sid, day), &count) in &group_subject_day {
+        if count > 1 {
+            let extra = (count - 1) as i32;
+            same_day_dup_count += extra;
+            soft_violations += extra;
+            let g_name = group_name_map.get(&gid).copied().unwrap_or("Guruh");
+            let s_name = subject_name_map.get(&sid).copied().unwrap_or("Fan");
+            let d_name = day_name_uz(day);
+            if key_issues.len() < 40 {
+                key_issues.push(format!(
+                    "Takroriy fan: {g_name} — \"{s_name}\" {d_name} kuni {count} marta qo‘yilgan."
+                ));
+            }
+        }
+    }
 
-    let mut result = AiAuditResult {
-        quality: score.overall_quality,
-        hard_conflicts: score.hard_conflicts_count as i32,
-        soft_violations: score.soft_violations_count as i32,
-        conflicts: conflict_strings,
-        explanation: None,
-        summary: None,
-        key_issues: vec![],
-        positive_aspects: vec![],
-    };
+    // Actionable Uzbek recommendations
+    if teacher_overlap_count > 0 {
+        recommendations.push(format!(
+            "{teacher_overlap_count} ta o‘qituvchi parallel to‘qnashuvi aniqlandi. Ulardan birini boshqa kunga yoki bo‘sh 1–3-paraga ko‘chiring (yoki \"Avtomatik tuzatish\" tugmasini bosing)."
+        ));
+    }
+    if group_overlap_count > 0 {
+        recommendations.push(format!(
+            "{group_overlap_count} ta guruh parallel to‘qnashuvi bor. Guruhni ikkiga bo‘lib o‘tilmaydigan darslarni alohida paralarga ajrating."
+        ));
+    }
+    if blocked_violation_count > 0 {
+        recommendations.push(format!(
+            "{blocked_violation_count} ta dars yopilgan kun yoki parada turibdi. Muharrirda ochiq kun/paraga ko‘chiring."
+        ));
+    }
+    if morning_gap_count > 0 {
+        recommendations.push(format!(
+            "Guruhlarda jami {morning_gap_count} ta bo‘sh 1–3-para aniqlandi (masalan, 1-para bo‘sh, lekin 2–4-parada dars bor). Darslarni ketma-ket 1-, 2-, 3-paralarga suring; \"AI orqali Yaratish\" ni qayta ishlatish buni avtomatik zichlashtiradi."
+        ));
+    }
+    if teacher_gap_count > 0 {
+        recommendations.push(format!(
+            "O‘qituvchilarda jami {teacher_gap_count} para bo‘sh oyna (fortochka) bor. Imkon qadar o‘qituvchi darslarini ketma-ket paralarga joylang."
+        ));
+    }
+    if same_day_dup_count > 0 {
+        recommendations.push(format!(
+            "{same_day_dup_count} ta fan bir kunda takrorlangan. Iloji bo‘lsa, boshqa kunga yoying yoki \"Qoidalar → Fan bog‘liqliklari\" da ketma-ket ruxsat bering."
+        ));
+    }
+    if hard_conflicts == 0 && morning_gap_count == 0 && teacher_gap_count == 0 {
+        recommendations.push("Jadval parallel to‘qnashuvlarsiz va 1–3-paralar zich to‘ldirilgan. Zarurat bo‘lsa, qo‘shimcha darslarni Muharrirda 4-paraga qo‘lda qo‘shishingiz mumkin.".to_string());
+    }
 
-    if let Ok(exp) = ai_explanation {
-        result.explanation = Some(exp.summary.clone());
-        result.summary = Some(exp.summary);
-        result.key_issues = exp.key_issues;
-        result.positive_aspects = exp.positive_aspects;
+    // Honest deterministic Uzbek quality score
+    let quality = if hard_conflicts == 0 {
+        (100.0 * (-(soft_violations as f64) / 30.0).exp()).clamp(0.0, 100.0)
     } else {
-        result.explanation = Some(
-            "Sun'iy intellekt xizmati mavjud emas. Deterministic baholash ko'rsatilmoqda.".to_string(),
-        );
+        let hard_factor = (1.0 - (hard_conflicts as f64) * 0.15).max(0.0);
+        (75.0 * hard_factor * (-(soft_violations as f64) / 40.0).exp()).clamp(0.0, 75.0)
+    };
+
+    let mut positive_aspects = Vec::new();
+    if teacher_overlap_count == 0 && group_overlap_count == 0 {
+        positive_aspects.push("O‘qituvchi (qo‘shma ismlar kesimida ham) va guruhlar bo‘yicha 0 ta parallel to‘qnashuv aniqlandi!".to_string());
+    }
+    if blocked_violation_count == 0 {
+        positive_aspects.push("Yopilgan kun, guruh, o‘qituvchi va fan cheklovlarining barchasi bajarilgan.".to_string());
+    }
+    if morning_gap_count == 0 {
+        positive_aspects.push("1–3-paralarda birorta ham bo‘sh qolgan dars o‘rni (erta bo‘shliq) yo‘q!".to_string());
+    }
+    if quality >= 90.0 {
+        positive_aspects.push("Jadval juda yuqori sifatga ega (90% dan yuqori).".to_string());
     }
 
-    Ok(result)
+    let summary = if hard_conflicts == 0 {
+        format!(
+            "Jadval sifati: {:.1}%. Parallel to‘qnashuvlar: 0 ta (o‘qituvchi: 0, guruh: 0). Yopiq vaqt buzilishi: 0 ta. Bo‘sh 1–3-para: {} ta. O‘qituvchi oynasi: {} ta. Takroriy fan: {} ta.",
+            quality, morning_gap_count, teacher_gap_count, same_day_dup_count
+        )
+    } else {
+        format!(
+            "DIQQAT! Jadval sifati: {:.1}%. Jiddiy xatolar: {} ta (o‘qituvchi parallel: {}, guruh parallel: {}, yopiq vaqt buzilishi: {}). Bo‘sh 1–3-para: {} ta. Darhol tuzatish tavsiya etiladi.",
+            quality, hard_conflicts, teacher_overlap_count, group_overlap_count, blocked_violation_count, morning_gap_count
+        )
+    };
+
+    Ok(AiAuditResult {
+        quality,
+        hard_conflicts,
+        soft_violations,
+        conflicts,
+        explanation: Some(summary.clone()),
+        summary: Some(summary),
+        key_issues,
+        positive_aspects,
+        recommendations,
+    })
 }

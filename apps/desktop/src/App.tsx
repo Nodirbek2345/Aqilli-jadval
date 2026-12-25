@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, useLocation, useNavigate } from 'react-router-dom';
 import { AppRouter, preloadAllRoutesIdle } from './app/router';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { SplashScreen } from './components/SplashScreen';
 import { applyThemeClass, useThemeStore } from './stores/useThemeStore';
 import { useUpdateStore } from './stores/useUpdateStore';
 import { useDataStore } from './stores/useDataStore';
@@ -39,6 +40,8 @@ function RouteSessionTracker() {
 export function App() {
   const theme = useThemeStore((s) => s.theme);
   const checkForUpdates = useUpdateStore((s) => s.checkForUpdates);
+  const [showSplash, setShowSplash] = useState(true);
+  const handleSplashDone = useCallback(() => setShowSplash(false), []);
 
   useEffect(() => {
     applyThemeClass(theme);
@@ -77,6 +80,7 @@ export function App() {
 
   return (
     <ErrorBoundary>
+      {showSplash && <SplashScreen onDone={handleSplashDone} />}
       <BrowserRouter>
         <RouteSessionTracker />
         <AppRouter />

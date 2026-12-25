@@ -66,7 +66,7 @@ function CellEditModal({
   onApplySuggestion?: () => void;
 }) {
   const [lessonId, setLessonId] = useState(existingEntry?.lessonId || '');
-  const [roomId, setRoomId] = useState(existingEntry?.roomId || rooms[0]?.id || '');
+  const [roomId] = useState(existingEntry?.roomId || 'no-room');
   const [filterGroup, setFilterGroup] = useState('');
 
   const filtered = filterGroup ? lessons.filter((l: any) => l.groupId === filterGroup) : lessons;
@@ -113,8 +113,7 @@ function CellEditModal({
                   className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-semibold transition-colors"
                 >
                   <Wand2 className="w-3.5 h-3.5" />
-                  Konfliktsiz joyga ko&apos;chirish ({SCHEDULE_DAYS[suggestion.day]}, {suggestion.slot + 1}-para
-                  {suggestion.roomId !== 'no-room' ? `, ${getName(rooms, suggestion.roomId)}` : ''})
+                  Konfliktsiz joyga ko&apos;chirish ({SCHEDULE_DAYS[suggestion.day]}, {suggestion.slot + 1}-para)
                 </button>
               )}
             </div>
@@ -150,18 +149,11 @@ function CellEditModal({
             ))}
           </select>
 
-          <select
-            value={roomId}
-            onChange={(e) => setRoomId(e.target.value)}
-            className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-sm"
-          >
-            <option value="">— Xonani tanlang —</option>
-            {rooms.map((r: any) => (
-              <option key={r.id} value={r.id}>
-                {r.name} ({r.capacity} o&apos;rin)
-              </option>
-            ))}
-          </select>
+          {rooms.length > 0 && roomId !== 'no-room' && (
+            <div className="text-[11px] text-slate-500">
+              Eski xona: {getName(rooms, roomId) || '—'}
+            </div>
+          )}
 
           {selLesson && selSubject && (
             <div className="p-2.5 rounded-lg border bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 flex items-center gap-2.5 text-xs">
@@ -194,8 +186,8 @@ function CellEditModal({
               Bekor qilish
             </button>
             <button
-              onClick={() => lessonId && roomId && onSave(lessonId, roomId)}
-              disabled={!lessonId || !roomId}
+              onClick={() => lessonId && onSave(lessonId, roomId || 'no-room')}
+              disabled={!lessonId}
               className="flex items-center gap-1.5 px-4 py-2 bg-brand-600 text-white rounded-lg hover:bg-brand-700 text-xs font-semibold disabled:opacity-50"
             >
               <Check className="w-3.5 h-3.5" />
@@ -259,13 +251,15 @@ const LessonCard = memo(function LessonCard({
         {subject?.shortName || subject?.name?.substring(0, 6) || '?'}
       </span>
       <span className="text-[9px] text-slate-500 dark:text-slate-400 truncate mt-0.5">{teacherNames}</span>
-      <span
-        className={`text-[9px] truncate mt-auto ${
-          hasConflict ? 'text-red-600 dark:text-red-300 font-semibold' : 'text-amber-600 dark:text-amber-400'
-        }`}
-      >
-        {room?.name || '—'}
-      </span>
+      {room?.name && room.name !== 'Biriktirilmagan' && (
+        <span
+          className={`text-[9px] truncate mt-auto ${
+            hasConflict ? 'text-red-600 dark:text-red-300 font-semibold' : 'text-amber-600 dark:text-amber-400'
+          }`}
+        >
+          {room.name}
+        </span>
+      )}
     </div>
   );
 });
@@ -472,9 +466,9 @@ export function TimetableEditorPage() {
 
   const entryAt = useCallback((day: number, slot: number) => groupEntryMap.get(`${day}-${slot}`), [groupEntryMap]);
 
-  // Fast local conflict check after manual edit/drag (checks teacher, group w/ SplitTeaching, room, capacity)
+  // Fast local conflict check after manual edit/drag (teacher incl. composite names, group w/ SplitTeaching, blocked slots)
   const checkConflicts = useCallback(
-    (lessonId: string, day: number, slot: number, roomId: string, excludeIds: string[] = []) => {
+    (lessonId: string, day: number, slot: number, _roomId: string, excludeIds: string[] = []) => {
       const lesson = lessonMap.get(lessonId);
       if (!lesson) return [];
       const excluded = new Set(excludeIds);
@@ -495,30 +489,33 @@ export function TimetableEditorPage() {
         }
       }
 
-      if (roomId && roomId !== 'no-room') {
-        const room = roomMap.get(roomId);
-        const group = groups.find((g) => g.id === lesson.groupId);
-        if (room && group && group.studentCount > room.capacity) {
-          w.push(`Xona sig'imi yetarli emas: ${room.name} (${room.capacity} < ${group.studentCount})`);
-        }
+      const splitNames = (raw: string) =>
+        raw
+          .split(/[,;\n]/)
+          .map((p) => p.trim().replace(/\s+/g, ' ').toLowerCase())
+          .filter((p) => p && p !== 'vakant');
+      const myPersons = new Set<string>();
+      for (const tid of lesson.teacherIds || []) {
+        for (const p of splitNames(teacherMap.get(tid)?.name || '')) myPersons.add(p);
       }
 
       const candidates = slotEntriesMap.get(`${day}-${slot}`) || [];
       for (const e of candidates) {
         if (excluded.has(e.id)) continue;
-        if (roomId && roomId !== 'no-room' && e.roomId === roomId) {
-          w.push(`Xona konflikti: "${roomMap.get(roomId)?.name}" shu vaqtda band`);
-        }
         const other = lessonMap.get(e.lessonId);
         if (!other) continue;
-        if (
-          lesson.teacherIds?.some(
-            (t) =>
-              (teacherMap.get(t)?.name || '').trim().toLowerCase() !== 'vakant' &&
-              other.teacherIds?.includes(t)
-          )
-        ) {
-          w.push(`O'qituvchi konflikti: shu vaqtda "${subjectMap.get(other.subjectId)?.name}" darsida band`);
+        const sharedId = lesson.teacherIds?.some(
+          (t) =>
+            (teacherMap.get(t)?.name || '').trim().toLowerCase() !== 'vakant' &&
+            other.teacherIds?.includes(t)
+        );
+        const sharedPerson = other.teacherIds?.some((t) =>
+          splitNames(teacherMap.get(t)?.name || '').some((p) => myPersons.has(p))
+        );
+        const sameSplitSelf =
+          other.id === lesson.id && lesson.teachingMode === 'SplitTeaching';
+        if (!sameSplitSelf && (sharedId || sharedPerson)) {
+          w.push(`O'qituvchi parallel to'qnashuvi: shu vaqtda "${subjectMap.get(other.subjectId)?.name}" darsida band`);
         }
         const bothSplit =
           lesson.teachingMode === 'SplitTeaching' &&
@@ -530,7 +527,7 @@ export function TimetableEditorPage() {
       }
       return w;
     },
-    [lessonMap, subjectMap, teacherMap, roomMap, groups, slotEntriesMap, closedDaySet, groupClosedSet, blockedSubjectSet, blockedTeacherSet]
+    [lessonMap, subjectMap, teacherMap, slotEntriesMap, closedDaySet, groupClosedSet, blockedSubjectSet, blockedTeacherSet]
   );
 
   // Drag & Drop
@@ -586,7 +583,7 @@ export function TimetableEditorPage() {
         `${res.movedCount} ta dars ko'chirildi. Kritik: ${res.beforeHard} → ${res.afterHard}, sifat: ${res.beforeScore}% → ${res.afterScore}%`
       );
     } else {
-      showNotice('warn', "Avtomatik ko'chirish uchun bo'sh joy topilmadi — xonalar yoki dars yuklamasini tekshiring.");
+      showNotice('warn', "Avtomatik ko'chirish uchun bo'sh joy topilmadi — yopiq kun/paralarni yoki o'qituvchi bandligini tekshiring.");
     }
   }, [timetable, lessons, teachers, groups, rooms, subjects, constraints, scheduleOpts, setTimetable, showNotice]);
 
@@ -1094,7 +1091,11 @@ export function TimetableEditorPage() {
                               </div>
                             ) : (
                               <div className="w-full h-full flex items-center justify-center opacity-0 group-hover/cell:opacity-100">
-                                <Plus className="w-4 h-4 text-slate-500 dark:text-slate-300" />
+                                {si >= 3 ? (
+                                  <span className="text-[10px] font-semibold text-slate-400">+ qo&apos;lda</span>
+                                ) : (
+                                  <Plus className="w-4 h-4 text-slate-500 dark:text-slate-300" />
+                                )}
                               </div>
                             )}
                           </td>

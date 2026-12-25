@@ -408,7 +408,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                     {getGroupName(lesson.groupId)}
                   </span>
                 )}
-                {viewMode !== 'room' && (
+                {viewMode !== 'room' && getRoomName(entry.roomId) && getRoomName(entry.roomId) !== 'Biriktirilmagan' && (
                   <span className="text-[10px] px-1.5 py-0.5 bg-amber-100/50 dark:bg-amber-900/30 rounded font-medium text-amber-700 dark:text-amber-300">
                     {getRoomName(entry.roomId)}
                   </span>

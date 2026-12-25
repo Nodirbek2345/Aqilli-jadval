@@ -7,6 +7,7 @@ export interface AiAuditResult {
   summary: string | null;
   keyIssues: string[];
   positiveAspects: string[];
+  recommendations?: string[];
 }
 
 export interface SimulationResult {

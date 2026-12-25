@@ -19,10 +19,10 @@ fn is_strictly_better(candidate: &OptimizationResult, current: &OptimizationResu
     if candidate.hard_conflicts_count != current.hard_conflicts_count {
         return candidate.hard_conflicts_count < current.hard_conflicts_count;
     }
-    if candidate.soft_violations_count != current.soft_violations_count {
-        return candidate.soft_violations_count < current.soft_violations_count;
+    if (candidate.overall_quality - current.overall_quality).abs() > 1e-9 {
+        return candidate.overall_quality > current.overall_quality;
     }
-    candidate.overall_quality > current.overall_quality
+    candidate.soft_violations_count < current.soft_violations_count
 }
 
 pub struct Optimizer {

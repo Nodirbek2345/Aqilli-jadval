@@ -25,7 +25,7 @@ const SCHEDULE_DAYS: [DayOfWeek; 6] = [
     DayOfWeek::Saturday,
 ];
 
-const MAX_ATTEMPTS: usize = 24;
+const MAX_ATTEMPTS: usize = 48;
 
 #[inline]
 fn day_to_idx(day: DayOfWeek) -> usize {
@@ -52,12 +52,27 @@ fn mask_gaps(mask: u64) -> usize {
     (last - first + 1) - count
 }
 
+/// Counts BOTH leading empty morning slots (e.g. empty 1-para while 2..4-para are occupied)
+/// AND internal gaps between occupied slots (e.g. [0, 2, 3]).
+#[inline]
+fn morning_and_internal_gaps(mask: u64) -> usize {
+    let count = mask.count_ones() as usize;
+    if count == 0 {
+        return 0;
+    }
+    let last = 63 - mask.leading_zeros() as usize;
+    (last + 1) - count
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ScheduleOptions {
     /// Weekdays that are globally closed (no lessons may be placed on them).
     pub closed_days: Vec<DayOfWeek>,
     /// When true, strongly pack lessons into the earliest open days (Monday -> Saturday).
     pub prefer_early_days: bool,
+    /// When set (e.g. Some(3)), automatic placement strictly uses only the first N chronological
+    /// pairs per day, keeping later pairs (like 4-para) empty for manual placement.
+    pub max_auto_pairs_per_day: Option<usize>,
 }
 
 pub struct SchedulerContext {
@@ -143,6 +158,11 @@ impl SchedulingEngine {
         // Sort time slots chronologically by slot_number for compact morning placement.
         let mut sorted_slots: Vec<&TimeSlot> = ctx.time_slots.iter().collect();
         sorted_slots.sort_by_key(|s| (s.slot_number, s.id));
+        if let Some(max_pairs) = opts.max_auto_pairs_per_day {
+            if max_pairs > 0 && sorted_slots.len() > max_pairs {
+                sorted_slots.truncate(max_pairs);
+            }
+        }
 
         if sorted_slots.is_empty() || ctx.rooms.is_empty() {
             let first = &ctx.lessons[0];
@@ -237,10 +257,47 @@ impl SchedulingEngine {
             (is_split * 2 + multi_teacher, l.duration_slots, max_t_pressure, g_load, l.id)
         };
 
-        let mut best_error: Option<(usize, DomainError)> = None;
-        let mut best_partial: Option<(Vec<TimetableEntry>, Vec<Uuid>)> = None;
+        // Smart 1..3-para pass: if every group fits within open_days × 3 and caller didn't
+        // already cap `max_auto_pairs_per_day`, try strictly using slots 1..3 first (including
+        // safe 1-swap repair!) so 4-para stays empty and no [0, 1, 3] holes appear whenever a
+        // conflict-free, gap-free, duplicate-free 3-para solution exists.
+        let has_multi_slot_lessons = ctx.lessons.iter().any(|l| l.duration_slots > 1);
+        if !has_multi_slot_lessons && opts.max_auto_pairs_per_day.is_none() && sorted_slots.len() >= 4 {
+            let max_g_load = group_load.values().copied().max().unwrap_or(0) as usize;
+            if max_g_load <= active_days.len() * 3 {
+                let mut three_para_opts = opts.clone();
+                three_para_opts.max_auto_pairs_per_day = Some(3);
+                if let Ok((entries, unplaced)) = self.generate_candidate_inner(ctx, &three_para_opts, true) {
+                    if unplaced.is_empty()
+                        && Self::count_total_group_gaps(&entries, &ctx.lessons, &sorted_slots) == 0
+                        && Self::count_same_day_duplicates(&entries, &ctx.lessons) == 0
+                    {
+                        return Ok((entries, unplaced));
+                    }
+                }
+            }
+        }
 
-        for attempt in 0..MAX_ATTEMPTS {
+        // Track per-(group, subject) occurrence index so balanced round-robin attempts place
+        // the 1st hour of every subject across all groups before placing the 2nd hour.
+        let mut unit_copy_idx: Vec<usize> = Vec::with_capacity(units.len());
+        let mut gs_seen: HashMap<(Uuid, Uuid), usize> = HashMap::new();
+        for l in &units {
+            let c = gs_seen.entry((l.group_id, l.subject_id)).or_insert(0);
+            unit_copy_idx.push(*c);
+            *c += 1;
+        }
+
+        let mut best_error: Option<(usize, DomainError)> = None;
+        let mut best_complete: Option<((usize, usize, usize), Vec<TimetableEntry>)> = None;
+        let mut best_partial: Option<(Vec<TimetableEntry>, Vec<Uuid>)> = None;
+        let attempts = if has_multi_slot_lessons { 12 } else { MAX_ATTEMPTS };
+
+        let stagger_slots_for_full_three = opts.max_auto_pairs_per_day == Some(3) && sorted_slots.len() == 3;
+        let max_g_load_val = group_load.values().copied().max().unwrap_or(0) as usize;
+        let all_three_full = stagger_slots_for_full_three && max_g_load_val == active_days.len() * 3;
+
+        for attempt in 0..attempts {
             let mut order: Vec<(usize, &Lesson)> = units.iter().copied().enumerate().collect();
             if attempt == 0 {
                 order.sort_by(|(_, a), (_, b)| {
@@ -251,6 +308,17 @@ impl SchedulingEngine {
                         .then_with(|| kb.2.cmp(&ka.2))
                         .then_with(|| kb.3.cmp(&ka.3))
                         .then_with(|| ka.4.cmp(&kb.4))
+                });
+            } else if attempt == 1 {
+                // Round-robin by occurrence copy, then primary teacher, then group — prevents
+                // late same-teacher/same-group jams in tight 3-para schedules.
+                order.sort_by_key(|&(idx, l)| {
+                    (
+                        unit_copy_idx[idx],
+                        l.teacher_ids.first().copied().unwrap_or_else(Uuid::nil),
+                        l.group_id,
+                        l.id,
+                    )
                 });
             } else {
                 let mut rng = ChaCha8Rng::seed_from_u64(0xEDF0_1045_u64.wrapping_add(attempt as u64 * 9973));
@@ -275,7 +343,7 @@ impl SchedulingEngine {
                 });
             }
 
-            let day_rotation = if opts.prefer_early_days {
+            let day_rotation = if opts.prefer_early_days && attempt < 8 {
                 0
             } else {
                 attempt % active_days.len()
@@ -288,19 +356,34 @@ impl SchedulingEngine {
                 &active_days,
                 opts.prefer_early_days,
                 day_rotation,
+                all_three_full && attempt >= 4,
                 total_units,
                 allow_partial,
             ) {
                 Ok((entries, unplaced)) => {
                     if unplaced.is_empty() {
-                        return Ok((entries, unplaced));
-                    }
-                    let replace = match &best_partial {
-                        None => true,
-                        Some((best_entries, _)) => entries.len() > best_entries.len(),
-                    };
-                    if replace {
-                        best_partial = Some((entries, unplaced));
+                        let gap_score = Self::count_total_group_gaps(&entries, &ctx.lessons, &sorted_slots);
+                        let over_three = Self::count_over_three_and_late(&entries, &ctx.lessons, &sorted_slots);
+                        let dup_score = Self::count_same_day_duplicates(&entries, &ctx.lessons);
+                        let quality_key = (over_three, gap_score, dup_score);
+                        if quality_key == (0, 0, 0) {
+                            return Ok((entries, unplaced));
+                        }
+                        let replace = match &best_complete {
+                            None => true,
+                            Some((best_key, _)) => quality_key < *best_key,
+                        };
+                        if replace {
+                            best_complete = Some((quality_key, entries));
+                        }
+                    } else {
+                        let replace = match &best_partial {
+                            None => true,
+                            Some((best_entries, _)) => entries.len() > best_entries.len(),
+                        };
+                        if replace {
+                            best_partial = Some((entries, unplaced));
+                        }
                     }
                 }
                 Err((placed_count, err)) => {
@@ -313,6 +396,10 @@ impl SchedulingEngine {
                     }
                 }
             }
+        }
+
+        if let Some((_, entries)) = best_complete {
+            return Ok((entries, Vec::new()));
         }
 
         if let Some((entries, unplaced)) = best_partial {
@@ -333,6 +420,7 @@ impl SchedulingEngine {
         active_days: &[usize],
         prefer_early_days: bool,
         day_rotation: usize,
+        stagger_slots: bool,
         total_units: usize,
         allow_partial: bool,
     ) -> Result<(Vec<TimetableEntry>, Vec<Uuid>), (usize, DomainError)> {
@@ -352,6 +440,7 @@ impl SchedulingEngine {
         // Pre-sort room indices once by (capacity asc, id) so smaller fitting rooms are preferred.
         let mut base_room_order: Vec<usize> = (0..ctx.rooms.len()).collect();
         base_room_order.sort_by_key(|&i| (ctx.rooms[i].capacity, ctx.rooms[i].id));
+        let base_slot = sorted_slots.first().map(|s| s.slot_number).unwrap_or(0);
 
         let mut candidates: Vec<(f64, usize, usize)> = Vec::with_capacity(SCHEDULE_DAYS.len() * sorted_slots.len());
         let mut room_order: Vec<usize> = Vec::with_capacity(ctx.rooms.len());
@@ -381,10 +470,11 @@ impl SchedulingEngine {
                 let g_mask = g_masks[d_idx];
                 let g_cnt = g_counts[d_idx];
                 let same_subj_cnt = gs_counts[d_idx];
-                let cur_g_gaps = mask_gaps(g_mask);
+                let cur_g_gaps = morning_and_internal_gaps(g_mask);
 
                 for (s_pos, slot) in sorted_slots.iter().enumerate() {
-                    let s_bit = slot_bit(slot.slot_number);
+                    let rel_slot = (slot.slot_number - base_slot).max(0);
+                    let s_bit = slot_bit(rel_slot);
 
                     // Compute occupancy hint (NEVER skips a slot permanently — only pushes behind free slots).
                     let teacher_busy = lesson.teacher_ids.iter().any(|tid| {
@@ -392,7 +482,7 @@ impl SchedulingEngine {
                     });
 
                     let is_split_partner_slot = split_slots
-                        .and_then(|m| m.get(&(d_idx, slot.slot_number)))
+                        .and_then(|m| m.get(&(d_idx, rel_slot)))
                         .copied()
                         .unwrap_or(0)
                         > 0;
@@ -426,19 +516,19 @@ impl SchedulingEngine {
                         }
                         // Balance daily hours evenly so days reach 1 -> 2 -> 3 paras together.
                         cost += (g_cnt as f64) * 35.0;
-                        // Prefer slots 1..3 (0..2) over 4th+ para while filling the 3-para base across days.
-                        if slot.slot_number >= 3 && any_day_under_3 {
-                            cost += 220.0;
+                        // Prefer slots 1..3 (rel_slot 0..2) strongly over 4th+ para while filling the 3-para base across days.
+                        if rel_slot >= 3 && any_day_under_3 {
+                            cost += 350.0;
                         }
                         // Mild tie-breaker favoring earlier days only when daily loads are equal.
                         if prefer_early_days {
                             cost += (d_idx as f64) * 3.0;
                         }
 
-                        // Penalize internal group gaps (fortochka) strongly so days stay compact.
-                        let new_g_gaps = mask_gaps(g_mask | s_bit);
+                        // Penalize BOTH leading morning holes (empty 1-para) AND internal gaps (fortochka).
+                        let new_g_gaps = morning_and_internal_gaps(g_mask | s_bit);
                         if new_g_gaps > cur_g_gaps {
-                            cost += ((new_g_gaps - cur_g_gaps) as f64) * 45.0;
+                            cost += ((new_g_gaps - cur_g_gaps) as f64) * 95.0;
                         }
                     }
 
@@ -455,10 +545,18 @@ impl SchedulingEngine {
                         t_day_load += teacher_day_count.get(tid).map(|c| c[d_idx]).unwrap_or(0);
                     }
                     cost += (t_gap_inc as f64) * 14.0;
-                    cost += (t_day_load as f64) * 0.6;
+                    cost += (t_day_load as f64) * if stagger_slots { 18.0 } else { 6.0 };
 
                     // Compact morning placement: prefer 1-para, 2-para, 3-para... over late pairs.
-                    cost += (slot.slot_number.max(0) as f64) * 4.0 + (s_pos as f64) * 0.1;
+                    // When all 3 slots per day are guaranteed to be filled (`stagger_slots`), stagger
+                    // initial slot order across groups/days to avoid slot-0 pileup deadlocks; final
+                    // gap compaction still guarantees [0, 1, 2] with zero empty slots.
+                    if stagger_slots {
+                        let s_rot = (s_pos + group_rot + d_idx) % sorted_slots.len();
+                        cost += (s_rot as f64) * 0.5;
+                    } else {
+                        cost += (rel_slot as f64) * 4.0 + (s_pos as f64) * 0.1;
+                    }
 
                     // Deterministic tie-breaker across days (disabled when preferring earliest days).
                     if !prefer_early_days {
@@ -479,7 +577,7 @@ impl SchedulingEngine {
             'search: for &(_, d_idx, s_pos) in &candidates {
                 let day = SCHEDULE_DAYS[d_idx];
                 let slot = sorted_slots[s_pos];
-                let s_bit = slot_bit(slot.slot_number);
+                let s_bit = slot_bit((slot.slot_number - base_slot).max(0));
 
                 // Sort rooms for this slot: preferred room first, then free rooms before busy rooms,
                 // then least-used rooms (balanced room usage), then smallest capacity.
@@ -541,7 +639,7 @@ impl SchedulingEngine {
                 let slot_num = sorted_slots
                     .iter()
                     .find(|s| s.id == entry.slot_id)
-                    .map(|s| s.slot_number)
+                    .map(|s| (s.slot_number - base_slot).max(0))
                     .unwrap_or(0);
                 let s_bit = slot_bit(slot_num);
 
@@ -615,6 +713,9 @@ impl SchedulingEngine {
         }
         Self::rebalance_to_three_pairs(ctx, &mut timetable, sorted_slots, active_days);
         Self::compact_group_gaps(ctx, &mut timetable, sorted_slots, active_days, prefer_early_days);
+        if unplaced_lesson_ids.is_empty() && Self::count_same_day_duplicates(&timetable, &ctx.lessons) > 0 {
+            Self::repair_same_day_duplicates(ctx, &mut timetable, sorted_slots);
+        }
 
         Ok((timetable, unplaced_lesson_ids))
     }
@@ -665,28 +766,42 @@ impl SchedulingEngine {
                     (if lesson.preferred_room_id == Some(r.id) { 0u8 } else { 1u8 }, r.capacity)
                 });
 
-                // Step 1: Direct retry in case an earlier swap opened a slot.
+                // Step 1: Direct retry in case an earlier swap opened a slot (avoid same-day duplicates first).
                 let mut placed = false;
-                'direct: for &d_idx in active_days {
-                    let day = SCHEDULE_DAYS[d_idx];
-                    for slot in sorted_slots {
-                        for room in &rooms_sorted {
-                            let cand = TimetableEntry {
-                                id: Uuid::new_v4(),
-                                timetable_id: Uuid::nil(),
-                                lesson_id: lesson.id,
-                                room_id: room.id,
-                                day_of_week: day,
-                                slot_id: slot.id,
-                                is_locked: false,
-                                created_at: now,
-                                updated_at: now,
-                            };
-                            if Self::is_valid_entry(ctx, &cand, timetable) {
-                                timetable.push(cand);
-                                placed = true;
-                                placed_any = true;
-                                break 'direct;
+                'direct_outer: for avoid_dup in [true, false] {
+                    for &d_idx in active_days {
+                        let day = SCHEDULE_DAYS[d_idx];
+                        if avoid_dup && !matches!(lesson.teaching_mode, TeachingMode::SplitTeaching) {
+                            let has_same_subj = timetable.iter().any(|e| {
+                                e.day_of_week == day
+                                    && lesson_map
+                                        .get(&e.lesson_id)
+                                        .map(|ol| ol.group_id == lesson.group_id && ol.subject_id == lesson.subject_id)
+                                        .unwrap_or(false)
+                            });
+                            if has_same_subj {
+                                continue;
+                            }
+                        }
+                        for slot in sorted_slots {
+                            for room in &rooms_sorted {
+                                let cand = TimetableEntry {
+                                    id: Uuid::new_v4(),
+                                    timetable_id: Uuid::nil(),
+                                    lesson_id: lesson.id,
+                                    room_id: room.id,
+                                    day_of_week: day,
+                                    slot_id: slot.id,
+                                    is_locked: false,
+                                    created_at: now,
+                                    updated_at: now,
+                                };
+                                if Self::is_valid_entry(ctx, &cand, timetable) {
+                                    timetable.push(cand);
+                                    placed = true;
+                                    placed_any = true;
+                                    break 'direct_outer;
+                                }
                             }
                         }
                     }
@@ -697,101 +812,132 @@ impl SchedulingEngine {
 
                 // Step 2: Safe 1-lesson swap — find a slot where a single non-split entry blocks `lesson`,
                 // temporarily evict it, verify `lesson` fits there, and relocate the evicted entry elsewhere.
-                'swap: for &d_idx in active_days {
-                    let day = SCHEDULE_DAYS[d_idx];
-                    for slot in sorted_slots {
-                        let mut blockers: Vec<usize> = Vec::new();
-                        for (idx, e) in timetable.iter().enumerate() {
-                            if e.day_of_week != day || e.slot_id != slot.id {
+                // Try keeping both `lesson` and `b_lesson` duplicate-free per day first.
+                'swap_outer: for avoid_dup in [true, false] {
+                    for &d_idx in active_days {
+                        let day = SCHEDULE_DAYS[d_idx];
+                        if avoid_dup && !matches!(lesson.teaching_mode, TeachingMode::SplitTeaching) {
+                            let has_same_subj = timetable.iter().any(|e| {
+                                e.day_of_week == day
+                                    && lesson_map
+                                        .get(&e.lesson_id)
+                                        .map(|ol| ol.group_id == lesson.group_id && ol.subject_id == lesson.subject_id)
+                                        .unwrap_or(false)
+                            });
+                            if has_same_subj {
                                 continue;
                             }
-                            let Some(&bl) = lesson_map.get(&e.lesson_id) else {
-                                continue;
-                            };
-                            let same_group = bl.group_id == lesson.group_id;
-                            let shared_teacher = bl.teacher_ids.iter().any(|t| lesson.teacher_ids.contains(t));
-                            if same_group || shared_teacher {
-                                blockers.push(idx);
-                            }
                         }
-                        if blockers.len() != 1 {
-                            continue;
-                        }
-                        let b_idx = blockers[0];
-                        let Some(&b_lesson) = lesson_map.get(&timetable[b_idx].lesson_id) else {
-                            continue;
-                        };
-                        if matches!(b_lesson.teaching_mode, TeachingMode::SplitTeaching) {
-                            continue;
-                        }
-
-                        // Evict blocker temporarily and check if `lesson` can take its slot.
-                        let removed = timetable.swap_remove(b_idx);
-                        let mut l_entry: Option<TimetableEntry> = None;
-                        for room in &rooms_sorted {
-                            let cand = TimetableEntry {
-                                id: Uuid::new_v4(),
-                                timetable_id: Uuid::nil(),
-                                lesson_id: lesson.id,
-                                room_id: room.id,
-                                day_of_week: day,
-                                slot_id: slot.id,
-                                is_locked: false,
-                                created_at: now,
-                                updated_at: now,
-                            };
-                            if Self::is_valid_entry(ctx, &cand, timetable) {
-                                l_entry = Some(cand);
-                                break;
-                            }
-                        }
-                        let Some(new_l) = l_entry else {
-                            timetable.push(removed);
-                            continue;
-                        };
-
-                        // Tentatively place `lesson` and look for ANY valid slot for `removed`.
-                        timetable.push(new_l);
-                        let mut b_rooms: Vec<&Room> = ctx.rooms.iter().collect();
-                        b_rooms.sort_by_key(|r| {
-                            (if b_lesson.preferred_room_id == Some(r.id) { 0u8 } else { 1u8 }, r.capacity)
-                        });
-                        let mut relocated_b: Option<TimetableEntry> = None;
-                        'relocate: for &d2_idx in active_days {
-                            let d2 = SCHEDULE_DAYS[d2_idx];
-                            for s2 in sorted_slots {
-                                if d2 == day && s2.id == slot.id {
+                        for slot in sorted_slots {
+                            let mut blockers: Vec<usize> = Vec::new();
+                            for (idx, e) in timetable.iter().enumerate() {
+                                if e.day_of_week != day || e.slot_id != slot.id {
                                     continue;
                                 }
-                                for r2 in &b_rooms {
-                                    let cand_b = TimetableEntry {
-                                        id: removed.id,
-                                        timetable_id: removed.timetable_id,
-                                        lesson_id: removed.lesson_id,
-                                        room_id: r2.id,
-                                        day_of_week: d2,
-                                        slot_id: s2.id,
-                                        is_locked: removed.is_locked,
-                                        created_at: removed.created_at,
-                                        updated_at: now,
-                                    };
-                                    if Self::is_valid_entry(ctx, &cand_b, timetable) {
-                                        relocated_b = Some(cand_b);
-                                        break 'relocate;
+                                let Some(&bl) = lesson_map.get(&e.lesson_id) else {
+                                    continue;
+                                };
+                                let same_group = bl.group_id == lesson.group_id;
+                                let shared_teacher = bl.teacher_ids.iter().any(|t| lesson.teacher_ids.contains(t));
+                                if same_group || shared_teacher {
+                                    blockers.push(idx);
+                                }
+                            }
+                            if blockers.len() != 1 {
+                                continue;
+                            }
+                            let b_idx = blockers[0];
+                            let Some(&b_lesson) = lesson_map.get(&timetable[b_idx].lesson_id) else {
+                                continue;
+                            };
+                            if matches!(b_lesson.teaching_mode, TeachingMode::SplitTeaching) {
+                                continue;
+                            }
+
+                            // Evict blocker temporarily and check if `lesson` can take its slot.
+                            let removed = timetable.swap_remove(b_idx);
+                            let mut l_entry: Option<TimetableEntry> = None;
+                            for room in &rooms_sorted {
+                                let cand = TimetableEntry {
+                                    id: Uuid::new_v4(),
+                                    timetable_id: Uuid::nil(),
+                                    lesson_id: lesson.id,
+                                    room_id: room.id,
+                                    day_of_week: day,
+                                    slot_id: slot.id,
+                                    is_locked: false,
+                                    created_at: now,
+                                    updated_at: now,
+                                };
+                                if Self::is_valid_entry(ctx, &cand, timetable) {
+                                    l_entry = Some(cand);
+                                    break;
+                                }
+                            }
+                            let Some(new_l) = l_entry else {
+                                timetable.push(removed);
+                                continue;
+                            };
+
+                            // Tentatively place `lesson` and look for a valid slot for `removed`
+                            // (avoiding same-day duplicate subjects when `avoid_dup` is true).
+                            timetable.push(new_l);
+                            let mut b_rooms: Vec<&Room> = ctx.rooms.iter().collect();
+                            b_rooms.sort_by_key(|r| {
+                                (if b_lesson.preferred_room_id == Some(r.id) { 0u8 } else { 1u8 }, r.capacity)
+                            });
+                            let mut relocated_b: Option<TimetableEntry> = None;
+                            'relocate: for &d2_idx in active_days {
+                                let d2 = SCHEDULE_DAYS[d2_idx];
+                                if avoid_dup {
+                                    let b_has_same_subj = timetable.iter().any(|e| {
+                                        e.day_of_week == d2
+                                            && lesson_map
+                                                .get(&e.lesson_id)
+                                                .map(|ol| {
+                                                    ol.group_id == b_lesson.group_id
+                                                        && ol.subject_id == b_lesson.subject_id
+                                                })
+                                                .unwrap_or(false)
+                                    });
+                                    if b_has_same_subj {
+                                        continue;
+                                    }
+                                }
+                                for s2 in sorted_slots {
+                                    if d2 == day && s2.id == slot.id {
+                                        continue;
+                                    }
+                                    for r2 in &b_rooms {
+                                        let cand_b = TimetableEntry {
+                                            id: removed.id,
+                                            timetable_id: removed.timetable_id,
+                                            lesson_id: removed.lesson_id,
+                                            room_id: r2.id,
+                                            day_of_week: d2,
+                                            slot_id: s2.id,
+                                            is_locked: removed.is_locked,
+                                            created_at: removed.created_at,
+                                            updated_at: now,
+                                        };
+                                        if Self::is_valid_entry(ctx, &cand_b, timetable) {
+                                            relocated_b = Some(cand_b);
+                                            break 'relocate;
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        if let Some(new_b) = relocated_b {
-                            timetable.push(new_b);
-                            placed = true;
-                            placed_any = true;
-                            break 'swap;
-                        } else {
-                            // Clean rollback.
-                            timetable.pop();
-                            timetable.push(removed);
+                            if let Some(new_b) = relocated_b {
+                                timetable.push(new_b);
+                                placed = true;
+                                placed_any = true;
+                                break 'swap_outer;
+                            } else {
+                                // Clean rollback.
+                                timetable.pop();
+                                timetable.push(removed);
+                            }
                         }
                     }
                 }
@@ -818,7 +964,11 @@ impl SchedulingEngine {
             return;
         }
         let lesson_map: HashMap<Uuid, &Lesson> = ctx.lessons.iter().map(|l| (l.id, l)).collect();
-        let slot_num_by_id: HashMap<Uuid, i32> = sorted_slots.iter().map(|s| (s.id, s.slot_number)).collect();
+        let base_slot = sorted_slots.first().map(|s| s.slot_number).unwrap_or(0);
+        let slot_num_by_id: HashMap<Uuid, i32> = sorted_slots
+            .iter()
+            .map(|s| (s.id, (s.slot_number - base_slot).max(0)))
+            .collect();
 
         for _pass in 0..4 {
             let mut moved_any = false;
@@ -857,46 +1007,42 @@ impl SchedulingEngine {
                 let saved = (timetable[idx].day_of_week, timetable[idx].slot_id, timetable[idx].room_id);
                 let mut placed = false;
 
-                // Try moving to an under-3 day (avoiding duplicate subject first, then allowing if needed).
-                'outer: for allow_dup in [false, true] {
-                    for &td in &under_days {
-                        if !allow_dup
-                            && g_subj_day.get(&(lesson.group_id, lesson.subject_id, td)).copied().unwrap_or(0) > 0
-                        {
+                // Only move to an under-3 day when it does NOT introduce a duplicate subject on that day!
+                'outer: for &td in &under_days {
+                    if g_subj_day.get(&(lesson.group_id, lesson.subject_id, td)).copied().unwrap_or(0) > 0 {
+                        continue;
+                    }
+                    for slot in sorted_slots {
+                        let sn = slot_num_by_id.get(&slot.id).copied().unwrap_or(0);
+                        if sn >= 3 {
                             continue;
                         }
-                        for slot in sorted_slots {
-                            let sn = slot_num_by_id.get(&slot.id).copied().unwrap_or(0);
-                            if sn >= 3 {
-                                continue;
+                        let mut room_ids: Vec<Uuid> = Vec::with_capacity(ctx.rooms.len());
+                        room_ids.push(saved.2);
+                        for r in &ctx.rooms {
+                            if r.id != saved.2 {
+                                room_ids.push(r.id);
                             }
-                            let mut room_ids: Vec<Uuid> = Vec::with_capacity(ctx.rooms.len());
-                            room_ids.push(saved.2);
-                            for r in &ctx.rooms {
-                                if r.id != saved.2 {
-                                    room_ids.push(r.id);
-                                }
-                            }
-                            for rid in room_ids {
-                                timetable[idx].day_of_week = SCHEDULE_DAYS[td];
-                                timetable[idx].slot_id = slot.id;
-                                timetable[idx].room_id = rid;
-                                let probe = timetable[idx].clone();
-                                let valid = ctx.hard_constraints.iter().all(|rule| {
-                                    !matches!(
-                                        rule.evaluate(&probe, timetable, &serde_json::Value::Null),
-                                        EvaluationResult::HardViolation(_)
-                                    )
-                                });
-                                if valid {
-                                    g_day_counts.entry(lesson.group_id).or_insert([0; 6])[cur_day] -= 1;
-                                    g_day_counts.entry(lesson.group_id).or_insert([0; 6])[td] += 1;
-                                    *g_subj_day.entry((lesson.group_id, lesson.subject_id, cur_day)).or_insert(1) -= 1;
-                                    *g_subj_day.entry((lesson.group_id, lesson.subject_id, td)).or_insert(0) += 1;
-                                    placed = true;
-                                    moved_any = true;
-                                    break 'outer;
-                                }
+                        }
+                        for rid in room_ids {
+                            timetable[idx].day_of_week = SCHEDULE_DAYS[td];
+                            timetable[idx].slot_id = slot.id;
+                            timetable[idx].room_id = rid;
+                            let probe = timetable[idx].clone();
+                            let valid = ctx.hard_constraints.iter().all(|rule| {
+                                !matches!(
+                                    rule.evaluate(&probe, timetable, &serde_json::Value::Null),
+                                    EvaluationResult::HardViolation(_)
+                                )
+                            });
+                            if valid {
+                                g_day_counts.entry(lesson.group_id).or_insert([0; 6])[cur_day] -= 1;
+                                g_day_counts.entry(lesson.group_id).or_insert([0; 6])[td] += 1;
+                                *g_subj_day.entry((lesson.group_id, lesson.subject_id, cur_day)).or_insert(1) -= 1;
+                                *g_subj_day.entry((lesson.group_id, lesson.subject_id, td)).or_insert(0) += 1;
+                                placed = true;
+                                moved_any = true;
+                                break 'outer;
                             }
                         }
                     }
@@ -915,6 +1061,244 @@ impl SchedulingEngine {
         }
     }
 
+    /// Eliminates same-day duplicate subjects within a group by swapping two lessons of the
+    /// same group across two different days, strictly preserving every group's occupied slot
+    /// masks (so 0 morning/internal gaps and 1..3-para bounds remain intact) and all hard rules.
+    fn repair_same_day_duplicates(
+        ctx: &SchedulerContext,
+        timetable: &mut [TimetableEntry],
+        sorted_slots: &[&TimeSlot],
+    ) {
+        if timetable.len() < 2 || ctx.rooms.is_empty() {
+            return;
+        }
+        let lesson_map: HashMap<Uuid, &Lesson> = ctx.lessons.iter().map(|l| (l.id, l)).collect();
+        let base_slot = sorted_slots.first().map(|s| s.slot_number).unwrap_or(0);
+        let slot_num_by_id: HashMap<Uuid, i32> = sorted_slots
+            .iter()
+            .map(|s| (s.id, (s.slot_number - base_slot).max(0)))
+            .collect();
+
+        for _pass in 0..8 {
+            let mut counts: HashMap<(Uuid, Uuid, usize), usize> = HashMap::new();
+            for e in timetable.iter() {
+                if let Some(l) = lesson_map.get(&e.lesson_id) {
+                    if !matches!(l.teaching_mode, TeachingMode::SplitTeaching) {
+                        *counts.entry((l.group_id, l.subject_id, day_to_idx(e.day_of_week))).or_insert(0) += 1;
+                    }
+                }
+            }
+            let dup_indices: Vec<usize> = (0..timetable.len())
+                .filter(|&i| {
+                    let Some(l) = lesson_map.get(&timetable[i].lesson_id) else {
+                        return false;
+                    };
+                    if matches!(l.teaching_mode, TeachingMode::SplitTeaching) {
+                        return false;
+                    }
+                    counts
+                        .get(&(l.group_id, l.subject_id, day_to_idx(timetable[i].day_of_week)))
+                        .copied()
+                        .unwrap_or(0)
+                        > 1
+                })
+                .collect();
+            if dup_indices.is_empty() {
+                break;
+            }
+            let mut swapped = false;
+
+            'find_swap: for i in dup_indices {
+                let Some(li) = lesson_map.get(&timetable[i].lesson_id).copied() else {
+                    continue;
+                };
+                let di = day_to_idx(timetable[i].day_of_week);
+                let si = slot_num_by_id.get(&timetable[i].slot_id).copied().unwrap_or(0);
+                let saved_i = (timetable[i].day_of_week, timetable[i].slot_id, timetable[i].room_id);
+
+                for j in 0..timetable.len() {
+                    if j == i {
+                        continue;
+                    }
+                    let Some(lj) = lesson_map.get(&timetable[j].lesson_id).copied() else {
+                        continue;
+                    };
+                    if lj.group_id != li.group_id
+                        || lj.subject_id == li.subject_id
+                        || matches!(lj.teaching_mode, TeachingMode::SplitTeaching)
+                    {
+                        continue;
+                    }
+                    let dj = day_to_idx(timetable[j].day_of_week);
+                    if dj == di {
+                        continue;
+                    }
+                    let sj = slot_num_by_id.get(&timetable[j].slot_id).copied().unwrap_or(0);
+                    // Never push a 1..3-para lesson up into 4+ para during duplicate repair.
+                    if (si < 3 && sj >= 3) || (sj < 3 && si >= 3) {
+                        continue;
+                    }
+                    if counts.get(&(li.group_id, li.subject_id, dj)).copied().unwrap_or(0) > 0 {
+                        continue;
+                    }
+                    if counts.get(&(lj.group_id, lj.subject_id, di)).copied().unwrap_or(0) > 0 {
+                        continue;
+                    }
+
+                    let saved_j = (timetable[j].day_of_week, timetable[j].slot_id, timetable[j].room_id);
+                    // Swap (day, slot, room) first so both existing room allocations move cleanly with their slots.
+                    timetable[i].day_of_week = saved_j.0;
+                    timetable[i].slot_id = saved_j.1;
+                    timetable[i].room_id = saved_j.2;
+                    timetable[j].day_of_week = saved_i.0;
+                    timetable[j].slot_id = saved_i.1;
+                    timetable[j].room_id = saved_i.2;
+
+                    let pi = timetable[i].clone();
+                    let pj = timetable[j].clone();
+                    let mut ok_i = Self::is_valid_entry(ctx, &pi, timetable);
+                    let mut ok_j = ok_i && Self::is_valid_entry(ctx, &pj, timetable);
+
+                    if !ok_i || !ok_j {
+                        // Fallback: try any valid room for i and j at their new slots.
+                        ok_i = false;
+                        for r in &ctx.rooms {
+                            timetable[i].room_id = r.id;
+                            let cand_i = timetable[i].clone();
+                            if Self::is_valid_entry(ctx, &cand_i, timetable) {
+                                ok_i = true;
+                                break;
+                            }
+                        }
+                        ok_j = false;
+                        if ok_i {
+                            for r in &ctx.rooms {
+                                timetable[j].room_id = r.id;
+                                let cand_j = timetable[j].clone();
+                                if Self::is_valid_entry(ctx, &cand_j, timetable) {
+                                    ok_j = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    if ok_i && ok_j {
+                        swapped = true;
+                        break 'find_swap;
+                    } else {
+                        timetable[i].day_of_week = saved_i.0;
+                        timetable[i].slot_id = saved_i.1;
+                        timetable[i].room_id = saved_i.2;
+                        timetable[j].day_of_week = saved_j.0;
+                        timetable[j].slot_id = saved_j.1;
+                        timetable[j].room_id = saved_j.2;
+                    }
+                }
+            }
+
+            if !swapped {
+                break;
+            }
+        }
+    }
+
+    fn count_same_day_duplicates(
+        timetable: &[TimetableEntry],
+        lessons: &[Lesson],
+    ) -> usize {
+        let lesson_map: HashMap<Uuid, &Lesson> = lessons.iter().map(|l| (l.id, l)).collect();
+        let mut counts: HashMap<(Uuid, Uuid, usize), usize> = HashMap::new();
+        let mut seen_split_slot: std::collections::HashSet<(Uuid, Uuid, usize, Uuid)> = std::collections::HashSet::new();
+        for e in timetable {
+            if let Some(l) = lesson_map.get(&e.lesson_id) {
+                let d = day_to_idx(e.day_of_week);
+                let count_it = if matches!(l.teaching_mode, TeachingMode::SplitTeaching) {
+                    seen_split_slot.insert((l.group_id, l.subject_id, d, e.slot_id))
+                } else {
+                    true
+                };
+                if count_it {
+                    *counts.entry((l.group_id, l.subject_id, d)).or_insert(0) += 1;
+                }
+            }
+        }
+        counts.values().map(|&c| c.saturating_sub(1)).sum()
+    }
+
+    /// Counts lessons placed past the 3-para/day policy: (days > 3 slots) + (entries at slot >= 3).
+    fn count_over_three_and_late(
+        timetable: &[TimetableEntry],
+        lessons: &[Lesson],
+        sorted_slots: &[&TimeSlot],
+    ) -> usize {
+        let lesson_map: HashMap<Uuid, &Lesson> = lessons.iter().map(|l| (l.id, l)).collect();
+        let base_slot = sorted_slots.first().map(|s| s.slot_number).unwrap_or(0);
+        let slot_num_by_id: HashMap<Uuid, i32> = sorted_slots
+            .iter()
+            .map(|s| (s.id, (s.slot_number - base_slot).max(0)))
+            .collect();
+        let mut g_day_slots: HashMap<(Uuid, usize), u64> = HashMap::new();
+        let mut late_slots = 0usize;
+        for e in timetable {
+            let sn = slot_num_by_id.get(&e.slot_id).copied().unwrap_or(0);
+            if sn >= 3 {
+                late_slots += 1;
+            }
+            if let Some(l) = lesson_map.get(&e.lesson_id) {
+                let d = day_to_idx(e.day_of_week);
+                *g_day_slots.entry((l.group_id, d)).or_insert(0) |= slot_bit(sn);
+            }
+        }
+        let excess_days: usize = g_day_slots
+            .values()
+            .map(|&mask| (mask.count_ones() as usize).saturating_sub(3))
+            .sum();
+        excess_days * 4 + late_slots
+    }
+
+    fn count_total_group_gaps(
+        timetable: &[TimetableEntry],
+        lessons: &[Lesson],
+        sorted_slots: &[&TimeSlot],
+    ) -> usize {
+        let lesson_map: HashMap<Uuid, &Lesson> = lessons.iter().map(|l| (l.id, l)).collect();
+        let base_slot = sorted_slots.first().map(|s| s.slot_number).unwrap_or(0);
+        let slot_num_by_id: HashMap<Uuid, i32> = sorted_slots
+            .iter()
+            .map(|s| (s.id, (s.slot_number - base_slot).max(0)))
+            .collect();
+        let mut g_masks: HashMap<(Uuid, usize), u64> = HashMap::new();
+        for e in timetable {
+            if let Some(l) = lesson_map.get(&e.lesson_id) {
+                let d = day_to_idx(e.day_of_week);
+                let sn = slot_num_by_id.get(&e.slot_id).copied().unwrap_or(0);
+                *g_masks.entry((l.group_id, d)).or_insert(0) |= slot_bit(sn);
+            }
+        }
+        g_masks.values().map(|&m| morning_and_internal_gaps(m)).sum()
+    }
+
+    /// Public post-optimization pass: eliminates empty 1-, 2-, 3-para holes (leading or internal)
+    /// while strictly preserving every hard constraint.
+    pub fn compact_schedule_gaps(
+        ctx: &SchedulerContext,
+        timetable: &mut [TimetableEntry],
+        active_days: &[DayOfWeek],
+        prefer_early_days: bool,
+        max_auto_pairs_per_day: Option<usize>,
+    ) {
+        let mut sorted_slots: Vec<&TimeSlot> = ctx.time_slots.iter().collect();
+        sorted_slots.sort_by_key(|s| (s.slot_number, s.id));
+        if let Some(max_pairs) = max_auto_pairs_per_day {
+            if max_pairs > 0 && sorted_slots.len() > max_pairs {
+                sorted_slots.truncate(max_pairs);
+            }
+        }
+        let active_day_indices: Vec<usize> = active_days.iter().map(|d| day_to_idx(*d)).collect();
+        Self::compact_group_gaps(ctx, timetable, &sorted_slots, &active_day_indices, prefer_early_days);
+    }
+
     fn compact_group_gaps(
         ctx: &SchedulerContext,
         timetable: &mut [TimetableEntry],
@@ -927,9 +1311,13 @@ impl SchedulingEngine {
         }
 
         let lesson_map: HashMap<Uuid, &Lesson> = ctx.lessons.iter().map(|l| (l.id, l)).collect();
-        let slot_num_by_id: HashMap<Uuid, i32> = sorted_slots.iter().map(|s| (s.id, s.slot_number)).collect();
+        let base_slot = sorted_slots.first().map(|s| s.slot_number).unwrap_or(0);
+        let slot_num_by_id: HashMap<Uuid, i32> = sorted_slots
+            .iter()
+            .map(|s| (s.id, (s.slot_number - base_slot).max(0)))
+            .collect();
 
-        for _pass in 0..3 {
+        for _pass in 0..5 {
             let mut improved = false;
 
             // Compute current group-day masks and subject-day counts
@@ -957,7 +1345,7 @@ impl SchedulingEngine {
                 let cur_day = day_to_idx(timetable[idx].day_of_week);
                 let cur_slot_num = slot_num_by_id.get(&timetable[idx].slot_id).copied().unwrap_or(0);
                 let cur_mask = g_masks.get(&(lesson.group_id, cur_day)).copied().unwrap_or(0);
-                let cur_gaps = mask_gaps(cur_mask);
+                let cur_gaps = morning_and_internal_gaps(cur_mask);
                 if cur_gaps == 0 {
                     continue;
                 }
@@ -970,7 +1358,7 @@ impl SchedulingEngine {
                     .unwrap_or(0)
                     .saturating_sub(1);
 
-                // First try sliding into a gap slot on the SAME day (keeps daily balance untouched),
+                // First try sliding into an earlier empty slot on the SAME day (closes empty 1-para / 2-para / 3-para!),
                 // then try other days if still gapped.
                 let mut moved = false;
                 let mut try_days = vec![cur_day];
@@ -998,7 +1386,7 @@ impl SchedulingEngine {
                         continue;
                     }
                     // On other days, preserve balanced 3-para-first daily counts.
-                    let old_target_gaps = mask_gaps(target_mask_base);
+                    let old_target_gaps = morning_and_internal_gaps(target_mask_base);
                     if target_day != cur_day && target_mask_base.count_ones() >= cur_mask.count_ones() {
                         continue;
                     }
@@ -1007,18 +1395,19 @@ impl SchedulingEngine {
                     }
 
                     for slot in sorted_slots {
-                        let s_bit = slot_bit(slot.slot_number);
+                        let rel_slot = (slot.slot_number - base_slot).max(0);
+                        let s_bit = slot_bit(rel_slot);
                         if (target_mask_base & s_bit) != 0 {
                             continue;
                         }
-                        if target_day == cur_day && slot.slot_number == cur_slot_num {
+                        if target_day == cur_day && rel_slot >= cur_slot_num {
                             continue;
                         }
-                        let new_target_gaps = mask_gaps(target_mask_base | s_bit);
+                        let new_target_gaps = morning_and_internal_gaps(target_mask_base | s_bit);
                         let new_total_gaps = if target_day == cur_day {
                             new_target_gaps
                         } else {
-                            mask_gaps(mask_without) + new_target_gaps
+                            morning_and_internal_gaps(mask_without) + new_target_gaps
                         };
                         let old_total_gaps = if target_day == cur_day {
                             cur_gaps
@@ -1070,6 +1459,162 @@ impl SchedulingEngine {
                     timetable[idx].day_of_week = saved.0;
                     timetable[idx].slot_id = saved.1;
                     timetable[idx].room_id = saved.2;
+
+                    // Fallback: swap `idx` with another non-split lesson on the SAME day/group
+                    // occupying an earlier slot `p`, where `idx`'s teacher can take `p` and
+                    // `p`'s teacher can move into the empty hole `gap_slot < cur_slot_num`.
+                    let mut partner_found = false;
+                    let empty_earlier: Vec<&TimeSlot> = sorted_slots
+                        .iter()
+                        .copied()
+                        .filter(|s| {
+                            let rs = (s.slot_number - base_slot).max(0);
+                            rs < cur_slot_num && (cur_mask & slot_bit(rs)) == 0
+                        })
+                        .collect();
+                    if !empty_earlier.is_empty() {
+                        'swap_gap: for gap_slot in &empty_earlier {
+                            for j in 0..len {
+                                if j == idx {
+                                    continue;
+                                }
+                                if timetable[j].day_of_week != saved.0 {
+                                    continue;
+                                }
+                                let Some(lj) = lesson_map.get(&timetable[j].lesson_id).copied() else {
+                                    continue;
+                                };
+                                if lj.group_id != lesson.group_id
+                                    || matches!(lj.teaching_mode, TeachingMode::SplitTeaching)
+                                {
+                                    continue;
+                                }
+                                let j_slot_num = slot_num_by_id.get(&timetable[j].slot_id).copied().unwrap_or(0);
+                                if j_slot_num >= cur_slot_num {
+                                    continue;
+                                }
+                                let saved_j = (timetable[j].day_of_week, timetable[j].slot_id, timetable[j].room_id);
+                                // Move idx -> (j's slot, j's room) so room stays conflict-free,
+                                // and move j -> (gap_slot, first valid room at gap_slot).
+                                timetable[idx].slot_id = saved_j.1;
+                                timetable[idx].room_id = saved_j.2;
+                                timetable[j].slot_id = gap_slot.id;
+                                let p_idx = timetable[idx].clone();
+                                let ok_idx = ctx.hard_constraints.iter().all(|rule| {
+                                    !matches!(
+                                        rule.evaluate(&p_idx, timetable, &serde_json::Value::Null),
+                                        EvaluationResult::HardViolation(_)
+                                    )
+                                });
+                                let mut ok_j = false;
+                                if ok_idx {
+                                    for r in &ctx.rooms {
+                                        timetable[j].room_id = r.id;
+                                        let p_j = timetable[j].clone();
+                                        if ctx.hard_constraints.iter().all(|rule| {
+                                            !matches!(
+                                                rule.evaluate(&p_j, timetable, &serde_json::Value::Null),
+                                                EvaluationResult::HardViolation(_)
+                                            )
+                                        }) {
+                                            ok_j = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if ok_j {
+                                    let gap_rel = (gap_slot.slot_number - base_slot).max(0);
+                                    let new_mask = (cur_mask & !slot_bit(cur_slot_num)) | slot_bit(gap_rel);
+                                    g_masks.insert((lesson.group_id, cur_day), new_mask);
+                                    partner_found = true;
+                                    improved = true;
+                                    break 'swap_gap;
+                                } else {
+                                    timetable[idx].day_of_week = saved.0;
+                                    timetable[idx].slot_id = saved.1;
+                                    timetable[idx].room_id = saved.2;
+                                    timetable[j].day_of_week = saved_j.0;
+                                    timetable[j].slot_id = saved_j.1;
+                                    timetable[j].room_id = saved_j.2;
+                                }
+                            }
+                        }
+                    }
+                    // Second fallback: cross-day gap-closing swap for the same group.
+                    // `idx` takes `j`'s slot on day `dj` (keeping `dj`'s slot mask identical!),
+                    // while `j` fills `gap_slot` on `cur_day` (strictly reducing gaps!).
+                    if !partner_found && !empty_earlier.is_empty() {
+                        'cross_swap_gap: for gap_slot in &empty_earlier {
+                            for j in 0..len {
+                                if j == idx {
+                                    continue;
+                                }
+                                let dj = day_to_idx(timetable[j].day_of_week);
+                                if dj == cur_day {
+                                    continue;
+                                }
+                                let Some(lj) = lesson_map.get(&timetable[j].lesson_id).copied() else {
+                                    continue;
+                                };
+                                if lj.group_id != lesson.group_id
+                                    || lj.subject_id == lesson.subject_id
+                                    || matches!(lj.teaching_mode, TeachingMode::SplitTeaching)
+                                {
+                                    continue;
+                                }
+                                let j_slot_num = slot_num_by_id.get(&timetable[j].slot_id).copied().unwrap_or(0);
+                                if j_slot_num >= cur_slot_num {
+                                    continue;
+                                }
+                                if g_subj_day.get(&(lesson.group_id, lesson.subject_id, dj)).copied().unwrap_or(0) > 0 {
+                                    continue;
+                                }
+                                if g_subj_day.get(&(lj.group_id, lj.subject_id, cur_day)).copied().unwrap_or(0) > 0 {
+                                    continue;
+                                }
+                                let saved_j = (timetable[j].day_of_week, timetable[j].slot_id, timetable[j].room_id);
+                                timetable[idx].day_of_week = saved_j.0;
+                                timetable[idx].slot_id = saved_j.1;
+                                timetable[idx].room_id = saved_j.2;
+                                timetable[j].day_of_week = saved.0;
+                                timetable[j].slot_id = gap_slot.id;
+
+                                let p_idx = timetable[idx].clone();
+                                let ok_idx = Self::is_valid_entry(ctx, &p_idx, timetable);
+                                let mut ok_j = false;
+                                if ok_idx {
+                                    for r in &ctx.rooms {
+                                        timetable[j].room_id = r.id;
+                                        let p_j = timetable[j].clone();
+                                        if Self::is_valid_entry(ctx, &p_j, timetable) {
+                                            ok_j = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if ok_j {
+                                    let gap_rel = (gap_slot.slot_number - base_slot).max(0);
+                                    let new_mask = (cur_mask & !slot_bit(cur_slot_num)) | slot_bit(gap_rel);
+                                    g_masks.insert((lesson.group_id, cur_day), new_mask);
+                                    *g_subj_day.entry((lesson.group_id, lesson.subject_id, cur_day)).or_insert(1) -= 1;
+                                    *g_subj_day.entry((lesson.group_id, lesson.subject_id, dj)).or_insert(0) += 1;
+                                    *g_subj_day.entry((lj.group_id, lj.subject_id, dj)).or_insert(1) -= 1;
+                                    *g_subj_day.entry((lj.group_id, lj.subject_id, cur_day)).or_insert(0) += 1;
+                                    partner_found = true;
+                                    improved = true;
+                                    break 'cross_swap_gap;
+                                } else {
+                                    timetable[idx].day_of_week = saved.0;
+                                    timetable[idx].slot_id = saved.1;
+                                    timetable[idx].room_id = saved.2;
+                                    timetable[j].day_of_week = saved_j.0;
+                                    timetable[j].slot_id = saved_j.1;
+                                    timetable[j].room_id = saved_j.2;
+                                }
+                            }
+                        }
+                    }
+                    let _ = partner_found;
                 }
             }
 

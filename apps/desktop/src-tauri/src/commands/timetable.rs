@@ -82,12 +82,8 @@ use eduflow_database::repositories::{
 use eduflow_constraints::rules::hard::{
     TeacherOverlapRule,
     GroupOverlapRule,
-    RoomOverlapRule,
-    RoomCapacityRule,
     TeacherAvailabilityRule,
     GroupAvailabilityRule,
-    RoomAvailabilityRule,
-    SpecialRoomRequirementRule,
     SubjectAvailabilityRule,
 };
 use eduflow_constraints::rules::soft::{
@@ -95,8 +91,6 @@ use eduflow_constraints::rules::soft::{
     MaxConsecutiveLessonsRule,
     TeacherGapRule,
     GroupGapRule,
-    RoomCapacityEfficiencyRule,
-    RoomDistributionBalanceRule,
     SubjectSpreadRule,
 };
 use eduflow_constraints::evaluator::ConstraintRule;
@@ -562,6 +556,28 @@ pub fn build_domain_from_snapshot(snapshot: &LiveScheduleSnapshot) -> DomainSnap
     }
 }
 
+pub fn split_individual_teacher_names(raw: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for part in raw.split(|c| c == ',' || c == ';' || c == '\n') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let key = trimmed
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        if key == "vakant" || key.is_empty() {
+            continue;
+        }
+        if !out.iter().any(|(k, _)| k == &key) {
+            out.push((key, trimmed.to_string()));
+        }
+    }
+    out
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerateTimetableRequest {
@@ -570,6 +586,7 @@ pub struct GenerateTimetableRequest {
     pub lessons: Vec<FrontendLesson>,
     #[serde(default)]
     pub teachers: Vec<FrontendTeacher>,
+    #[serde(default)]
     pub rooms: Vec<FrontendRoom>,
     pub groups: Vec<FrontendGroup>,
     pub subjects: Vec<FrontendSubject>,
@@ -587,6 +604,10 @@ pub struct GenerateTimetableRequest {
     pub blocked_group_slots: Vec<BlockedEntitySlot>,
     #[serde(default)]
     pub prefer_early_days: Option<bool>,
+    /// When false/omitted (default) and there are 4+ pairs per day, automatic scheduling fills
+    /// only paras 1..3 so para 4 stays free for manual placement in the Editor.
+    #[serde(default)]
+    pub allow_fourth_para_auto: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -635,17 +656,16 @@ pub async fn generate_timetable(
         return Err(AppError::Validation("Darslar ro'yxati bo'sh".into()));
     }
 
-    let using_virtual_room = request.rooms.is_empty();
-    if using_virtual_room {
-        request.rooms.push(FrontendRoom {
-            id: "no-room".to_string(),
-            name: "Biriktirilmagan".to_string(),
-            capacity: 999,
-            r#type: "classroom".to_string(),
-        });
-    }
+    // Rooms section removed: always schedule with an unlimited virtual room so room shortages,
+    // room capacities, and room distribution rules never cause false failures or audit noise.
+    request.rooms = vec![FrontendRoom {
+        id: "no-room".to_string(),
+        name: "".to_string(),
+        capacity: 9999,
+        r#type: "classroom".to_string(),
+    }];
 
-    // ── Minimal pre-flight checks (NO hard weekly para load cap) ──
+    // ── Minimal pre-flight checks (NO hard weekly para load cap, NO room blockers) ──
     let closed_day_set: HashSet<i32> = request
         .closed_days
         .iter()
@@ -655,24 +675,6 @@ pub async fn generate_timetable(
     let open_days_count = 6i32 - closed_day_set.len() as i32;
     if open_days_count <= 0 {
         return Err(AppError::Validation("Kamida 1 ta hafta kuni ochiq bo'lishi kerak.".into()));
-    }
-
-    let mut group_hours: HashMap<&str, i32> = HashMap::new();
-    for fl in &request.lessons {
-        let h = fl.weekly_hours.max(0);
-        *group_hours.entry(fl.group_id.as_str()).or_insert(0) += h;
-    }
-
-    if !using_virtual_room {
-        let max_room_capacity = request.rooms.iter().map(|r| r.capacity).max().unwrap_or(0);
-        for fg in &request.groups {
-            if group_hours.get(fg.id.as_str()).copied().unwrap_or(0) > 0 && fg.student_count > max_room_capacity {
-                return Err(AppError::Validation(format!(
-                    "Jadval tuzish imkonsiz: \"{}\" guruhida {} ta o'quvchi bor, lekin eng katta xona sig'imi {} ta.",
-                    fg.name, fg.student_count, max_room_capacity
-                )));
-            }
-        }
     }
 
     let seed = request.seed;
@@ -698,13 +700,48 @@ pub async fn generate_timetable(
             .map(|fs| (fs.id.as_str(), parse_subject_type(&fs.r#type)))
             .collect();
 
+        // Build individual teacher UUIDs by normalized person name so composite rows like
+        // "Yusupova S, Xalikova M" cannot clash in parallel with "Yusupova S" — and skip "Vakant".
+        let mut teacher_row_to_uuids: HashMap<String, Vec<Uuid>> = HashMap::new();
+        for ft in &request.teachers {
+            let parts = split_individual_teacher_names(&ft.name);
+            if parts.is_empty() {
+                // Explicitly "Vakant" or blank: empty vec means no real teacher overlap check.
+                if ft.name.trim().eq_ignore_ascii_case("vakant") {
+                    teacher_row_to_uuids.insert(ft.id.clone(), vec![]);
+                } else {
+                    teacher_row_to_uuids.insert(ft.id.clone(), vec![get_or_create_uuid(&ft.id)]);
+                }
+            } else {
+                let uuids: Vec<Uuid> = parts
+                    .into_iter()
+                    .map(|(norm_key, _)| get_or_create_uuid(&format!("__tname__:{norm_key}")))
+                    .collect();
+                teacher_row_to_uuids.insert(ft.id.clone(), uuids);
+            }
+        }
+
         let estimated_lessons: usize = request.lessons.iter().map(|fl| fl.weekly_hours.max(0) as usize).sum();
         let mut lessons = Vec::with_capacity(estimated_lessons);
         let mut lesson_origin_map: HashMap<Uuid, String> = HashMap::with_capacity(estimated_lessons);
         for fl in &request.lessons {
             let subject_uuid = get_or_create_uuid(&fl.subject_id);
             let group_uuid = get_or_create_uuid(&fl.group_id);
-            let teacher_uuids: Vec<Uuid> = fl.teacher_ids.iter().map(|t| get_or_create_uuid(t)).collect();
+            let mut teacher_uuids: Vec<Uuid> = Vec::new();
+            for t in &fl.teacher_ids {
+                if let Some(mapped) = teacher_row_to_uuids.get(t) {
+                    for &u in mapped {
+                        if !teacher_uuids.contains(&u) {
+                            teacher_uuids.push(u);
+                        }
+                    }
+                } else {
+                    let u = get_or_create_uuid(t);
+                    if !teacher_uuids.contains(&u) {
+                        teacher_uuids.push(u);
+                    }
+                }
+            }
             let lesson_type = subject_types
                 .get(fl.subject_id.as_str())
                 .copied()
@@ -838,7 +875,20 @@ pub async fn generate_timetable(
             slot_map.insert(ts.id, ts.clone());
             slot_id_by_num.insert(ts.slot_number, ts.id);
         }
-        let empty_unavail = HashMap::new();
+
+        let allow_fourth_para_auto = request.allow_fourth_para_auto.unwrap_or(false);
+        let max_auto_pairs_per_day = if !allow_fourth_para_auto && time_slots.len() > 3 {
+            Some(3)
+        } else {
+            None
+        };
+        let mut auto_time_slots = time_slots.clone();
+        auto_time_slots.sort_by_key(|s| (s.slot_number, s.id));
+        if let Some(max_p) = max_auto_pairs_per_day {
+            if auto_time_slots.len() > max_p {
+                auto_time_slots.truncate(max_p);
+            }
+        }
 
         let closed_days: Vec<DayOfWeek> = request
             .closed_days
@@ -856,9 +906,15 @@ pub async fn generate_timetable(
 
         let mut teacher_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>> = HashMap::new();
         for bs in &request.blocked_teacher_slots {
-            if let (Some(&tid), Some(&sid)) = (id_map.get(&bs.id), slot_id_by_num.get(&bs.slot)) {
+            if let Some(&sid) = slot_id_by_num.get(&bs.slot) {
                 if (0..=5).contains(&bs.day) {
-                    teacher_unavailable.entry(tid).or_default().push((day_from_i32(bs.day), sid));
+                    if let Some(mapped) = teacher_row_to_uuids.get(&bs.id) {
+                        for &tid in mapped {
+                            teacher_unavailable.entry(tid).or_default().push((day_from_i32(bs.day), sid));
+                        }
+                    } else if let Some(&tid) = id_map.get(&bs.id) {
+                        teacher_unavailable.entry(tid).or_default().push((day_from_i32(bs.day), sid));
+                    }
                 }
             }
         }
@@ -892,15 +948,12 @@ pub async fn generate_timetable(
             }
         }
 
+        // Room-free scheduling: no room overlap, capacity, or room distribution bottlenecks.
         let hard_constraints: Vec<Box<dyn ConstraintRule>> = vec![
             Box::new(TeacherOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
             Box::new(GroupOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
-            Box::new(RoomOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
-            Box::new(RoomCapacityRule { lessons: lesson_map.clone(), rooms: room_map.clone(), groups: group_map.clone() }),
             Box::new(TeacherAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: teacher_unavailable }),
             Box::new(GroupAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: group_unavailable }),
-            Box::new(RoomAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail }),
-            Box::new(SpecialRoomRequirementRule { lessons: lesson_map.clone(), rooms: room_map.clone(), subjects: subject_map.clone() }),
             Box::new(SubjectAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: subject_unavailable }),
         ];
 
@@ -911,25 +964,23 @@ pub async fn generate_timetable(
             .collect();
 
         let soft_constraints: Vec<Box<dyn ConstraintRule>> = vec![
-            Box::new(MaxConsecutiveLessonsRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), max_consecutive: 4, weight: 1.5 }),
+            Box::new(MaxConsecutiveLessonsRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), max_consecutive: 3, weight: 1.5 }),
             Box::new(TeacherGapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), weight: 2.0 }),
-            Box::new(GroupGapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), weight: 2.5 }),
-            Box::new(RoomCapacityEfficiencyRule { lessons: lesson_map.clone(), rooms: room_map.clone(), groups: group_map.clone(), weight: 0.5 }),
-            Box::new(RoomDistributionBalanceRule { rooms: room_map.clone(), weight: 0.5 }),
-            Box::new(SubjectSpreadRule { lessons: lesson_map.clone(), allow_consecutive_subjects, weight: 3.0 }),
+            Box::new(GroupGapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), weight: 3.5 }),
+            Box::new(SubjectSpreadRule { lessons: lesson_map.clone(), allow_consecutive_subjects, weight: 3.5 }),
             Box::new(BalancedThreePairDaysRule {
                 lessons: lesson_map.clone(),
                 time_slots: slot_map.clone(),
                 active_days: active_days.clone(),
                 target_per_day: 3,
-                weight: 6.0,
+                weight: 8.0,
             }),
         ];
 
         let ctx = SchedulerContext {
             lessons,
             rooms,
-            time_slots,
+            time_slots: auto_time_slots,
             hard_constraints,
             soft_constraints,
             soft_configs: vec![],
@@ -938,6 +989,7 @@ pub async fn generate_timetable(
         let sched_opts = ScheduleOptions {
             closed_days,
             prefer_early_days,
+            max_auto_pairs_per_day,
         };
         
         let _ = window_clone.emit("generate-progress", "GENERATING_CANDIDATE");
@@ -1010,10 +1062,17 @@ pub async fn generate_timetable(
                     .map(|s| s.name.clone())
                     .unwrap_or_else(|| "Fan".to_string());
                 let g_placed = group_placed_counts.get(&lesson.group_id).copied().unwrap_or(0);
-                let reason = if g_placed >= grid_capacity {
-                    format!("Guruhdagi {} ta bo'sh joy to'lgan", grid_capacity)
+                let reason = if max_auto_pairs_per_day == Some(3) && g_placed >= grid_capacity {
+                    format!(
+                        "1–3-paralardagi {} ta joy to‘ldi — ehtiyoj bo‘lsa Muharrirda 4-paraga qo‘lda qo‘ying.",
+                        grid_capacity
+                    )
+                } else if g_placed >= grid_capacity {
+                    format!("Guruhdagi {} ta bo‘sh joy to‘lgan.", grid_capacity)
+                } else if max_auto_pairs_per_day == Some(3) {
+                    "O‘qituvchi bandligi yoki yopilgan kun/para tufayli 1–3-parada joy topilmadi — Muharrirda 4-paraga qo‘lda qo‘yish mumkin.".to_string()
                 } else {
-                    "O'qituvchi bandligi yoki yopilgan kun/paralar tufayli bo'sh joy qolmadi".to_string()
+                    "O‘qituvchi bandligi yoki yopilgan kun/para tufayli bo‘sh joy topilmadi.".to_string()
                 };
                 let entry = unplaced_counts
                     .entry(orig_id)
@@ -1035,7 +1094,10 @@ pub async fn generate_timetable(
         
         let _ = window_clone.emit("generate-progress", "OPTIMIZING");
         let optimizer = Optimizer::new(seed);
-        let (best, best_score) = optimizer.optimize_with_options(initial, &ctx, 600, &active_days);
+        let (mut best, _) = optimizer.optimize_with_options(initial, &ctx, 600, &active_days);
+        // Final morning compaction pass so optimizer NEVER leaves 1-para empty while 2..4-para has lessons!
+        SchedulingEngine::compact_schedule_gaps(&ctx, &mut best, &active_days, prefer_early_days, max_auto_pairs_per_day);
+        let best_score = optimizer.calculate_score(&best, &ctx);
         
         let _ = window_clone.emit("generate-progress", "FINAL_VALIDATION");
         let _ = window_clone.emit("generate-progress", "SAVING");
@@ -1096,31 +1158,22 @@ pub async fn publish_timetable(
     let inst_id = timetable.institution_id;
     let lessons = LessonRepository::new(&state.pool).list_by_institution(inst_id).await?;
     let rooms = RoomRepository::new(&state.pool).list_by_institution(inst_id).await?;
-    let groups = GroupRepository::new(&state.pool).list_by_institution(inst_id).await?;
-    let subjects = SubjectRepository::new(&state.pool).list_by_institution(inst_id).await?;
+    let _groups = GroupRepository::new(&state.pool).list_by_institution(inst_id).await?;
+    let _subjects = SubjectRepository::new(&state.pool).list_by_institution(inst_id).await?;
     let time_slots = TimeSlotRepository::new(&state.pool).list_by_institution(inst_id).await?;
 
     let mut lesson_map = HashMap::new();
     for l in &lessons { lesson_map.insert(l.id, l.clone()); }
-    let mut room_map = HashMap::new();
-    for r in &rooms { room_map.insert(r.id, r.clone()); }
-    let mut group_map = HashMap::new();
-    for g in &groups { group_map.insert(g.id, g.clone()); }
-    let mut subject_map = HashMap::new();
-    for s in &subjects { subject_map.insert(s.id, s.clone()); }
     let mut slot_map = HashMap::new();
     for ts in &time_slots { slot_map.insert(ts.id, ts.clone()); }
     let empty_unavail = HashMap::new();
 
+    // Room rules excluded: Xonalar section removed.
     let hard_constraints: Vec<Box<dyn ConstraintRule>> = vec![
         Box::new(TeacherOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
         Box::new(GroupOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
-        Box::new(RoomOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
-        Box::new(RoomCapacityRule { lessons: lesson_map.clone(), rooms: room_map.clone(), groups: group_map.clone() }),
         Box::new(TeacherAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail.clone() }),
         Box::new(GroupAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail.clone() }),
-        Box::new(RoomAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail.clone() }),
-        Box::new(SpecialRoomRequirementRule { lessons: lesson_map.clone(), rooms: room_map.clone(), subjects: subject_map.clone() }),
     ];
 
     let ctx = SchedulerContext { lessons, rooms, time_slots, hard_constraints, soft_constraints: vec![], soft_configs: vec![] };
@@ -1159,32 +1212,23 @@ pub async fn validate_for_export(
 
     let inst_id = timetable.institution_id;
     let lessons = LessonRepository::new(&state.pool).list_by_institution(inst_id).await?;
-    let rooms = RoomRepository::new(&state.pool).list_by_institution(inst_id).await?;
-    let groups = GroupRepository::new(&state.pool).list_by_institution(inst_id).await?;
-    let subjects = SubjectRepository::new(&state.pool).list_by_institution(inst_id).await?;
+    let _rooms = RoomRepository::new(&state.pool).list_by_institution(inst_id).await?;
+    let _groups = GroupRepository::new(&state.pool).list_by_institution(inst_id).await?;
+    let _subjects = SubjectRepository::new(&state.pool).list_by_institution(inst_id).await?;
     let time_slots = TimeSlotRepository::new(&state.pool).list_by_institution(inst_id).await?;
 
     let mut lesson_map = HashMap::new();
     for l in &lessons { lesson_map.insert(l.id, l.clone()); }
-    let mut room_map = HashMap::new();
-    for r in &rooms { room_map.insert(r.id, r.clone()); }
-    let mut group_map = HashMap::new();
-    for g in &groups { group_map.insert(g.id, g.clone()); }
-    let mut subject_map = HashMap::new();
-    for s in &subjects { subject_map.insert(s.id, s.clone()); }
     let mut slot_map = HashMap::new();
     for ts in &time_slots { slot_map.insert(ts.id, ts.clone()); }
     let empty_unavail = HashMap::new();
 
+    // Room rules excluded: Xonalar section removed.
     let hard_constraints: Vec<Box<dyn ConstraintRule>> = vec![
         Box::new(TeacherOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
         Box::new(GroupOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
-        Box::new(RoomOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
-        Box::new(RoomCapacityRule { lessons: lesson_map.clone(), rooms: room_map.clone(), groups: group_map.clone() }),
         Box::new(TeacherAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail.clone() }),
         Box::new(GroupAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail.clone() }),
-        Box::new(RoomAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail.clone() }),
-        Box::new(SpecialRoomRequirementRule { lessons: lesson_map.clone(), rooms: room_map.clone(), subjects: subject_map.clone() }),
     ];
 
     let entries = repo.list_entries(id).await?;

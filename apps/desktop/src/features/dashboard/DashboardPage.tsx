@@ -1,18 +1,17 @@
 import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { Users, GraduationCap, BookOpen, DoorOpen, Sparkles, Upload, Calendar, ArrowRight, ShieldCheck, Activity, BrainCircuit } from 'lucide-react';
+import { Users, GraduationCap, BookOpen, Sparkles, Upload, Calendar, ArrowRight, ShieldCheck, Activity, BrainCircuit } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useDataStore } from '../../stores/useDataStore';
 import { useTerminology } from '../../hooks/useTerminology';
 
 export function DashboardPage() {
   const navigate = useNavigate();
-  const { teachersCount, groupsCount, subjectsCount, roomsCount, lessons, timetableCount, institutionName } = useDataStore(
+  const { teachersCount, groupsCount, subjectsCount, lessons, timetableCount, institutionName } = useDataStore(
     useShallow((s) => ({
       teachersCount: s.teachers.length,
       groupsCount: s.groups.length,
       subjectsCount: s.subjects.length,
-      roomsCount: s.rooms.length,
       lessons: s.lessons,
       timetableCount: s.timetable.length,
       institutionName: s.institutionName,
@@ -25,9 +24,8 @@ export function DashboardPage() {
       { label: t('teachers'), count: teachersCount, icon: Users, color: 'text-blue-500', bg: 'bg-blue-500/10 dark:bg-blue-500/20', to: '/teachers', border: 'border-blue-200 dark:border-blue-900/50' },
       { label: t('groups'), count: groupsCount, icon: GraduationCap, color: 'text-emerald-500', bg: 'bg-emerald-500/10 dark:bg-emerald-500/20', to: '/groups', border: 'border-emerald-200 dark:border-emerald-900/50' },
       { label: t('subjects'), count: subjectsCount, icon: BookOpen, color: 'text-amber-500', bg: 'bg-amber-500/10 dark:bg-amber-500/20', to: '/subjects', border: 'border-amber-200 dark:border-amber-900/50' },
-      { label: 'Xonalar', count: roomsCount, icon: DoorOpen, color: 'text-purple-500', bg: 'bg-purple-500/10 dark:bg-purple-500/20', to: '/rooms', border: 'border-purple-200 dark:border-purple-900/50' },
     ],
-    [t, teachersCount, groupsCount, subjectsCount, roomsCount]
+    [t, teachersCount, groupsCount, subjectsCount]
   );
 
   const totalLessons = lessons.length;
@@ -63,7 +61,7 @@ export function DashboardPage() {
       </div>
 
       {/* Stats Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {stats.map((stat) => (
           <div 
             key={stat.label} 

@@ -537,6 +537,16 @@
   will-change: opacity, transform;
 }
 
+/* Lightweight GPU-only float for launch splash robot */
+@keyframes splash-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
 /* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 6px;

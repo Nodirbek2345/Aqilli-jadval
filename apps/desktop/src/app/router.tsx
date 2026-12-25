@@ -12,7 +12,6 @@ const loadTeacherDetail = () => import('../features/teachers/TeacherDetailPage')
 const loadGroups = () => import('../features/groups/GroupsPage');
 const loadGroupSetup = () => import('../features/groups/GroupSetupPage');
 const loadSubjects = () => import('../features/subjects/SubjectsPage');
-const loadRooms = () => import('../features/rooms/RoomsPage');
 const loadLessons = () => import('../features/lessons/LessonsPage');
 const loadSpecialLessons = () => import('../features/lessons/SpecialLessonsPage');
 const loadLessonSubPages = () => import('../features/lessons/LessonSubPages');
@@ -42,18 +41,15 @@ const ROUTE_LOADERS: Record<string, () => Promise<unknown>> = {
   '/timetable/daily': loadTimetableSubPages,
   '/timetable/group': loadTimetableSubPages,
   '/timetable/teacher': loadTimetableSubPages,
-  '/timetable/room': loadTimetableSubPages,
   '/timetable/saved': loadSavedTimetables,
   '/teachers': loadTeachers,
   '/groups': loadGroups,
   '/subjects': loadSubjects,
-  '/rooms': loadRooms,
   '/lessons': loadLessons,
   '/lessons/special': loadSpecialLessons,
   '/lessons/workload': loadLessonSubPages,
   '/constraints/teacher': loadConstraintSubPages,
   '/constraints/group': loadConstraintSubPages,
-  '/constraints/room': loadConstraintSubPages,
   '/constraints/subject': loadConstraintSubPages,
   '/constraints/auto': loadConstraintSubPages,
   '/conflicts': loadConflicts,
@@ -109,9 +105,6 @@ const TimetableGroupPage = lazy(() =>
 const TimetableTeacherPage = lazy(() =>
   loadTimetableSubPages().then((m) => ({ default: m.TimetableTeacherPage }))
 );
-const TimetableRoomPage = lazy(() =>
-  loadTimetableSubPages().then((m) => ({ default: m.TimetableRoomPage }))
-);
 const SavedTimetablesPage = lazy(() =>
   loadSavedTimetables().then((m) => ({ default: m.SavedTimetablesPage }))
 );
@@ -126,9 +119,6 @@ const GroupsPage = lazy(() =>
 );
 const SubjectsPage = lazy(() =>
   loadSubjects().then((m) => ({ default: m.SubjectsPage }))
-);
-const RoomsPage = lazy(() =>
-  loadRooms().then((m) => ({ default: m.RoomsPage }))
 );
 const LessonsPage = lazy(() =>
   loadLessons().then((m) => ({ default: m.LessonsPage }))
@@ -147,9 +137,6 @@ const GroupSetupPage = lazy(() =>
 );
 const GroupConstraintsPage = lazy(() =>
   loadConstraintSubPages().then((m) => ({ default: m.GroupConstraintsPage }))
-);
-const RoomConstraintsPage = lazy(() =>
-  loadConstraintSubPages().then((m) => ({ default: m.RoomConstraintsPage }))
 );
 const SubjectConstraintsPage = lazy(() =>
   loadConstraintSubPages().then((m) => ({ default: m.SubjectConstraintsPage }))
@@ -197,14 +184,14 @@ export function AppRouter() {
         <Route path="/timetable/daily" element={<TimetableDailyPage />} />
         <Route path="/timetable/group" element={<TimetableGroupPage />} />
         <Route path="/timetable/teacher" element={<TimetableTeacherPage />} />
-        <Route path="/timetable/room" element={<TimetableRoomPage />} />
+        <Route path="/timetable/room" element={<Navigate to="/timetable/weekly" replace />} />
 
         <Route path="/teachers" element={<TeachersPage />} />
         <Route path="/teachers/:id" element={<TeacherDetailPage />} />
         <Route path="/groups" element={<GroupsPage />} />
         <Route path="/groups/:id" element={<GroupSetupPage />} />
         <Route path="/subjects" element={<SubjectsPage />} />
-        <Route path="/rooms" element={<RoomsPage />} />
+        <Route path="/rooms" element={<Navigate to="/" replace />} />
 
         {/* Lessons Routes */}
         <Route path="/lessons" element={<LessonsPage />} />
@@ -215,7 +202,7 @@ export function AppRouter() {
         <Route path="/constraints" element={<Navigate to="/constraints/teacher" replace />} />
         <Route path="/constraints/teacher" element={<TeacherConstraintsPage />} />
         <Route path="/constraints/group" element={<GroupConstraintsPage />} />
-        <Route path="/constraints/room" element={<RoomConstraintsPage />} />
+        <Route path="/constraints/room" element={<Navigate to="/constraints/teacher" replace />} />
         <Route path="/constraints/subject" element={<SubjectConstraintsPage />} />
         <Route path="/constraints/auto" element={<AutoConstraintsPage />} />
 
