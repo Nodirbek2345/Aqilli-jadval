@@ -81,6 +81,10 @@ pub fn run() {
             }
 
             if let Some(window) = app.get_webview_window("main") {
+                if let Some(state) = app_handle.try_state::<AppState>() {
+                    let saved_theme = commands::settings::load_saved_window_theme(&state.app_data_dir);
+                    commands::settings::apply_window_theme_native(&window, saved_theme);
+                }
                 if let Err(e) = window.show() {
                     tracing::warn!("window.show failed: {e}");
                 }
@@ -155,6 +159,7 @@ pub fn run() {
             commands::constraints::delete_constraint,
             commands::settings::get_settings,
             commands::settings::update_setting,
+            commands::settings::set_window_theme,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|err| {
