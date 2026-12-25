@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Plus, Trash2, Check, CheckSquare, Square, X } from 'lucide-react';
 import { useDataStore } from '../../stores/useDataStore';
 import {
   SCHEDULE_DAY_LABELS,
@@ -10,20 +10,34 @@ import {
   getNormalizedPairSlots,
 } from '../../lib/scheduleConfig';
 
-const card = 'bg-card border rounded-xl shadow-sm p-4';
+const card = 'glass-panel rounded-2xl p-4 sm:p-5';
 const field = 'bg-background border border-input rounded-md px-2 py-1.5 text-sm';
-const open = 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-900/20 dark:border-emerald-800 dark:text-emerald-300';
+const open =
+  'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:border-emerald-400/40 dark:text-emerald-200';
+const partial =
+  'bg-amber-50 text-amber-800 border border-amber-300 dark:bg-amber-500/20 dark:border-amber-400/50 dark:text-amber-200';
 const closed = 'bg-rose-500 text-white border border-rose-500';
 
-/** Bitta guruhning hamma sozlamalari: yopiq kunlar, fanlar va o'qituvchilar. */
+/** Bitta yoki bir nechta guruhni birdaniga tanlab sozlash: yopiq kun/paralar va fan/o'qituvchi biriktirish. */
 export function GroupSetupPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const {
-    groups, subjects, teachers, lessons, pairSlots, closedDays,
-    blockedGroupDays, blockedGroupPairs, blockedTeacherDays,
-    toggleGroupBlockedDay, toggleGroupBlockedPair, toggleTeacherBlockedDay,
-    addLesson, updateLesson, deleteLesson,
+    groups,
+    subjects,
+    teachers,
+    lessons,
+    pairSlots,
+    closedDays,
+    blockedGroupDays,
+    blockedGroupPairs,
+    blockedTeacherDays,
+    toggleGroupBlockedDay,
+    toggleGroupBlockedPair,
+    toggleTeacherBlockedDay,
+    addLessonsBulk,
+    updateLesson,
+    deleteLesson,
   } = useDataStore(
     useShallow((s) => ({
       groups: s.groups,
@@ -38,17 +52,40 @@ export function GroupSetupPage() {
       toggleGroupBlockedDay: s.toggleGroupBlockedDay,
       toggleGroupBlockedPair: s.toggleGroupBlockedPair,
       toggleTeacherBlockedDay: s.toggleTeacherBlockedDay,
-      addLesson: s.addLesson,
+      addLessonsBulk: s.addLessonsBulk,
       updateLesson: s.updateLesson,
       deleteLesson: s.deleteLesson,
     }))
   );
+
   const [subjectId, setSubjectId] = useState('');
   const [teacherId, setTeacherId] = useState('');
   const [hours, setHours] = useState(2);
   const [confirmId, setConfirmId] = useState('');
+  const [multiMode, setMultiMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => (id ? [id] : []));
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Keep selectedIds synced with route changes when not in multi-select mode
+  useEffect(() => {
+    if (!id) return;
+    if (!multiMode) {
+      setSelectedIds([id]);
+    } else {
+      setSelectedIds((prev) => (prev.length === 0 ? [id] : prev.filter((gid) => groups.some((g) => g.id === gid))));
+    }
+  }, [id, multiMode, groups]);
 
   const group = groups.find((g) => g.id === id);
+  const activeGroupIds = useMemo(() => {
+    const valid = selectedIds.filter((gid) => groups.some((g) => g.id === gid));
+    if (valid.length > 0) return valid;
+    return group ? [group.id] : [];
+  }, [selectedIds, groups, group]);
+
+  const isMultiSelected = activeGroupIds.length > 1;
+  const activeSet = useMemo(() => new Set(activeGroupIds), [activeGroupIds]);
+
   if (!group) {
     return (
       <div className="p-6">
@@ -59,7 +96,6 @@ export function GroupSetupPage() {
 
   const pairCount = getNormalizedPairSlots(pairSlots).length;
   const own = lessons.filter((l) => l.groupId === group.id);
-  const load = own.reduce((sum, l) => sum + l.weeklyHours, 0);
   const openSlots = countOpenSlotsForEntity({
     entityId: group.id,
     blockedDays: blockedGroupDays,
@@ -67,12 +103,119 @@ export function GroupSetupPage() {
     closedDays,
     pairCount,
   });
-  const dayBlocks = new Set(blockedGroupDays[group.id] || []);
-  const pairBlocks = new Set(blockedGroupPairs[group.id] || []);
+
+  const handleGroupPillClick = (gid: string, e: React.MouseEvent) => {
+    setConfirmId('');
+    setNotice(null);
+    if (multiMode || e.ctrlKey || e.metaKey) {
+      if (!multiMode) setMultiMode(true);
+      setSelectedIds((prev) => {
+        const base = prev.length > 0 ? prev : [group.id];
+        if (base.includes(gid)) {
+          const next = base.filter((x) => x !== gid);
+          return next.length > 0 ? next : [gid];
+        }
+        return [...base, gid];
+      });
+      return;
+    }
+    navigate(`/groups/${gid}`);
+  };
+
+  const selectAllGroups = () => {
+    setMultiMode(true);
+    setSelectedIds(groups.map((g) => g.id));
+    setNotice(`${groups.length} ta guruhning barchasi tanlandi.`);
+  };
+
+  const clearMultiSelection = () => {
+    setMultiMode(false);
+    setSelectedIds([group.id]);
+    setNotice(null);
+  };
+
+  const handleBulkToggleDay = (d: number) => {
+    if (closedDays.includes(d)) return;
+    const allClosed = activeGroupIds.every((gid) => (blockedGroupDays[gid] || []).includes(d));
+    const shouldClose = !allClosed;
+    let changed = 0;
+    for (const gid of activeGroupIds) {
+      const has = (blockedGroupDays[gid] || []).includes(d);
+      if (shouldClose && !has) {
+        toggleGroupBlockedDay(gid, d);
+        changed++;
+      } else if (!shouldClose && has) {
+        toggleGroupBlockedDay(gid, d);
+        changed++;
+      }
+    }
+    if (isMultiSelected && changed > 0) {
+      setNotice(
+        `${SCHEDULE_DAY_LABELS[d]} — ${activeGroupIds.length} ta guruh uchun ${shouldClose ? 'yopildi' : 'ochildi'}.`
+      );
+    }
+  };
+
+  const handleBulkTogglePair = (d: number, s: number) => {
+    const key = `${d}-${s}`;
+    const eligible = activeGroupIds.filter(
+      (gid) => !closedDays.includes(d) && !(blockedGroupDays[gid] || []).includes(d)
+    );
+    if (eligible.length === 0) return;
+    const allClosed = eligible.every((gid) => (blockedGroupPairs[gid] || []).includes(key));
+    const shouldClose = !allClosed;
+    for (const gid of eligible) {
+      const has = (blockedGroupPairs[gid] || []).includes(key);
+      if ((shouldClose && !has) || (!shouldClose && has)) {
+        toggleGroupBlockedPair(gid, d, s);
+      }
+    }
+    if (isMultiSelected) {
+      setNotice(
+        `${SCHEDULE_DAY_LABELS[d]}, ${s + 1}-para — ${eligible.length} ta guruh uchun ${shouldClose ? 'yopildi' : 'ochildi'}.`
+      );
+    }
+  };
 
   const attach = () => {
     if (!subjectId || !teacherId) return;
-    addLesson({ subjectId, teacherIds: [teacherId], groupId: group.id, weeklyHours: hours, teachingMode: 'TeamTeaching' });
+    const toCreate: {
+      subjectId: string;
+      teacherIds: string[];
+      groupId: string;
+      weeklyHours: number;
+      teachingMode: 'TeamTeaching';
+    }[] = [];
+    let skipped = 0;
+
+    for (const gid of activeGroupIds) {
+      const dup = lessons.some(
+        (l) =>
+          l.groupId === gid &&
+          l.subjectId === subjectId &&
+          l.teacherIds.length === 1 &&
+          l.teacherIds[0] === teacherId
+      );
+      if (dup && isMultiSelected) {
+        skipped++;
+        continue;
+      }
+      toCreate.push({
+        subjectId,
+        teacherIds: [teacherId],
+        groupId: gid,
+        weeklyHours: hours,
+        teachingMode: 'TeamTeaching',
+      });
+    }
+
+    const added = addLessonsBulk(toCreate);
+    const subjName = subjects.find((s) => s.id === subjectId)?.name || 'Fan';
+    setNotice(
+      isMultiSelected
+        ? `"${subjName}" ${added} ta guruhga biriktirildi${skipped > 0 ? ` (${skipped} tasida allaqachon bor edi)` : ''}.`
+        : `"${subjName}" ${group.name} guruhiga biriktirildi.`
+    );
     setSubjectId('');
     setTeacherId('');
   };
@@ -80,57 +223,161 @@ export function GroupSetupPage() {
   const clampHours = (v: string) => Math.max(1, Math.min(40, Math.round(Number(v)) || 1));
 
   return (
-    <div className="h-full overflow-y-auto p-6 space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <Link to="/groups" className="p-1.5 rounded-md hover:bg-muted" title="Orqaga">
-          <ArrowLeft className="w-5 h-5" />
-        </Link>
-        <h2 className="text-2xl font-bold mr-2">{group.name}</h2>
-        {groups.map((g) => (
+    <div className="h-full overflow-y-auto p-4 sm:p-6 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <Link to="/groups" className="p-1.5 rounded-md hover:bg-muted shrink-0" title="Orqaga">
+            <ArrowLeft className="w-5 h-5" />
+          </Link>
+          <h2 className="text-xl sm:text-2xl font-bold truncate">
+            {isMultiSelected ? `${activeGroupIds.length} ta guruh tanlangan` : group.name}
+          </h2>
+        </div>
+
+        {/* Multi-select controls */}
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
-            key={g.id}
             type="button"
-            onClick={() => { setConfirmId(''); navigate(`/groups/${g.id}`); }}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${g.id === group.id ? 'bg-brand-600 text-white border-brand-600' : 'border-input'}`}
+            onClick={() => {
+              if (multiMode) clearMultiSelection();
+              else {
+                setMultiMode(true);
+                setSelectedIds([group.id]);
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+              multiMode
+                ? 'bg-brand-600 text-white border-brand-500'
+                : 'bg-card border-border hover:bg-muted'
+            }`}
           >
-            {g.name}
+            {multiMode ? <CheckSquare className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
+            Bir nechta tanlash
           </button>
-        ))}
+          <button
+            type="button"
+            onClick={selectAllGroups}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-border bg-card hover:bg-muted"
+          >
+            Barchasi ({groups.length})
+          </button>
+          {multiMode && (
+            <button
+              type="button"
+              onClick={clearMultiSelection}
+              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-rose-400/40 bg-rose-500/10 text-rose-700 dark:text-rose-200 hover:bg-rose-500/20"
+            >
+              Bekor
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* Group selector pills (supports single click, multi-select mode, and Ctrl+click!) */}
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap gap-1.5">
+          {groups.map((g) => {
+            const isSelected = activeSet.has(g.id);
+            return (
+              <button
+                key={g.id}
+                type="button"
+                onClick={(e) => handleGroupPillClick(g.id, e)}
+                title={
+                  multiMode
+                    ? "Tanlash / bekor qilish"
+                    : "Ochish (yoki Ctrl+bosish orqali bir nechtasini tanlash)"
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border transition-all ${
+                  isSelected
+                    ? 'bg-brand-600 text-white border-blue-300/70 shadow-sm'
+                    : 'bg-card/80 border-border/80 hover:border-blue-400/60 hover:bg-white/20'
+                }`}
+              >
+                {multiMode && isSelected && <Check className="w-3 h-3 shrink-0" />}
+                <span>{g.name}</span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-[11px] text-muted-foreground">
+          {isMultiSelected
+            ? `Tanlangan ${activeGroupIds.length} ta guruhga kun/para yopish va fan biriktirish bir vaqtda qo'llanadi.`
+            : "Maslahat: bir nechta guruhni birdaniga tanlash uchun \"Bir nechta tanlash\" tugmasini bosing yoki Ctrl+bosib tanlang."}
+        </p>
+      </div>
+
+      {notice && (
+        <div className="glass-panel rounded-xl px-4 py-2 text-xs font-semibold flex items-center justify-between gap-2 border-emerald-400/50 text-emerald-800 dark:text-emerald-200">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} className="hover:opacity-70">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       <section className={card}>
         <div className="flex flex-wrap justify-between gap-2 mb-3">
-          <h3 className="font-bold">Shu guruh uchun yopiq kun va paralar</h3>
-          <span className={`text-sm font-bold ${load > openSlots ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-400'}`}>
-            Ochiq: {openSlots} · Yuklama: {load}
+          <h3 className="font-bold">
+            {isMultiSelected
+              ? `Tanlangan ${activeGroupIds.length} ta guruh uchun yopiq kun va paralar`
+              : 'Shu guruh uchun yopiq kun va paralar'}
+          </h3>
+          <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300">
+            {isMultiSelected ? `${activeGroupIds.length} ta guruh` : `Ochiq: ${openSlots} para`}
           </span>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
           {SCHEDULE_DAY_LABELS.map((day, d) => {
             const global = closedDays.includes(d);
-            const whole = global || dayBlocks.has(d);
+            const closedCount = activeGroupIds.filter((gid) => (blockedGroupDays[gid] || []).includes(d)).length;
+            const allClosed = global || closedCount === activeGroupIds.length;
+            const someClosed = !allClosed && closedCount > 0;
+            const btnStyle = allClosed ? closed : someClosed ? partial : open;
+            const suffix = global
+              ? ' (hammaga)'
+              : allClosed
+                ? ' (yopiq)'
+                : someClosed
+                  ? ` (${closedCount}/${activeGroupIds.length})`
+                  : '';
+
             return (
               <div key={day} className="space-y-1">
                 <button
                   type="button"
                   disabled={global}
-                  onClick={() => toggleGroupBlockedDay(group.id, d)}
-                  className={`w-full py-1.5 rounded-lg text-xs font-bold ${whole ? closed : open} ${global ? 'opacity-50' : ''}`}
+                  onClick={() => handleBulkToggleDay(d)}
+                  className={`w-full py-1.5 rounded-lg text-xs font-bold transition-colors ${btnStyle} ${global ? 'opacity-50' : ''}`}
                 >
-                  {day}{global ? ' (hammaga yopiq)' : whole ? ' (yopiq)' : ''}
+                  {day}
+                  {suffix}
                 </button>
                 <div className="grid grid-cols-4 gap-0.5">
-                  {Array.from({ length: pairCount }).map((_, s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      disabled={whole}
-                      onClick={() => toggleGroupBlockedPair(group.id, d, s)}
-                      className={`py-0.5 rounded text-[10px] font-bold ${whole || pairBlocks.has(`${d}-${s}`) ? closed : open}`}
-                    >
-                      {s + 1}
-                    </button>
-                  ))}
+                  {Array.from({ length: pairCount }).map((_, s) => {
+                    const key = `${d}-${s}`;
+                    const pClosedCnt = activeGroupIds.filter(
+                      (gid) => global || (blockedGroupDays[gid] || []).includes(d) || (blockedGroupPairs[gid] || []).includes(key)
+                    ).length;
+                    const pAll = pClosedCnt === activeGroupIds.length;
+                    const pSome = !pAll && pClosedCnt > 0;
+                    return (
+                      <button
+                        key={s}
+                        type="button"
+                        disabled={allClosed}
+                        onClick={() => handleBulkTogglePair(d, s)}
+                        title={
+                          isMultiSelected
+                            ? `${day}, ${s + 1}-para (${pClosedCnt}/${activeGroupIds.length} yopiq)`
+                            : `${day}, ${s + 1}-para`
+                        }
+                        className={`py-0.5 rounded text-[10px] font-bold transition-colors ${pAll ? closed : pSome ? partial : open}`}
+                      >
+                        {s + 1}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             );
@@ -141,7 +388,9 @@ export function GroupSetupPage() {
       <section className={card}>
         <h3 className="font-bold">Fanlar va o&apos;qituvchilar</h3>
         <p className="text-xs text-muted-foreground mb-3">
-          Guruhga biriktirish shu yerda. O&apos;qituvchining yopiq kuni (qizil) uning BARCHA guruhlariga ta&apos;sir qiladi.
+          {isMultiSelected
+            ? `Pastdagi forma orqali biriktirgan fan va o'qituvchi tanlangan ${activeGroupIds.length} ta guruhning barchasiga bir vaqtda qo'shiladi. Jadvalda hozircha "${group.name}" ko'rsatilgan.`
+            : "Guruhga biriktirish shu yerda. O'qituvchining yopiq kuni (qizil) uning BARCHA guruhlariga ta'sir qiladi."}
         </p>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -176,7 +425,10 @@ export function GroupSetupPage() {
                   </td>
                   <td className="py-2 pr-2">
                     <input
-                      type="number" min={1} max={40} className={`${field} w-20`}
+                      type="number"
+                      min={1}
+                      max={40}
+                      className={`${field} w-20`}
                       value={l.weeklyHours}
                       onChange={(e) => updateLesson(l.id, { weeklyHours: clampHours(e.target.value) })}
                     />
@@ -201,11 +453,23 @@ export function GroupSetupPage() {
                   </td>
                   <td className="py-2 text-right">
                     {confirmId === l.id ? (
-                      <button type="button" onClick={() => { deleteLesson(l.id); setConfirmId(''); }} className="text-xs font-bold text-red-600">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          deleteLesson(l.id);
+                          setConfirmId('');
+                        }}
+                        className="text-xs font-bold text-red-600 dark:text-rose-300"
+                      >
                         O&apos;chirilsinmi?
                       </button>
                     ) : (
-                      <button type="button" onClick={() => setConfirmId(l.id)} title="O'chirish" className="p-1 hover:text-red-600">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmId(l.id)}
+                        title="O'chirish"
+                        className="p-1 hover:text-red-600"
+                      >
                         <Trash2 className="w-4 h-4" />
                       </button>
                     )}
@@ -213,13 +477,17 @@ export function GroupSetupPage() {
                 </tr>
               ))}
               {own.length === 0 && (
-                <tr><td colSpan={5} className="py-6 text-center text-muted-foreground">Hali o&apos;qituvchi biriktirilmagan.</td></tr>
+                <tr>
+                  <td colSpan={5} className="py-6 text-center text-muted-foreground">
+                    Hali o&apos;qituvchi biriktirilmagan.
+                  </td>
+                </tr>
               )}
             </tbody>
           </table>
         </div>
 
-        <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t">
+        <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-border/60">
           <select className={field} value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
             <option value="">Fan...</option>
             {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -228,14 +496,22 @@ export function GroupSetupPage() {
             <option value="">O&apos;qituvchi...</option>
             {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
-          <input type="number" min={1} max={40} className={`${field} w-20`} value={hours} onChange={(e) => setHours(clampHours(e.target.value))} />
+          <input
+            type="number"
+            min={1}
+            max={40}
+            className={`${field} w-20`}
+            value={hours}
+            onChange={(e) => setHours(clampHours(e.target.value))}
+          />
           <button
             type="button"
             onClick={attach}
             disabled={!subjectId || !teacherId}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-brand-600 text-white text-sm font-medium disabled:opacity-50"
+            className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-md bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold disabled:opacity-50"
           >
-            <Plus className="w-4 h-4" /> Biriktirish
+            <Plus className="w-4 h-4" />
+            {isMultiSelected ? `${activeGroupIds.length} ta guruhga biriktirish` : 'Biriktirish'}
           </button>
         </div>
       </section>
