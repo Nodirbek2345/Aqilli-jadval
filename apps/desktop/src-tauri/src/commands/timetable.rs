@@ -1240,6 +1240,9 @@ pub async fn export_excel(
     snapshot: Option<LiveScheduleSnapshot>,
     state: State<'_, AppState>,
 ) -> Result<(), AppError> {
+    let safe_path = crate::persistence::validate_xlsx_output_path(&path)
+        .map_err(AppError::Validation)?;
+    let path = safe_path.to_string_lossy().to_string();
     let engine = eduflow_export::ExportEngine::new();
 
     if let Some(snap) = snapshot {
@@ -1296,7 +1299,9 @@ pub async fn export_schedule_xlsx(
     doc: eduflow_export::ScheduleDoc,
     path: String,
 ) -> Result<(), String> {
-    eduflow_export::write_xlsx(&doc, &path).map_err(|e| e.to_string())
+    let safe_path = crate::persistence::validate_xlsx_output_path(&path)?;
+    let path_str = safe_path.to_string_lossy().to_string();
+    eduflow_export::write_xlsx(&doc, &path_str).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use eduflow_common::error::EduflowError;
-use eduflow_domain::entities::audit::{AIExplanation, FactualAuditReport, SuggestedAction};
+use eduflow_domain::entities::audit::{AIExplanation, FactualAuditReport};
 use crate::provider::AIProvider;
 
 pub struct RuleBasedFallback;

@@ -1,9 +1,12 @@
 use crate::error::AppError;
+use crate::persistence::{validate_excel_input_path, validate_xlsx_output_path, MAX_IMPORT_BYTES};
 use eduflow_import::ExcelWorkbookData;
 
 #[tauri::command]
 pub async fn parse_excel_file(path: String) -> Result<ExcelWorkbookData, AppError> {
-    tauri::async_runtime::spawn_blocking(move || eduflow_import::parse_excel_file(&path))
+    let safe_path = validate_excel_input_path(&path).map_err(AppError::Validation)?;
+    let path_str = safe_path.to_string_lossy().to_string();
+    tauri::async_runtime::spawn_blocking(move || eduflow_import::parse_excel_file(&path_str))
         .await
         .map_err(|e| AppError::Internal(format!("Excel o'qish oqimi xatosi: {}", e)))?
         .map_err(|e| AppError::ImportError(e.to_string()))
@@ -11,6 +14,18 @@ pub async fn parse_excel_file(path: String) -> Result<ExcelWorkbookData, AppErro
 
 #[tauri::command]
 pub async fn parse_excel_bytes(file_name: String, bytes: Vec<u8>) -> Result<ExcelWorkbookData, AppError> {
+    if bytes.len() > MAX_IMPORT_BYTES {
+        return Err(AppError::Validation("Fayl hajmi juda katta (maksimal 50 MB)".into()));
+    }
+    let lower = file_name.trim().to_ascii_lowercase();
+    if !lower.ends_with(".xlsx")
+        && !lower.ends_with(".xls")
+        && !lower.ends_with(".xlsm")
+        && !lower.ends_with(".xlsb")
+        && !lower.ends_with(".ods")
+    {
+        return Err(AppError::Validation("Faqat .xlsx, .xls, .xlsm, .xlsb yoki .ods fayllari ruxsat etiladi".into()));
+    }
     tauri::async_runtime::spawn_blocking(move || eduflow_import::parse_excel_bytes(&file_name, &bytes))
         .await
         .map_err(|e| AppError::Internal(format!("Excel o'qish oqimi xatosi: {}", e)))?
@@ -19,7 +34,9 @@ pub async fn parse_excel_bytes(file_name: String, bytes: Vec<u8>) -> Result<Exce
 
 #[tauri::command]
 pub async fn export_excel_template(path: String) -> Result<(), AppError> {
-    tauri::async_runtime::spawn_blocking(move || eduflow_export::write_import_template(&path))
+    let safe_path = validate_xlsx_output_path(&path).map_err(AppError::Validation)?;
+    let path_str = safe_path.to_string_lossy().to_string();
+    tauri::async_runtime::spawn_blocking(move || eduflow_export::write_import_template(&path_str))
         .await
         .map_err(|e| AppError::Internal(format!("Shablon yaratish oqimi xatosi: {}", e)))?
         .map_err(|e| AppError::ExportError(e.to_string()))

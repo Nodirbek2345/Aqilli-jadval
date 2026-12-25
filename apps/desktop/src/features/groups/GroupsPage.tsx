@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Pencil, Trash2, Plus, CheckCircle2, X, SlidersHorizontal } from 'lucide-react';
 import { useDataStore, Group } from '../../stores/useDataStore';
 import { Modal } from '../../components/Modal';
@@ -7,7 +8,16 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useTerminology } from '../../hooks/useTerminology';
 
 export function GroupsPage() {
-  const { groups, addGroup, updateGroup, updateGroupsBulk, deleteGroup, clearGroups } = useDataStore();
+  const { groups, addGroup, updateGroup, updateGroupsBulk, deleteGroup, clearGroups } = useDataStore(
+    useShallow((s) => ({
+      groups: s.groups,
+      addGroup: s.addGroup,
+      updateGroup: s.updateGroup,
+      updateGroupsBulk: s.updateGroupsBulk,
+      deleteGroup: s.deleteGroup,
+      clearGroups: s.clearGroups,
+    }))
+  );
   const { t, institutionType } = useTerminology();
 
   const [showModal, setShowModal] = useState(false);

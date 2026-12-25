@@ -1,6 +1,6 @@
 use eduflow_domain::entities::timetable::TimetableEntry;
-use eduflow_domain::entities::conflict::{Conflict, Severity, ConflictStatus, ConflictType};
-use eduflow_constraints::evaluator::{ConstraintRule, EvaluationResult};
+use eduflow_domain::entities::conflict::{Conflict, ConflictStatus, ConflictType};
+use eduflow_constraints::evaluator::EvaluationResult;
 use eduflow_scheduler::SchedulerContext;
 use uuid::Uuid;
 use chrono::Utc;

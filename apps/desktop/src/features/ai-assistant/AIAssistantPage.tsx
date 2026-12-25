@@ -1,9 +1,21 @@
 import { useState, useRef, useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Sparkles, Send, Loader2, Trash2 } from 'lucide-react';
 import { useDataStore } from '../../stores/useDataStore';
 
 export function AIAssistantPage() {
-  const { chatMessages, addChatMessage, clearChat, teachers, groups, subjects, rooms, lessons } = useDataStore();
+  const { chatMessages, addChatMessage, clearChat, teachers, groups, subjects, rooms, lessons } = useDataStore(
+    useShallow((s) => ({
+      chatMessages: s.chatMessages,
+      addChatMessage: s.addChatMessage,
+      clearChat: s.clearChat,
+      teachers: s.teachers,
+      groups: s.groups,
+      subjects: s.subjects,
+      rooms: s.rooms,
+      lessons: s.lessons,
+    }))
+  );
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);

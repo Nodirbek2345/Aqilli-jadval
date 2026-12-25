@@ -11,4 +11,5 @@ pub mod settings;
 pub mod health;
 pub mod audit;
 pub mod simulation;
+pub mod storage;
 pub mod import;

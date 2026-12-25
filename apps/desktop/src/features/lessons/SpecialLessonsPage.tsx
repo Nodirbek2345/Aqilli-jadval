@@ -1,11 +1,22 @@
 import { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Plus, Trash2, Edit2, Calendar } from 'lucide-react';
 import { useDataStore, SpecialLesson } from '../../stores/useDataStore';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 
 export function SpecialLessonsPage() {
-  const { specialLessons, teachers, rooms, groups, addSpecialLesson, updateSpecialLesson, deleteSpecialLesson } = useDataStore();
+  const { specialLessons, teachers, rooms, groups, addSpecialLesson, updateSpecialLesson, deleteSpecialLesson } = useDataStore(
+    useShallow((s) => ({
+      specialLessons: s.specialLessons,
+      teachers: s.teachers,
+      rooms: s.rooms,
+      groups: s.groups,
+      addSpecialLesson: s.addSpecialLesson,
+      updateSpecialLesson: s.updateSpecialLesson,
+      deleteSpecialLesson: s.deleteSpecialLesson,
+    }))
+  );
   const [showModal, setShowModal] = useState(false);
   const [editItem, setEditItem] = useState<SpecialLesson | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);

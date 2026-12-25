@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Pencil, Trash2, Plus } from 'lucide-react';
 import { useDataStore, Subject } from '../../stores/useDataStore';
 import { Modal } from '../../components/Modal';
@@ -6,7 +7,15 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useTerminology } from '../../hooks/useTerminology';
 
 export function SubjectsPage() {
-  const { subjects, addSubject, updateSubject, deleteSubject, clearSubjects } = useDataStore();
+  const { subjects, addSubject, updateSubject, deleteSubject, clearSubjects } = useDataStore(
+    useShallow((s) => ({
+      subjects: s.subjects,
+      addSubject: s.addSubject,
+      updateSubject: s.updateSubject,
+      deleteSubject: s.deleteSubject,
+      clearSubjects: s.clearSubjects,
+    }))
+  );
   const { t } = useTerminology();
   const [showModal, setShowModal] = useState(false);
   const [editItem, setEditItem] = useState<Subject | null>(null);

@@ -50,7 +50,7 @@
       inset 1px 0 0 rgba(255, 255, 255, 0.7),
       inset 0 -1px 0 rgba(120, 148, 178, 0.25),
       0 24px 60px rgba(15, 23, 42, 0.22);
-    --glass-blur: blur(18px) saturate(145%);
+    --glass-blur: blur(12px) saturate(135%);
     --glass-select-bg: #f1f5f9;
     --glass-select-fg: #0f172a;
   }
@@ -99,7 +99,7 @@
       inset 1px 0 0 rgba(212, 238, 250, 0.24),
       inset 0 -1px 0 rgba(8, 12, 18, 0.58),
       0 26px 64px rgba(0, 0, 0, 0.55);
-    --glass-blur: blur(20px) saturate(135%);
+    --glass-blur: blur(12px) saturate(130%);
     --glass-select-bg: #1e2833;
     --glass-select-fg: #f4f8fc;
   }
@@ -143,16 +143,15 @@
 
   .glass-modal {
     background: var(--glass-modal-bg);
-    -webkit-backdrop-filter: blur(24px) saturate(145%);
-    backdrop-filter: blur(24px) saturate(145%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    backdrop-filter: blur(18px) saturate(140%);
     border: 1px solid var(--glass-border);
     box-shadow: var(--glass-modal-shadow);
   }
 
+  /* No backdrop-filter on sticky scrolling cells — eliminates WebView2 scroll lag! */
   .glass-sticky {
     background: var(--glass-sticky-bg) !important;
-    -webkit-backdrop-filter: blur(16px);
-    backdrop-filter: blur(16px);
   }
 }
 
@@ -160,28 +159,31 @@
 @media screen {
   #root .bg-card:not([data-solid="true"]) {
     background: var(--glass-panel-bg) !important;
-    -webkit-backdrop-filter: var(--glass-blur);
-    backdrop-filter: var(--glass-blur);
     border-color: var(--glass-border-outer) !important;
     box-shadow: var(--glass-shadow);
   }
 
+  /* Apply GPU blur only to top-level cards, never stacked inside other panels */
+  #root main > div > .bg-card:not([data-solid="true"]),
+  #root main > div > .glass-panel:not([data-solid="true"]) {
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+  }
+
   #root .bg-popover:not([data-solid="true"]) {
     background: var(--glass-modal-bg) !important;
-    -webkit-backdrop-filter: blur(24px) saturate(145%);
-    backdrop-filter: blur(24px) saturate(145%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    backdrop-filter: blur(18px) saturate(140%);
     border-color: var(--glass-border) !important;
     box-shadow: var(--glass-modal-shadow);
   }
 
-  /* Glassify rounded white/dark containers across every page without touching switches, form inputs, buttons, or A4 sheets */
+  /* Frosted rounded containers without stacking heavy blur filters on nested elements */
   #root [class*="rounded-xl"].bg-white:not(input):not(select):not(textarea):not(button):not([data-solid="true"]),
   #root [class*="rounded-2xl"].bg-white:not(input):not(select):not(textarea):not(button):not([data-solid="true"]),
   #root [class*="rounded-3xl"].bg-white:not(input):not(select):not(textarea):not(button):not([data-solid="true"]),
   #root [class*="rounded-lg"].bg-white:not(input):not(select):not(textarea):not(button):not([data-solid="true"]) {
     background: var(--glass-panel-bg) !important;
-    -webkit-backdrop-filter: var(--glass-blur);
-    backdrop-filter: var(--glass-blur);
     border-color: var(--glass-border-outer);
     box-shadow: var(--glass-shadow);
   }
@@ -193,25 +195,22 @@
   }
   #root button.bg-white[class*="border"]:not([data-solid="true"]) {
     background: var(--glass-panel-bg) !important;
-    -webkit-backdrop-filter: blur(14px);
-    backdrop-filter: blur(14px);
     border-color: var(--glass-border-outer);
   }
   .dark #root button.bg-white[class*="border"]:not([data-solid="true"]) {
     color: #f1f5f9;
   }
 
-  /* Sticky table headers and columns stay legible when scrolling */
+  /* Lightweight frosted sticky headers/columns (no per-cell blur = silky smooth scrolling) */
+  #root main table {
+    contain: layout style;
+  }
   #root main thead th {
     background: var(--glass-head-bg);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
   }
   #root main thead th.sticky,
   #root main tbody td.sticky {
     background: var(--glass-sticky-bg) !important;
-    -webkit-backdrop-filter: blur(16px);
-    backdrop-filter: blur(16px);
   }
 
   /* Crisp frosted form controls with guaranteed readable options */
@@ -292,19 +291,20 @@
   }
 }
 
-/* Attention-grabbing smooth blink for available app updates */
+/* GPU-composited smooth blink (no expensive box-shadow repaint) */
 @keyframes update-blink {
   0%, 100% {
     opacity: 1;
-    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55);
+    transform: scale(1);
   }
   50% {
-    opacity: 0.6;
-    box-shadow: 0 0 0 5px rgba(239, 68, 68, 0);
+    opacity: 0.62;
+    transform: scale(0.97);
   }
 }
 .animate-update-blink {
-  animation: update-blink 1.4s ease-in-out infinite;
+  animation: update-blink 1.5s ease-in-out infinite;
+  will-change: opacity, transform;
 }
 
 /* Custom scrollbar */

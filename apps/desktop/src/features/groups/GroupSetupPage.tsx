@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
 import { useDataStore } from '../../stores/useDataStore';
@@ -23,7 +24,25 @@ export function GroupSetupPage() {
     blockedGroupDays, blockedGroupPairs, blockedTeacherDays,
     toggleGroupBlockedDay, toggleGroupBlockedPair, toggleTeacherBlockedDay,
     addLesson, updateLesson, deleteLesson,
-  } = useDataStore();
+  } = useDataStore(
+    useShallow((s) => ({
+      groups: s.groups,
+      subjects: s.subjects,
+      teachers: s.teachers,
+      lessons: s.lessons,
+      pairSlots: s.pairSlots,
+      closedDays: s.closedDays,
+      blockedGroupDays: s.blockedGroupDays,
+      blockedGroupPairs: s.blockedGroupPairs,
+      blockedTeacherDays: s.blockedTeacherDays,
+      toggleGroupBlockedDay: s.toggleGroupBlockedDay,
+      toggleGroupBlockedPair: s.toggleGroupBlockedPair,
+      toggleTeacherBlockedDay: s.toggleTeacherBlockedDay,
+      addLesson: s.addLesson,
+      updateLesson: s.updateLesson,
+      deleteLesson: s.deleteLesson,
+    }))
+  );
   const [subjectId, setSubjectId] = useState('');
   const [teacherId, setTeacherId] = useState('');
   const [hours, setHours] = useState(2);

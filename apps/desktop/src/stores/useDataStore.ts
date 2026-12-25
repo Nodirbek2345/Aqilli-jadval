@@ -1,5 +1,17 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import {
+  createDiskBackupSafe,
+  deleteDiskBackupSafe,
+  extractPersistableData,
+  flushStateNow,
+  isTauriRuntime,
+  listDiskBackupsSafe,
+  readDiskBackupSafe,
+  reportClientError,
+  scheduleStateSave,
+  type DiskBackupMeta,
+} from '../lib/persistenceBridge';
 
 // ============ Types ============
 
@@ -104,6 +116,8 @@ export interface BackupRecord {
   size: string;
   data: string;
   createdAt: string;
+  kind?: 'manual' | 'auto' | 'safety' | string;
+  diskBacked?: boolean;
 }
 
 export interface AutoRule {
@@ -228,8 +242,10 @@ interface DataState {
 
   // Backup
   createBackup: () => void;
-  restoreBackup: (id: string) => void;
+  restoreBackup: (id: string) => Promise<boolean> | boolean;
   deleteBackup: (id: string) => void;
+  setBackupsFromDisk: (metas: DiskBackupMeta[]) => void;
+  hydrateFromDisk: (data: Record<string, any>) => void;
 
   // Settings
   setInstitutionName: (name: string) => void;
@@ -497,7 +513,21 @@ export const useDataStore = create<DataState>()(
       // Timetable
       setTimetableId: (id) => set({ timetableId: id }),
       setTimetable: (entries) => set({ timetable: entries }),
-      clearTimetable: () => set({ timetable: [], timetableId: null, conflicts: [] }),
+      clearTimetable: () => {
+        const state = get();
+        if (state.timetable.length > 0 && isTauriRuntime()) {
+          const { geminiApiKey: _omit, ...safeCopy } = extractPersistableData(state);
+          void createDiskBackupSafe(
+            `Jadvalni tozalashdan oldin — ${new Date().toLocaleString('uz-UZ')}`,
+            JSON.stringify(safeCopy),
+            'safety'
+          ).then(async () => {
+            const fresh = await listDiskBackupsSafe();
+            get().setBackupsFromDisk(fresh);
+          });
+        }
+        set({ timetable: [], timetableId: null, conflicts: [] });
+      },
       addTimetableEntry: (entry) => set((s) => ({
         timetable: [...s.timetable, { ...entry, id: uid() }],
       })),
@@ -520,67 +550,82 @@ export const useDataStore = create<DataState>()(
       })),
       clearChat: () => set({ chatMessages: [] }),
 
-      // Backup
-      createBackup: () => set((s) => {
+      // Backup (disk-backed inside Tauri so localStorage never bloats or hits 5 MB quota!)
+      createBackup: () => {
         const state = get();
-        const backupData = {
-          teachers: state.teachers,
-          groups: state.groups,
-          subjects: state.subjects,
-          rooms: state.rooms,
-          lessons: state.lessons,
-          specialLessons: state.specialLessons,
-          constraints: state.constraints,
-          autoRules: state.autoRules,
-          timetable: state.timetable,
-          institutionName: state.institutionName,
-          institutionType: state.institutionType,
-          academicYear: state.academicYear,
-          exportHeader: state.exportHeader,
-          pairSlots: state.pairSlots,
-          closedDays: state.closedDays,
-          preferEarlyDays: state.preferEarlyDays,
-          blockedTeacherDays: state.blockedTeacherDays,
-          blockedTeacherPairs: state.blockedTeacherPairs,
-          blockedSubjectDays: state.blockedSubjectDays,
-          blockedSubjectPairs: state.blockedSubjectPairs,
-          blockedGroupDays: state.blockedGroupDays,
-          blockedGroupPairs: state.blockedGroupPairs,
-        };
+        const { geminiApiKey: _omit, ...backupData } = extractPersistableData(state);
         const json = JSON.stringify(backupData);
         const sizeKb = (new Blob([json]).size / 1024).toFixed(1);
-        return {
+        const name = `Zaxira — ${new Date().toLocaleString('uz-UZ')}`;
+
+        if (isTauriRuntime()) {
+          void createDiskBackupSafe(name, json, 'manual').then(async (meta) => {
+            if (meta) {
+              const fresh = await listDiskBackupsSafe();
+              get().setBackupsFromDisk(fresh);
+            }
+          });
+          return;
+        }
+
+        set((s) => ({
           backups: [
             ...s.backups,
             {
               id: uid(),
-              name: `Zaxira — ${new Date().toLocaleString('uz-UZ')}`,
+              name,
               size: `${sizeKb} KB`,
               data: json,
               createdAt: now(),
+              kind: 'manual',
+              diskBacked: false,
             },
-          ],
-        };
-      }),
-      restoreBackup: (id) => {
+          ].slice(-10),
+        }));
+      },
+      restoreBackup: async (id) => {
         const backup = get().backups.find((b) => b.id === id);
-        if (backup) {
-          const data = JSON.parse(backup.data);
+        if (!backup) return false;
+
+        try {
+          let rawData = backup.data;
+          if (!rawData && backup.diskBacked) {
+            const fromDisk = await readDiskBackupSafe(id);
+            if (!fromDisk) return false;
+            rawData = fromDisk;
+          }
+          if (!rawData) return false;
+          const data = JSON.parse(rawData);
+          if (!data || typeof data !== 'object') return false;
+
+          // Safety snapshot before restoring so user can always roll back
+          if (isTauriRuntime()) {
+            const { geminiApiKey: _omit, ...curSafe } = extractPersistableData(get());
+            await createDiskBackupSafe(
+              `Tiklashdan oldin — ${new Date().toLocaleString('uz-UZ')}`,
+              JSON.stringify(curSafe),
+              'safety'
+            );
+          }
+
           set({
-            teachers: data.teachers || [],
-            groups: data.groups || [],
-            subjects: data.subjects || [],
-            rooms: data.rooms || [],
-            lessons: data.lessons || [],
-            specialLessons: data.specialLessons || [],
-            constraints: data.constraints || [],
-            autoRules: data.autoRules || get().autoRules,
-            timetable: data.timetable || [],
+            teachers: Array.isArray(data.teachers) ? data.teachers : [],
+            groups: Array.isArray(data.groups) ? data.groups : [],
+            subjects: Array.isArray(data.subjects) ? data.subjects : [],
+            rooms: Array.isArray(data.rooms) ? data.rooms : [],
+            lessons: Array.isArray(data.lessons) ? data.lessons : [],
+            specialLessons: Array.isArray(data.specialLessons) ? data.specialLessons : [],
+            constraints: Array.isArray(data.constraints) ? data.constraints : [],
+            autoRules: Array.isArray(data.autoRules) ? data.autoRules : get().autoRules,
+            timetable: Array.isArray(data.timetable) ? data.timetable : [],
             institutionName: data.institutionName || '',
             institutionType: data.institutionType || 'school',
             academicYear: data.academicYear || '',
             exportHeader: data.exportHeader || get().exportHeader,
-            pairSlots: Array.isArray(data.pairSlots) && data.pairSlots.length > 0 ? data.pairSlots : DEFAULT_PAIR_SLOTS,
+            pairSlots:
+              Array.isArray(data.pairSlots) && data.pairSlots.length > 0
+                ? data.pairSlots
+                : DEFAULT_PAIR_SLOTS,
             closedDays: Array.isArray(data.closedDays) ? data.closedDays : [],
             preferEarlyDays: typeof data.preferEarlyDays === 'boolean' ? data.preferEarlyDays : true,
             blockedTeacherDays: data.blockedTeacherDays || {},
@@ -590,11 +635,91 @@ export const useDataStore = create<DataState>()(
             blockedGroupDays: data.blockedGroupDays || {},
             blockedGroupPairs: data.blockedGroupPairs || {},
           });
+          if (isTauriRuntime()) {
+            const fresh = await listDiskBackupsSafe();
+            get().setBackupsFromDisk(fresh);
+          }
+          await flushStateNow(true);
+          return true;
+        } catch (err) {
+          void reportClientError('restoreBackup', err);
+          return false;
         }
       },
-      deleteBackup: (id) => set((s) => ({
-        backups: s.backups.filter((b) => b.id !== id),
-      })),
+      deleteBackup: (id) => {
+        const target = get().backups.find((b) => b.id === id);
+        if (target?.diskBacked) {
+          void deleteDiskBackupSafe(id);
+        }
+        set((s) => ({
+          backups: s.backups.filter((b) => b.id !== id),
+        }));
+      },
+      setBackupsFromDisk: (metas) =>
+        set({
+          backups: metas.map((m) => ({
+            id: m.id,
+            name: m.name,
+            size: m.size,
+            data: '',
+            createdAt: m.createdAt,
+            kind: m.kind,
+            diskBacked: true,
+          })),
+        }),
+      hydrateFromDisk: (data) => {
+        const cur = get();
+        const legacy = new Set([
+          'Direktor:\n________________',
+          '«___» __________ 202__ yil',
+          '________________',
+        ]);
+        const ph = data.exportHeader;
+        const ch = cur.exportHeader;
+        const pick = (v: string | undefined, fb: string) =>
+          !v || !v.trim() || legacy.has(v.trim()) ? fb : v;
+        set({
+          teachers: Array.isArray(data.teachers) ? data.teachers : cur.teachers,
+          groups: Array.isArray(data.groups) ? data.groups : cur.groups,
+          subjects: Array.isArray(data.subjects) ? data.subjects : cur.subjects,
+          rooms: Array.isArray(data.rooms) ? data.rooms : cur.rooms,
+          lessons: Array.isArray(data.lessons) ? data.lessons : cur.lessons,
+          specialLessons: Array.isArray(data.specialLessons) ? data.specialLessons : cur.specialLessons,
+          constraints: Array.isArray(data.constraints) ? data.constraints : cur.constraints,
+          autoRules: Array.isArray(data.autoRules) && data.autoRules.length > 0 ? data.autoRules : cur.autoRules,
+          timetableId: data.timetableId ?? cur.timetableId,
+          timetable: Array.isArray(data.timetable) ? data.timetable : cur.timetable,
+          conflicts: Array.isArray(data.conflicts) ? data.conflicts : cur.conflicts,
+          chatMessages: Array.isArray(data.chatMessages) ? data.chatMessages : cur.chatMessages,
+          institutionName: typeof data.institutionName === 'string' ? data.institutionName : cur.institutionName,
+          institutionType:
+            data.institutionType === 'school' ||
+            data.institutionType === 'college' ||
+            data.institutionType === 'university'
+              ? data.institutionType
+              : cur.institutionType,
+          academicYear: typeof data.academicYear === 'string' ? data.academicYear : cur.academicYear,
+          geminiApiKey: typeof data.geminiApiKey === 'string' ? data.geminiApiKey : cur.geminiApiKey,
+          exportHeader: {
+            directorLine: pick(ph?.directorLine, ch.directorLine),
+            dateLine: pick(ph?.dateLine, ch.dateLine),
+            methodistTitle: pick(ph?.methodistTitle, ch.methodistTitle),
+            methodistName: pick(ph?.methodistName, ch.methodistName),
+          },
+          pairSlots:
+            Array.isArray(data.pairSlots) && data.pairSlots.length > 0
+              ? data.pairSlots
+              : DEFAULT_PAIR_SLOTS,
+          closedDays: Array.isArray(data.closedDays) ? data.closedDays : cur.closedDays,
+          preferEarlyDays: typeof data.preferEarlyDays === 'boolean' ? data.preferEarlyDays : cur.preferEarlyDays,
+          blockedTeacherDays: data.blockedTeacherDays || {},
+          blockedTeacherPairs: data.blockedTeacherPairs || {},
+          blockedSubjectDays: data.blockedSubjectDays || {},
+          blockedSubjectPairs: data.blockedSubjectPairs || {},
+          blockedGroupDays: data.blockedGroupDays || {},
+          blockedGroupPairs: data.blockedGroupPairs || {},
+        });
+      },
 
       // Settings
       setInstitutionName: (name) => set({ institutionName: name }),
@@ -681,40 +806,105 @@ export const useDataStore = create<DataState>()(
         ]
       })),
 
-      applyExcelImport: (payload) => set((s) => ({
-        teachers: payload.teachers.length > 0 ? [...s.teachers, ...payload.teachers] : s.teachers,
-        groups: payload.groups.length > 0 ? [...s.groups, ...payload.groups] : s.groups,
-        subjects: payload.subjects.length > 0 ? [...s.subjects, ...payload.subjects] : s.subjects,
-        rooms: payload.rooms.length > 0 ? [...s.rooms, ...payload.rooms] : s.rooms,
-        lessons: payload.lessons.length > 0 ? [...s.lessons, ...payload.lessons] : s.lessons,
-        timetable: payload.timetable.length > 0
-          ? (payload.replaceTimetable ? payload.timetable : [...s.timetable, ...payload.timetable])
-          : s.timetable,
-        conflicts: payload.replaceTimetable && payload.timetable.length > 0 ? [] : s.conflicts,
-      })),
+      applyExcelImport: (payload) => {
+        const state = get();
+        if (isTauriRuntime() && (state.teachers.length > 0 || state.lessons.length > 0 || state.timetable.length > 0)) {
+          const { geminiApiKey: _omit, ...safeCopy } = extractPersistableData(state);
+          void createDiskBackupSafe(
+            `Excel importdan oldin — ${new Date().toLocaleString('uz-UZ')}`,
+            JSON.stringify(safeCopy),
+            'safety'
+          ).then(async () => {
+            const fresh = await listDiskBackupsSafe();
+            get().setBackupsFromDisk(fresh);
+          });
+        }
+        set((s) => ({
+          teachers: payload.teachers.length > 0 ? [...s.teachers, ...payload.teachers] : s.teachers,
+          groups: payload.groups.length > 0 ? [...s.groups, ...payload.groups] : s.groups,
+          subjects: payload.subjects.length > 0 ? [...s.subjects, ...payload.subjects] : s.subjects,
+          rooms: payload.rooms.length > 0 ? [...s.rooms, ...payload.rooms] : s.rooms,
+          lessons: payload.lessons.length > 0 ? [...s.lessons, ...payload.lessons] : s.lessons,
+          timetable: payload.timetable.length > 0
+            ? (payload.replaceTimetable ? payload.timetable : [...s.timetable, ...payload.timetable])
+            : s.timetable,
+          conflicts: payload.replaceTimetable && payload.timetable.length > 0 ? [] : s.conflicts,
+        }));
+      },
 
-      clearAllData: () => set({
-        teachers: [],
-        groups: [],
-        subjects: [],
-        rooms: [],
-        lessons: [],
-        specialLessons: [],
-        constraints: [],
-        timetableId: null,
-        timetable: [],
-        conflicts: [],
-        blockedTeacherDays: {},
-        blockedTeacherPairs: {},
-        blockedSubjectDays: {},
-        blockedSubjectPairs: {},
-        blockedGroupDays: {},
-        blockedGroupPairs: {},
-      }),
+      clearAllData: () => {
+        const state = get();
+        const hadData =
+          state.teachers.length > 0 ||
+          state.groups.length > 0 ||
+          state.lessons.length > 0 ||
+          state.timetable.length > 0;
+        const doClear = () => {
+          set({
+            teachers: [],
+            groups: [],
+            subjects: [],
+            rooms: [],
+            lessons: [],
+            specialLessons: [],
+            constraints: [],
+            timetableId: null,
+            timetable: [],
+            conflicts: [],
+            blockedTeacherDays: {},
+            blockedTeacherPairs: {},
+            blockedSubjectDays: {},
+            blockedSubjectPairs: {},
+            blockedGroupDays: {},
+            blockedGroupPairs: {},
+          });
+          void flushStateNow(true);
+        };
+        if (hadData && isTauriRuntime()) {
+          const { geminiApiKey: _omit, ...safeCopy } = extractPersistableData(state);
+          void createDiskBackupSafe(
+            `Tozalashdan oldin (avtomatik) — ${new Date().toLocaleString('uz-UZ')}`,
+            JSON.stringify(safeCopy),
+            'safety'
+          ).then(async () => {
+            const fresh = await listDiskBackupsSafe();
+            get().setBackupsFromDisk(fresh);
+            doClear();
+          });
+          return;
+        }
+        doClear();
+      },
 
     }),
     {
       name: 'aqilli-jadval-data',
+      storage: createJSONStorage(() => ({
+        getItem: (name) => {
+          try {
+            return localStorage.getItem(name);
+          } catch {
+            return null;
+          }
+        },
+        setItem: (name, value) => {
+          try {
+            localStorage.setItem(name, value);
+          } catch (err) {
+            // Never crash UI on QuotaExceededError; disk state.json remains primary!
+            console.warn('localStorage write skipped:', err);
+          }
+        },
+        removeItem: (name) => {
+          try {
+            localStorage.removeItem(name);
+          } catch {
+            // ignore
+          }
+        },
+      })),
+      // Exclude full backup blobs from localStorage so saves stay tiny & fast (<50 KB)!
+      partialize: (state) => extractPersistableData(state),
       merge: (persistedState: any, currentState) => {
         const persisted = persistedState && typeof persistedState === 'object' ? persistedState : {};
         const legacy = new Set([
@@ -729,6 +919,8 @@ export const useDataStore = create<DataState>()(
         return {
           ...currentState,
           ...persisted,
+          // Ensure backups never accidentally hydrate into localStorage memory bloat
+          backups: currentState.backups,
           exportHeader: {
             directorLine: pick(ph?.directorLine, ch.directorLine),
             dateLine: pick(ph?.dateLine, ch.dateLine),
@@ -744,3 +936,8 @@ export const useDataStore = create<DataState>()(
     }
   )
 );
+
+// Mirror every durable state change to atomic disk storage (debounced 450ms, zero UI lag).
+useDataStore.subscribe((state) => {
+  scheduleStateSave(state);
+});

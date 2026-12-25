@@ -203,7 +203,10 @@ pub async fn run_ai_audit(
         conflict_details,
     };
 
-    let ai_explanation = generate_audit_explanation(&factual_report, api_key).await;
+    let clean_key = api_key
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty());
+    let ai_explanation = generate_audit_explanation(&factual_report, clean_key).await;
 
     let mut result = AiAuditResult {
         quality: score.overall_quality,

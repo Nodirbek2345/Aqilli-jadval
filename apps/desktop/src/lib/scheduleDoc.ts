@@ -232,12 +232,3 @@ export function buildScheduleDoc(params: {
 
   return { header: resolveExportHeader(header), sheets };
 }
-
-/** Conflict helper from EKSPORT_YECHIMI.md section 6 (supports split halves & ignores Vakant) */
-export const isFlatLessonClash = (a: FlatLesson, b: FlatLesson): boolean =>
-  a.day === b.day &&
-  a.pair === b.pair &&
-  (a.half === undefined || b.half === undefined || a.half === b.half);
-
-export const isVacantTeacherName = (name: string): boolean =>
-  name.trim().toLowerCase() === 'vakant';

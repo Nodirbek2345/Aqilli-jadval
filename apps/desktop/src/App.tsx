@@ -1,13 +1,43 @@
-import { BrowserRouter } from 'react-router-dom';
+import { useEffect } from 'react';
+import { BrowserRouter, useLocation, useNavigate } from 'react-router-dom';
 import { AppRouter } from './app/router';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { useThemeStore } from './stores/useThemeStore';
 import { useUpdateStore } from './stores/useUpdateStore';
-import { useEffect } from 'react';
+import { useDataStore } from './stores/useDataStore';
+import {
+  initPersistenceBridge,
+  scheduleSessionRouteSave,
+  useRecoveryStore,
+} from './lib/persistenceBridge';
 
 const UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000; // 4 soat
 
+function RouteSessionTracker() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const resumeRoute = useRecoveryStore((s) => s.resumeRoute);
+  const consumeResumeRoute = useRecoveryStore((s) => s.consumeResumeRoute);
+
+  // Resume exact last route after unexpected shutdown / power loss.
+  useEffect(() => {
+    if (!resumeRoute) return;
+    const target = consumeResumeRoute();
+    if (target && location.pathname === '/' && target !== '/') {
+      navigate(target, { replace: true });
+    }
+  }, [resumeRoute, consumeResumeRoute, location.pathname, navigate]);
+
+  // Continuously save current route so power loss can pick up right where user worked.
+  useEffect(() => {
+    scheduleSessionRouteSave(location.pathname + location.search);
+  }, [location.pathname, location.search]);
+
+  return null;
+}
+
 export function App() {
-  const { theme } = useThemeStore();
+  const theme = useThemeStore((s) => s.theme);
   const checkForUpdates = useUpdateStore((s) => s.checkForUpdates);
 
   useEffect(() => {
@@ -18,6 +48,20 @@ export function App() {
       root.classList.remove('dark');
     }
   }, [theme]);
+
+  useEffect(() => {
+    let cleanup: (() => void) | undefined;
+    void initPersistenceBridge({
+      getState: () => useDataStore.getState(),
+      hydrateState: (data) => useDataStore.getState().hydrateFromDisk(data),
+      setBackupsFromDisk: (metas) => useDataStore.getState().setBackupsFromDisk(metas),
+    }).then((fn) => {
+      cleanup = fn;
+    });
+    return () => {
+      if (cleanup) cleanup();
+    };
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -33,8 +77,11 @@ export function App() {
   }, [checkForUpdates]);
 
   return (
-    <BrowserRouter>
-      <AppRouter />
-    </BrowserRouter>
+    <ErrorBoundary>
+      <BrowserRouter>
+        <RouteSessionTracker />
+        <AppRouter />
+      </BrowserRouter>
+    </ErrorBoundary>
   );
 }

@@ -1,25 +1,41 @@
+import { useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Briefcase } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useDataStore } from '../../stores/useDataStore';
 
 export function WorkloadPage() {
   const navigate = useNavigate();
-  const { teachers, lessons } = useDataStore();
+  const { teachers, lessons } = useDataStore(
+    useShallow((s) => ({ teachers: s.teachers, lessons: s.lessons }))
+  );
 
-  // Calculate workloads
-  const workloads = teachers.map(teacher => {
-    const teacherLessons = lessons.filter(l => l.teacherIds.includes(teacher.id));
-    const totalHours = teacherLessons.reduce((sum, l) => sum + l.weeklyHours, 0);
-    const progress = teacher.maxHoursPerWeek > 0 ? (totalHours / teacher.maxHoursPerWeek) * 100 : 0;
-    const isOverloaded = totalHours > teacher.maxHoursPerWeek;
-
-    return {
-      ...teacher,
-      totalHours,
-      progress: Math.min(progress, 100),
-      isOverloaded
-    };
-  }).sort((a, b) => b.totalHours - a.totalHours);
+  // Calculate workloads once per teacher/lesson change
+  const workloads = useMemo(() => {
+    const countMap = new Map<string, number>();
+    const hoursMap = new Map<string, number>();
+    for (const l of lessons) {
+      for (const tid of l.teacherIds) {
+        countMap.set(tid, (countMap.get(tid) || 0) + 1);
+        hoursMap.set(tid, (hoursMap.get(tid) || 0) + l.weeklyHours);
+      }
+    }
+    return teachers
+      .map((teacher) => {
+        const totalHours = hoursMap.get(teacher.id) || 0;
+        const lessonCount = countMap.get(teacher.id) || 0;
+        const progress = teacher.maxHoursPerWeek > 0 ? (totalHours / teacher.maxHoursPerWeek) * 100 : 0;
+        const isOverloaded = totalHours > teacher.maxHoursPerWeek;
+        return {
+          ...teacher,
+          totalHours,
+          lessonCount,
+          progress: Math.min(progress, 100),
+          isOverloaded,
+        };
+      })
+      .sort((a, b) => b.totalHours - a.totalHours);
+  }, [teachers, lessons]);
 
   return (
     <div className="h-full flex flex-col p-6 animate-in fade-in zoom-in duration-500">
@@ -68,7 +84,7 @@ export function WorkloadPage() {
                     </td>
                     <td className="px-6 py-4">
                       <span className="inline-flex items-center px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-medium border border-slate-200 dark:border-slate-700">
-                        {lessons.filter(l => l.teacherIds.includes(w.id)).length} ta dars
+                        {w.lessonCount} ta dars
                       </span>
                     </td>
                     <td className="px-6 py-4 text-center">

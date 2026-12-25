@@ -1,5 +1,6 @@
 import { UserCog, Users, LayoutTemplate, Network, Wand2, CalendarOff, Lock, Unlock } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useDataStore } from '../../stores/useDataStore';
 import { Plus, Trash2, ShieldAlert } from 'lucide-react';
 import {
@@ -68,7 +69,23 @@ export function TeacherConstraintsPage() {
     addConstraint,
     toggleConstraint,
     deleteConstraint,
-  } = useDataStore();
+  } = useDataStore(
+    useShallow((s) => ({
+      teachers: s.teachers,
+      lessons: s.lessons,
+      constraints: s.constraints,
+      pairSlots: s.pairSlots,
+      closedDays: s.closedDays,
+      blockedTeacherDays: s.blockedTeacherDays,
+      blockedTeacherPairs: s.blockedTeacherPairs,
+      toggleClosedDay: s.toggleClosedDay,
+      toggleTeacherBlockedDay: s.toggleTeacherBlockedDay,
+      toggleTeacherBlockedPair: s.toggleTeacherBlockedPair,
+      addConstraint: s.addConstraint,
+      toggleConstraint: s.toggleConstraint,
+      deleteConstraint: s.deleteConstraint,
+    }))
+  );
   const [isAdding, setIsAdding] = useState(false);
   const [selectedTeacher, setSelectedTeacher] = useState('');
   const [constraintType, setConstraintType] = useState('max_hours_per_day');
@@ -354,7 +371,23 @@ export function GroupConstraintsPage() {
     groups, lessons, constraints, pairSlots, closedDays, blockedGroupDays, blockedGroupPairs,
     toggleClosedDay, toggleGroupBlockedDay, toggleGroupBlockedPair,
     addConstraint, toggleConstraint, deleteConstraint,
-  } = useDataStore();
+  } = useDataStore(
+    useShallow((s) => ({
+      groups: s.groups,
+      lessons: s.lessons,
+      constraints: s.constraints,
+      pairSlots: s.pairSlots,
+      closedDays: s.closedDays,
+      blockedGroupDays: s.blockedGroupDays,
+      blockedGroupPairs: s.blockedGroupPairs,
+      toggleClosedDay: s.toggleClosedDay,
+      toggleGroupBlockedDay: s.toggleGroupBlockedDay,
+      toggleGroupBlockedPair: s.toggleGroupBlockedPair,
+      addConstraint: s.addConstraint,
+      toggleConstraint: s.toggleConstraint,
+      deleteConstraint: s.deleteConstraint,
+    }))
+  );
   const pairCount = getNormalizedPairSlots(pairSlots).length;
   const [isAdding, setIsAdding] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState('');
@@ -584,7 +617,16 @@ export function GroupConstraintsPage() {
   );
 }
 export function RoomConstraintsPage() {
-  const { rooms, subjects, constraints, addConstraint, toggleConstraint, deleteConstraint } = useDataStore();
+  const { rooms, subjects, constraints, addConstraint, toggleConstraint, deleteConstraint } = useDataStore(
+    useShallow((s) => ({
+      rooms: s.rooms,
+      subjects: s.subjects,
+      constraints: s.constraints,
+      addConstraint: s.addConstraint,
+      toggleConstraint: s.toggleConstraint,
+      deleteConstraint: s.deleteConstraint,
+    }))
+  );
   const [isAdding, setIsAdding] = useState(false);
   const [selectedRoom, setSelectedRoom] = useState('');
   const [selectedSubject, setSelectedSubject] = useState('');
@@ -741,7 +783,23 @@ export function SubjectConstraintsPage() {
     addConstraint,
     toggleConstraint,
     deleteConstraint,
-  } = useDataStore();
+  } = useDataStore(
+    useShallow((s) => ({
+      subjects: s.subjects,
+      lessons: s.lessons,
+      constraints: s.constraints,
+      pairSlots: s.pairSlots,
+      closedDays: s.closedDays,
+      blockedSubjectDays: s.blockedSubjectDays,
+      blockedSubjectPairs: s.blockedSubjectPairs,
+      toggleClosedDay: s.toggleClosedDay,
+      toggleSubjectBlockedDay: s.toggleSubjectBlockedDay,
+      toggleSubjectBlockedPair: s.toggleSubjectBlockedPair,
+      addConstraint: s.addConstraint,
+      toggleConstraint: s.toggleConstraint,
+      deleteConstraint: s.deleteConstraint,
+    }))
+  );
   const [isAdding, setIsAdding] = useState(false);
   const [selectedSubject, setSelectedSubject] = useState('');
   const [constraintType, setConstraintType] = useState('consecutive_lessons');
@@ -1010,7 +1068,9 @@ export function SubjectConstraintsPage() {
   );
 }
 export function AutoConstraintsPage() {
-  const { autoRules, toggleAutoRule } = useDataStore();
+  const { autoRules, toggleAutoRule } = useDataStore(
+    useShallow((s) => ({ autoRules: s.autoRules, toggleAutoRule: s.toggleAutoRule }))
+  );
 
   return (
     <div className="h-full flex flex-col p-6 animate-in fade-in zoom-in duration-500">

@@ -31,6 +31,7 @@ export default defineConfig({
           'vendor-react': ['react', 'react-dom', 'react-router-dom', 'zustand'],
           'vendor-icons': ['lucide-react'],
           'vendor-export': ['html2canvas', 'jspdf'],
+          'vendor-image': ['html-to-image'],
           'vendor-xml': ['fast-xml-parser'],
         },
       },

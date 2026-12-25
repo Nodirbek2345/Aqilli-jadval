@@ -1,11 +1,20 @@
 import { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Pencil, Trash2, Plus } from 'lucide-react';
 import { useDataStore, Room } from '../../stores/useDataStore';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 
 export function RoomsPage() {
-  const { rooms, addRoom, updateRoom, deleteRoom, clearRooms } = useDataStore();
+  const { rooms, addRoom, updateRoom, deleteRoom, clearRooms } = useDataStore(
+    useShallow((s) => ({
+      rooms: s.rooms,
+      addRoom: s.addRoom,
+      updateRoom: s.updateRoom,
+      deleteRoom: s.deleteRoom,
+      clearRooms: s.clearRooms,
+    }))
+  );
   const [showModal, setShowModal] = useState(false);
   const [editItem, setEditItem] = useState<Room | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);

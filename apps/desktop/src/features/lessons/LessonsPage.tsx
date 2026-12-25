@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Trash2, Plus, Copy, Edit2, AlertTriangle, CheckCircle2, X, Users } from 'lucide-react';
 import { useDataStore, type Lesson } from '../../stores/useDataStore';
 import { Modal } from '../../components/Modal';
@@ -24,7 +25,23 @@ export function LessonsPage() {
     copyGroupLessons,
     deleteLesson,
     clearLessons,
-  } = useDataStore();
+  } = useDataStore(
+    useShallow((s) => ({
+      lessons: s.lessons,
+      teachers: s.teachers,
+      groups: s.groups,
+      subjects: s.subjects,
+      pairSlots: s.pairSlots,
+      closedDays: s.closedDays,
+      blockedTeacherDays: s.blockedTeacherDays,
+      blockedTeacherPairs: s.blockedTeacherPairs,
+      addLessonsBulk: s.addLessonsBulk,
+      updateLesson: s.updateLesson,
+      copyGroupLessons: s.copyGroupLessons,
+      deleteLesson: s.deleteLesson,
+      clearLessons: s.clearLessons,
+    }))
+  );
   const pairCount = getNormalizedPairSlots(pairSlots).length;
   const maxWeekSlots = getMaxWeekSlots(closedDays, pairCount);
 

@@ -104,7 +104,7 @@ export function UpdatePage() {
                 <a
                   href={RELEASES_URL}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-800 dark:text-red-200 underline underline-offset-2 hover:opacity-80 ml-7"
                 >
                   Yuklab olish sahifasini ochish <ExternalLink className="w-3.5 h-3.5" />
