@@ -13,7 +13,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import {
@@ -127,8 +127,13 @@ export function BackupPage() {
     restoreBackup,
     importBackupPayload,
     deleteBackup,
-    liveStats,
     institutionName,
+    teachersCount,
+    groupsCount,
+    subjectsCount,
+    lessonsCount,
+    timetableCount,
+    savedTimetablesCount,
   } = useDataStore(
     useShallow((s) => ({
       backups: s.backups,
@@ -137,21 +142,26 @@ export function BackupPage() {
       importBackupPayload: s.importBackupPayload,
       deleteBackup: s.deleteBackup,
       institutionName: s.institutionName,
-      liveStats: {
-        teachers: s.teachers.length,
-        groups: s.groups.length,
-        subjects: s.subjects.length,
-        lessons: s.lessons.length,
-        timetable: s.timetable.length,
-        savedTimetables: s.savedTimetables.length,
-        totalItems:
-          s.teachers.length +
-          s.groups.length +
-          s.subjects.length +
-          s.lessons.length +
-          s.timetable.length,
-      },
+      teachersCount: s.teachers.length,
+      groupsCount: s.groups.length,
+      subjectsCount: s.subjects.length,
+      lessonsCount: s.lessons.length,
+      timetableCount: s.timetable.length,
+      savedTimetablesCount: s.savedTimetables.length,
     }))
+  );
+
+  const liveStats = useMemo(
+    () => ({
+      teachers: teachersCount,
+      groups: groupsCount,
+      subjects: subjectsCount,
+      lessons: lessonsCount,
+      timetable: timetableCount,
+      savedTimetables: savedTimetablesCount,
+      totalItems: teachersCount + groupsCount + subjectsCount + lessonsCount + timetableCount,
+    }),
+    [teachersCount, groupsCount, subjectsCount, lessonsCount, timetableCount, savedTimetablesCount]
   );
 
   const fileInputRef = useRef<HTMLInputElement>(null);
