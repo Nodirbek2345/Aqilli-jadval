@@ -30,7 +30,6 @@ import {
   collectBlockedSubjectSlots,
   collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
-  countOpenSlotsForEntity,
   getMaxWeekSlots,
   getNormalizedPairSlots,
   getOpenDayIndices,
@@ -159,24 +158,16 @@ export function TimetableGeneratePage() {
     return teachers.filter((x) => x.name.toLowerCase().includes(q));
   }, [teachers, teacherSearch]);
 
-  // Per-group & per-teacher hours & readiness check
+  // Per-group readiness check (no weekly load blockers)
   const readiness = useMemo(() => {
-    const groupHours = new Map<string, number>();
     const groupCount = new Map<string, number>();
     for (const g of groups) {
-      groupHours.set(g.id, 0);
       groupCount.set(g.id, 0);
     }
-    const teacherHours = new Map<string, number>();
-    const teacherOpenSlots = new Map<string, number>();
     let totalRoomSlotsNeeded = 0;
 
     for (const l of lessons) {
-      groupHours.set(l.groupId, (groupHours.get(l.groupId) || 0) + l.weeklyHours);
       groupCount.set(l.groupId, (groupCount.get(l.groupId) || 0) + 1);
-      for (const tid of l.teacherIds) {
-        teacherHours.set(tid, (teacherHours.get(tid) || 0) + l.weeklyHours);
-      }
       totalRoomSlotsNeeded +=
         l.teachingMode === 'SplitTeaching' && l.teacherIds.length > 1
           ? l.weeklyHours * l.teacherIds.length
@@ -200,82 +191,8 @@ export function TimetableGeneratePage() {
     if (openDaysCount === 0) {
       blockers.push("Kamida 1 ta hafta kuni ochiq bo'lishi kerak.");
     }
-    const groupSubjectHours = new Map<string, number>();
-    for (const l of lessons) {
-      const k = `${l.groupId}|${l.subjectId}`;
-      groupSubjectHours.set(k, (groupSubjectHours.get(k) || 0) + l.weeklyHours);
-    }
-
-    const groupOpenSlots = new Map<string, number>();
-    for (const g of groups) {
-      const h = groupHours.get(g.id) || 0;
-      const openSlots = countOpenSlotsForEntity({
-        entityId: g.id,
-        blockedDays: blockedGroupDays,
-        blockedPairs: blockedGroupPairs,
-        closedDays,
-        pairCount,
-      });
-      groupOpenSlots.set(g.id, openSlots);
-      if (h > openSlots) {
-        blockers.push(`"${g.name}" guruhida ${h} para bor, lekin ochiq joy: ${openSlots} para!`);
-      }
-    }
-    for (const x of teachers) {
-      const h = teacherHours.get(x.id) || 0;
-      const openSlots = countOpenSlotsForEntity({
-        entityId: x.id,
-        blockedDays: blockedTeacherDays,
-        blockedPairs: blockedTeacherPairs,
-        closedDays,
-        pairCount,
-      });
-      teacherOpenSlots.set(x.id, openSlots);
-      if (h > openSlots) {
-        blockers.push(
-          `"${x.name}" o'qituvchisining jami yuklamasi ${h} para, lekin ochiq joy: ${openSlots} para! Ba'zi guruhlarni boshqa o'qituvchiga taqsimlang yoki yopiq kun/parani oching.`
-        );
-      }
-    }
-    for (const [k, h] of groupSubjectHours) {
-      const [gid, sid] = k.split('|');
-      const openSlots = countOpenSlotsForEntity({
-        entityId: sid,
-        blockedDays: blockedSubjectDays,
-        blockedPairs: blockedSubjectPairs,
-        closedDays,
-        pairCount,
-      });
-      if (h > openSlots) {
-        const sName = subjects.find((s) => s.id === sid)?.name || 'Fan';
-        const gName = groups.find((g) => g.id === gid)?.name || 'Guruh';
-        blockers.push(
-          `"${gName}" uchun "${sName}" fani ${h} para, lekin ochiq joy: ${openSlots} para!`
-        );
-      }
-    }
-    if (rooms.length > 0) {
-      const maxCap = Math.max(...rooms.map((r) => r.capacity));
-      for (const g of filledGroups) {
-        if (g.studentCount > maxCap) {
-          blockers.push(
-            `"${g.name}" (${g.studentCount} o'quvchi) uchun yetarli sig'imli xona yo'q (max xona: ${maxCap}).`
-          );
-        }
-      }
-      const totalRoomCap = rooms.length * maxWeekSlots;
-      if (totalRoomSlotsNeeded > totalRoomCap) {
-        blockers.push(
-          `Jami ${totalRoomSlotsNeeded} para kerak, lekin ${rooms.length} ta xonada max ${totalRoomCap} para mavjud.`
-        );
-      }
-    }
 
     return {
-      groupHours,
-      groupOpenSlots,
-      teacherHours,
-      teacherOpenSlots,
       filledGroups,
       emptyGroups,
       templateGroup,
@@ -285,19 +202,7 @@ export function TimetableGeneratePage() {
   }, [
     groups,
     lessons,
-    teachers,
-    rooms,
-    subjects,
-    closedDays,
-    pairCount,
     openDaysCount,
-    maxWeekSlots,
-    blockedTeacherDays,
-    blockedTeacherPairs,
-    blockedSubjectDays,
-    blockedSubjectPairs,
-    blockedGroupDays,
-    blockedGroupPairs,
   ]);
 
   const isReady =
@@ -583,7 +488,7 @@ export function TimetableGeneratePage() {
                     onChange={(e) => setPreferEarlyDays(e.target.checked)}
                     className="rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
                   />
-                  Dastlabki kunlarga joylash (Du→Ju)
+                  Avval har bir kunga 3 paradan (ortig&apos;i 4-paraga)
                 </label>
               </div>
 
@@ -621,7 +526,6 @@ export function TimetableGeneratePage() {
                         <thead>
                           <tr className="bg-slate-50 dark:bg-slate-800/60">
                             <th className="text-left px-3 py-2 font-bold border-b border-r min-w-[130px]">Guruh</th>
-                            <th className="text-center px-2 py-2 font-bold border-b border-r w-24">Yuklama / Ochiq</th>
                             {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
                               const globalClosed = closedDays.includes(dIdx);
                               return (
@@ -639,9 +543,6 @@ export function TimetableGeneratePage() {
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                           {groups.map((g) => {
-                            const load = readiness.groupHours.get(g.id) || 0;
-                            const open = readiness.groupOpenSlots.get(g.id) ?? maxWeekSlots;
-                            const overloaded = load > open;
                             const dayBlocks = new Set(blockedGroupDays[g.id] || []);
                             const pairBlocks = new Set(blockedGroupPairs[g.id] || []);
 
@@ -658,17 +559,6 @@ export function TimetableGeneratePage() {
                                       Sozlash
                                     </Link>
                                   </div>
-                                </td>
-                                <td
-                                  className={`px-2 py-2 text-center border-r font-bold tabular-nums ${
-                                    overloaded
-                                      ? 'text-red-600 bg-red-50/70 dark:bg-red-900/20'
-                                      : load === 0
-                                        ? 'text-amber-600'
-                                        : 'text-emerald-700 dark:text-emerald-400'
-                                  }`}
-                                >
-                                  {load}p / {open}p
                                 </td>
                                 {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
                                   const globalClosed = closedDays.includes(dIdx);
@@ -773,7 +663,6 @@ export function TimetableGeneratePage() {
                         <thead className="sticky top-0 z-10">
                           <tr className="bg-slate-50 dark:bg-slate-800">
                             <th className="text-left px-3 py-2 font-bold border-b border-r min-w-[160px]">O&apos;qituvchi</th>
-                            <th className="text-center px-2 py-2 font-bold border-b border-r w-24">Yuklama / Ochiq</th>
                             {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
                               const globalClosed = closedDays.includes(dIdx);
                               return (
@@ -791,9 +680,6 @@ export function TimetableGeneratePage() {
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                           {filteredTeachers.map((x) => {
-                            const load = readiness.teacherHours.get(x.id) || 0;
-                            const open = readiness.teacherOpenSlots.get(x.id) ?? maxWeekSlots;
-                            const overloaded = load > open;
                             const dayBlocks = new Set(blockedTeacherDays[x.id] || []);
                             const pairBlocks = new Set(blockedTeacherPairs[x.id] || []);
 
@@ -801,16 +687,6 @@ export function TimetableGeneratePage() {
                               <tr key={x.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
                                 <td className="px-3 py-2 border-r font-semibold text-slate-800 dark:text-slate-100">
                                   {x.name}
-                                </td>
-                                <td
-                                  className={`px-2 py-2 text-center border-r font-bold tabular-nums ${
-                                    overloaded
-                                      ? 'text-red-600 bg-red-50/70 dark:bg-red-900/20'
-                                      : 'text-emerald-700 dark:text-emerald-400'
-                                  }`}
-                                >
-                                  {load}p / {open}p
-                                  {overloaded && <div className="text-[9px] font-bold">Yetarli emas!</div>}
                                 </td>
                                 {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
                                   const globalClosed = closedDays.includes(dIdx);

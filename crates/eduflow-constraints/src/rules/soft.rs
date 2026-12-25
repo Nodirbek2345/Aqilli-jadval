@@ -693,6 +693,96 @@ impl ConstraintRule for EarlyWeekPreferenceRule {
     }
 }
 
+/// Soft rule enforcing "3 paras per open day FIRST":
+/// penalizes placing a 4th+ lesson on any day while any other open day for the same group has < target_per_day lessons,
+/// and penalizes using the 4th+ slot when the group's entire week fits within `active_days.len() * target_per_day`.
+pub struct BalancedThreePairDaysRule {
+    pub lessons: HashMap<Uuid, Lesson>,
+    pub time_slots: HashMap<Uuid, TimeSlot>,
+    pub active_days: Vec<eduflow_domain::value_objects::day_of_week::DayOfWeek>,
+    pub target_per_day: usize,
+    pub weight: f64,
+}
+
+impl ConstraintRule for BalancedThreePairDaysRule {
+    fn evaluate(&self, entry: &TimetableEntry, timetable: &[TimetableEntry], _args: &serde_json::Value) -> EvaluationResult {
+        if self.active_days.is_empty() || self.target_per_day == 0 {
+            return EvaluationResult::Valid;
+        }
+        let Some(entry_lesson) = self.lessons.get(&entry.lesson_id) else {
+            return EvaluationResult::Valid;
+        };
+        let group_id = entry_lesson.group_id;
+        let mut day_counts = [0usize; 7];
+        let mut total_group_entries = 0usize;
+        for existing in timetable {
+            if let Some(l) = self.lessons.get(&existing.lesson_id) {
+                if l.group_id == group_id {
+                    let di = existing.day_of_week.to_i32();
+                    if (0..7).contains(&di) {
+                        day_counts[di as usize] += 1;
+                        total_group_entries += 1;
+                    }
+                }
+            }
+        }
+        let entry_day_idx = entry.day_of_week.to_i32();
+        if !(0..7).contains(&entry_day_idx) {
+            return EvaluationResult::Valid;
+        }
+        let cur_day_cnt = day_counts[entry_day_idx as usize];
+        let any_under_target = self.active_days.len() > 1
+            && self.active_days.iter().any(|d| {
+                let di = d.to_i32();
+                (0..7).contains(&di) && day_counts[di as usize] < self.target_per_day
+            });
+        let fits_in_target = total_group_entries <= self.active_days.len() * self.target_per_day;
+        let slot_num = self.time_slots.get(&entry.slot_id).map(|s| s.slot_number).unwrap_or(0);
+
+        let mut penalty = 0.0;
+        let mut reason = String::new();
+        if cur_day_cnt > self.target_per_day && any_under_target {
+            penalty += ((cur_day_cnt - self.target_per_day) as f64) * self.weight;
+            reason = format!(
+                "Group has {} lessons on this day while another open day has fewer than {}.",
+                cur_day_cnt, self.target_per_day
+            );
+        }
+        if fits_in_target && slot_num >= self.target_per_day as i32 {
+            penalty += self.weight * 0.8;
+            if reason.is_empty() {
+                reason = format!(
+                    "Lesson uses slot {} while weekly load fits in the first {} pairs per day.",
+                    slot_num + 1, self.target_per_day
+                );
+            }
+        }
+        if penalty > 0.0 {
+            return EvaluationResult::SoftViolation(ConflictContext {
+                rule_id: "balanced_three_pairs".into(),
+                description: reason,
+                lesson_ids: vec![entry.lesson_id],
+                teacher_ids: vec![],
+                group_id: Some(group_id),
+                room_id: None,
+                day: Some(entry.day_of_week),
+                time_interval: None,
+                candidate_slot_id: Some(entry.slot_id),
+                conflicting_lesson_ids: vec![],
+                conflicting_teacher_ids: vec![],
+                conflicting_group_id: None,
+                conflicting_room_id: None,
+                severity: Severity::Info,
+                penalty: Some(penalty),
+                rejection_reason: None,
+                affected_resource: Some(ResourceType::Group),
+                suggested_action: Some("Fill every open day to 3 lessons (slots 1-3) before using the 4th.".into()),
+            });
+        }
+        EvaluationResult::Valid
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

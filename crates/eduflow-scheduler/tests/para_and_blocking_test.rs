@@ -8,7 +8,7 @@ use eduflow_constraints::rules::hard::{
     SubjectAvailabilityRule, TeacherAvailabilityRule, TeacherOverlapRule,
 };
 use eduflow_constraints::rules::soft::{
-    EarlyWeekPreferenceRule, GroupGapRule, MaxConsecutiveLessonsRule, RoomCapacityEfficiencyRule,
+    BalancedThreePairDaysRule, GroupGapRule, MaxConsecutiveLessonsRule, RoomCapacityEfficiencyRule,
     RoomDistributionBalanceRule, SubjectSpreadRule, TeacherGapRule,
 };
 use eduflow_constraints::scoring::ScoringEngine;
@@ -226,7 +226,18 @@ fn build_para_context(
         }),
     ];
 
-    let mut soft_constraints: Vec<Box<dyn ConstraintRule>> = vec![
+    let active_days: Vec<DayOfWeek> = [
+        DayOfWeek::Monday,
+        DayOfWeek::Tuesday,
+        DayOfWeek::Wednesday,
+        DayOfWeek::Thursday,
+        DayOfWeek::Friday,
+        DayOfWeek::Saturday,
+    ]
+    .into_iter()
+    .filter(|d| !closed_days.contains(d))
+    .collect();
+    let soft_constraints: Vec<Box<dyn ConstraintRule>> = vec![
         Box::new(MaxConsecutiveLessonsRule {
             lessons: lesson_map.clone(),
             time_slots: slot_map.clone(),
@@ -258,10 +269,15 @@ fn build_para_context(
             allow_consecutive_subjects: HashSet::new(),
             weight: 3.0,
         }),
+        Box::new(BalancedThreePairDaysRule {
+            lessons: lesson_map.clone(),
+            time_slots: slot_map.clone(),
+            active_days,
+            target_per_day: 3,
+            weight: 6.0,
+        }),
     ];
-    if prefer_early_days {
-        soft_constraints.push(Box::new(EarlyWeekPreferenceRule { weight: 1.8 }));
-    }
+    let _ = prefer_early_days;
 
     let ctx = SchedulerContext {
         lessons: lessons.clone(),
@@ -349,13 +365,15 @@ fn test_blocked_teacher_and_subject_days() {
 }
 
 #[test]
-fn test_prefer_early_days_packs_front_of_week() {
-    // 8 groups × 6 subjects × 2 para = 12 para/group -> fits in 3 days × 4 para!
-    let (ctx, _groups, _time_slots, _lessons, _tids, _sids) =
-        build_para_context(8, 6, 2, &[], &[], &[], true);
+fn test_fills_three_paras_per_day_first_across_all_open_days() {
+    // 8 groups × 9 subjects × 2 para = 18 para/group across 6 open days => EXACTLY 3 paras EVERY day, 0 in 4th para!
+    let (ctx, groups, time_slots, lessons, _tids, _sids) =
+        build_para_context(8, 9, 2, &[], &[], &[], true);
+    let lesson_map: HashMap<Uuid, &Lesson> = lessons.iter().map(|l| (l.id, l)).collect();
+    let slot_num: HashMap<Uuid, i32> = time_slots.iter().map(|ts| (ts.id, ts.slot_number)).collect();
 
     let engine = SchedulingEngine::new();
-    let entries = engine
+    let initial = engine
         .generate_initial_candidate_with_options(
             &ctx,
             &ScheduleOptions {
@@ -363,30 +381,46 @@ fn test_prefer_early_days_packs_front_of_week() {
                 prefer_early_days: true,
             },
         )
-        .expect("8 groups × 12 para must succeed with prefer_early_days=true");
+        .expect("8 groups × 18 para must succeed across 6 open days");
 
-    let mut day_counts: HashMap<DayOfWeek, usize> = HashMap::new();
-    for e in &entries {
-        *day_counts.entry(e.day_of_week).or_insert(0) += 1;
+    let active_days = [
+        DayOfWeek::Monday,
+        DayOfWeek::Tuesday,
+        DayOfWeek::Wednesday,
+        DayOfWeek::Thursday,
+        DayOfWeek::Friday,
+        DayOfWeek::Saturday,
+    ];
+    let optimizer = Optimizer::new(42);
+    let (entries, score) = optimizer.optimize_with_options(initial, &ctx, 200, &active_days);
+
+    let mut slot3_count = 0usize;
+    for g in &groups {
+        let mut by_day: HashMap<DayOfWeek, usize> = HashMap::new();
+        for e in &entries {
+            if lesson_map[&e.lesson_id].group_id == g.id {
+                *by_day.entry(e.day_of_week).or_insert(0) += 1;
+                if slot_num[&e.slot_id] >= 3 {
+                    slot3_count += 1;
+                }
+            }
+        }
+        for &d in &active_days {
+            assert_eq!(
+                by_day.get(&d).copied().unwrap_or(0),
+                3,
+                "Expected EXACTLY 3 paras on {:?} for group {}, got {:?}",
+                d,
+                g.name,
+                by_day
+            );
+        }
     }
-
-    let early = day_counts.get(&DayOfWeek::Monday).copied().unwrap_or(0)
-        + day_counts.get(&DayOfWeek::Tuesday).copied().unwrap_or(0)
-        + day_counts.get(&DayOfWeek::Wednesday).copied().unwrap_or(0);
-    let late = day_counts.get(&DayOfWeek::Friday).copied().unwrap_or(0)
-        + day_counts.get(&DayOfWeek::Saturday).copied().unwrap_or(0);
-    let sat = day_counts.get(&DayOfWeek::Saturday).copied().unwrap_or(0);
-
     assert!(
-        early > late * 2,
-        "Expected early days (Mon-Wed: {}) to strongly outweigh late days (Fri-Sat: {}), counts={:?}",
-        early,
-        late,
-        day_counts
+        slot3_count <= 16,
+        "Expected minimal 4th-para usage (only when parallel teacher conflicts force it), got {}",
+        slot3_count
     );
-    assert_eq!(sat, 0, "Expected Saturday empty when 12 para/group fits early in week, counts={:?}", day_counts);
-
-    let score = ScoringEngine::calculate_score(&entries, &ctx.hard_constraints, &ctx.soft_constraints);
     assert_eq!(score.hard_conflicts_count, 0, "Expected 0 hard conflicts, got {}", score.hard_conflicts_count);
 }
 

@@ -195,10 +195,10 @@ export function SettingsPage() {
             <div>
               <div className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
                 <CalendarCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                Haftaning dastlabki kunlariga joylashtirish
+                Avval barcha ochiq kunlarga 3 paradan joylashtirish
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Yoqilgan bo&apos;lsa, darslar avval Dushanba, Seshanba, Chorshanba... kunlariga (kuniga {activePairSlots.length} paragacha) joylanadi va haftaning oxirgi kunlari imkon qadar bo&apos;sh qoladi. Bir fan bir kunda takrorlanmasligi saqlanadi.
+                Dastur avval barcha ochiq kunlarga birinchi navbatda 3 paradan dars qo&apos;yadi (masalan, 18 para / 6 kun = har kuni 3 paradan). 4-para faqat barcha kunlar 3 paraga to&apos;lgandan keyin ishlatiladi.
               </p>
             </div>
           </label>

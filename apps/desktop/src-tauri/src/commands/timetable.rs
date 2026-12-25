@@ -91,7 +91,7 @@ use eduflow_constraints::rules::hard::{
     SubjectAvailabilityRule,
 };
 use eduflow_constraints::rules::soft::{
-    EarlyWeekPreferenceRule,
+    BalancedThreePairDaysRule,
     MaxConsecutiveLessonsRule,
     TeacherGapRule,
     GroupGapRule,
@@ -999,17 +999,21 @@ pub async fn generate_timetable(
             .filter_map(|sid| id_map.get(sid).copied())
             .collect();
 
-        let mut soft_constraints: Vec<Box<dyn ConstraintRule>> = vec![
+        let soft_constraints: Vec<Box<dyn ConstraintRule>> = vec![
             Box::new(MaxConsecutiveLessonsRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), max_consecutive: 4, weight: 1.5 }),
             Box::new(TeacherGapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), weight: 2.0 }),
             Box::new(GroupGapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), weight: 2.5 }),
             Box::new(RoomCapacityEfficiencyRule { lessons: lesson_map.clone(), rooms: room_map.clone(), groups: group_map.clone(), weight: 0.5 }),
             Box::new(RoomDistributionBalanceRule { rooms: room_map.clone(), weight: 0.5 }),
             Box::new(SubjectSpreadRule { lessons: lesson_map.clone(), allow_consecutive_subjects, weight: 3.0 }),
+            Box::new(BalancedThreePairDaysRule {
+                lessons: lesson_map.clone(),
+                time_slots: slot_map.clone(),
+                active_days: active_days.clone(),
+                target_per_day: 3,
+                weight: 6.0,
+            }),
         ];
-        if prefer_early_days {
-            soft_constraints.push(Box::new(EarlyWeekPreferenceRule { weight: 1.8 }));
-        }
 
         let ctx = SchedulerContext {
             lessons,

@@ -656,8 +656,22 @@ export function findBestPlacement(
   let best: PlacementSuggestion | null = null;
   let bestScore = Infinity;
 
+  // Track current group daily lesson counts (excluding this entry) so all open days reach 3 paras first.
+  const groupDayCounts = new Array<number>(SCHEDULE_DAYS.length).fill(0);
+  for (const te of timetable) {
+    if (te.id === entry.id) continue;
+    const tl = lessonMap.get(te.lessonId);
+    if (tl && tl.groupId === lesson.groupId && te.day >= 0 && te.day < SCHEDULE_DAYS.length) {
+      groupDayCounts[te.day]++;
+    }
+  }
+  const anyOpenDayUnder3 = SCHEDULE_DAYS.some((_, d) => !closedDaySet.has(d) && groupDayCounts[d] < 3);
+
   for (let day = 0; day < SCHEDULE_DAYS.length; day++) {
     if (closedDaySet.has(day)) continue;
+    const dayCnt = groupDayCounts[day];
+    const threeParaPenalty =
+      (dayCnt >= 3 && anyOpenDayUnder3 ? 15 : 0) + dayCnt * 1.2 + (preferEarlyDays ? day * 0.08 : 0);
     for (let slot = 0; slot < pairCount; slot++) {
       if (day === entry.day && slot === entry.slot) {
         // Only consider staying if a different valid room solves a room/capacity conflict
@@ -682,7 +696,7 @@ export function findBestPlacement(
             )
           ) {
             const soft = softPenaltyAt(lesson, day, slot, entry.id, timetable, lessonMap, allowedConsecutive);
-            const score = soft.penalty + (preferEarlyDays ? day * 0.4 : 0);
+            const score = soft.penalty + threeParaPenalty + (slot >= 3 && anyOpenDayUnder3 ? 4 : 0);
             if (score < bestScore) {
               bestScore = score;
               best = { day, slot, roomId, softPenalty: soft.penalty, sameDayDuplicate: soft.sameDayDuplicate };
@@ -721,8 +735,8 @@ export function findBestPlacement(
       if (!pickedRoom) continue;
 
       const soft = softPenaltyAt(lesson, day, slot, entry.id, timetable, lessonMap, allowedConsecutive);
-      // Small tie-break for earlier days & slots so schedules stay compact and front-loaded
-      const score = soft.penalty + (preferEarlyDays ? day * 0.4 : 0) + slot * 0.05;
+      // Prioritize filling all open days to 3 paras first (slots 0..2), then balanced overflow to 4th para.
+      const score = soft.penalty + threeParaPenalty + (slot >= 3 && anyOpenDayUnder3 ? 4 : 0) + slot * 0.05;
       if (score < bestScore) {
         bestScore = score;
         best = {

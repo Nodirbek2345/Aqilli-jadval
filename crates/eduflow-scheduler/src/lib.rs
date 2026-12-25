@@ -327,17 +327,25 @@ impl SchedulingEngine {
                         cost -= 500.0;
                     } else {
                         // Strongly spread repeated hours of the same subject across different days.
-                        cost += (same_subj_cnt as f64) * 1000.0;
-                        if prefer_early_days {
-                            // Strongly pack lessons onto earlier open weekdays (Dushanba -> Shanba),
-                            // filling up to pairs_per_day before spilling into later days.
-                            cost += (d_idx as f64) * 65.0;
-                            // Mild within-day balance tie-break
-                            cost += (g_cnt as f64) * 2.0;
-                        } else {
-                            // Balance daily hours per group evenly across open days.
-                            cost += (g_cnt as f64) * 28.0;
+                        cost += (same_subj_cnt as f64) * 1200.0;
+
+                        // Core policy: fill ALL open days with up to 3 paras FIRST (e.g. 18p -> 3-3-3-3-3-3).
+                        // Only spill into a 4th+ para once every open day already has 3 paras!
+                        let any_day_under_3 = active_days.iter().any(|&ad| g_counts[ad] < 3);
+                        if g_cnt >= 3 && any_day_under_3 {
+                            cost += 450.0;
                         }
+                        // Balance daily hours evenly so days reach 1 -> 2 -> 3 paras together.
+                        cost += (g_cnt as f64) * 35.0;
+                        // Prefer slots 1..3 (0..2) over 4th+ para while filling the 3-para base across days.
+                        if slot.slot_number >= 3 && any_day_under_3 {
+                            cost += 220.0;
+                        }
+                        // Mild tie-breaker favoring earlier days only when daily loads are equal.
+                        if prefer_early_days {
+                            cost += (d_idx as f64) * 3.0;
+                        }
+
                         // Penalize internal group gaps (fortochka) strongly so days stay compact.
                         let new_g_gaps = mask_gaps(g_mask | s_bit);
                         if new_g_gaps > cur_g_gaps {
@@ -507,11 +515,120 @@ impl SchedulingEngine {
             }
         }
 
-        // Post-construction compaction: eliminate internal group gaps (e.g. [0, 2, 3] -> [0, 1, 2])
-        // strictly preserving all hard constraints, closed days, and avoiding new same-day duplicate subjects.
+        // Post-construction passes:
+        // 1) Rebalance any 4th+ lesson from overloaded days onto open days with < 3 lessons.
+        // 2) Eliminate internal group gaps (e.g. [0, 1, 3] -> [0, 1, 2]) strictly preserving hard constraints.
+        Self::rebalance_to_three_pairs(ctx, &mut timetable, sorted_slots, active_days);
         Self::compact_group_gaps(ctx, &mut timetable, sorted_slots, active_days, prefer_early_days);
 
         Ok(timetable)
+    }
+
+    fn rebalance_to_three_pairs(
+        ctx: &SchedulerContext,
+        timetable: &mut [TimetableEntry],
+        sorted_slots: &[&TimeSlot],
+        active_days: &[usize],
+    ) {
+        if timetable.is_empty() || sorted_slots.is_empty() || active_days.len() <= 1 || ctx.rooms.is_empty() {
+            return;
+        }
+        let lesson_map: HashMap<Uuid, &Lesson> = ctx.lessons.iter().map(|l| (l.id, l)).collect();
+        let slot_num_by_id: HashMap<Uuid, i32> = sorted_slots.iter().map(|s| (s.id, s.slot_number)).collect();
+
+        for _pass in 0..4 {
+            let mut moved_any = false;
+            let mut g_day_counts: HashMap<Uuid, [usize; 6]> = HashMap::new();
+            let mut g_subj_day: HashMap<(Uuid, Uuid, usize), usize> = HashMap::new();
+            for e in timetable.iter() {
+                if let Some(l) = lesson_map.get(&e.lesson_id) {
+                    let d = day_to_idx(e.day_of_week);
+                    g_day_counts.entry(l.group_id).or_insert([0; 6])[d] += 1;
+                    *g_subj_day.entry((l.group_id, l.subject_id, d)).or_insert(0) += 1;
+                }
+            }
+
+            let len = timetable.len();
+            for idx in 0..len {
+                let Some(lesson) = lesson_map.get(&timetable[idx].lesson_id).copied() else {
+                    continue;
+                };
+                if matches!(lesson.teaching_mode, TeachingMode::SplitTeaching) {
+                    continue;
+                }
+                let cur_day = day_to_idx(timetable[idx].day_of_week);
+                let counts = g_day_counts.get(&lesson.group_id).copied().unwrap_or([0; 6]);
+                if counts[cur_day] <= 3 {
+                    continue;
+                }
+                let under_days: Vec<usize> = active_days
+                    .iter()
+                    .copied()
+                    .filter(|&d| d != cur_day && counts[d] < 3)
+                    .collect();
+                if under_days.is_empty() {
+                    continue;
+                }
+
+                let saved = (timetable[idx].day_of_week, timetable[idx].slot_id, timetable[idx].room_id);
+                let mut placed = false;
+
+                // Try moving to an under-3 day (avoiding duplicate subject first, then allowing if needed).
+                'outer: for allow_dup in [false, true] {
+                    for &td in &under_days {
+                        if !allow_dup
+                            && g_subj_day.get(&(lesson.group_id, lesson.subject_id, td)).copied().unwrap_or(0) > 0
+                        {
+                            continue;
+                        }
+                        for slot in sorted_slots {
+                            let sn = slot_num_by_id.get(&slot.id).copied().unwrap_or(0);
+                            if sn >= 3 {
+                                continue;
+                            }
+                            let mut room_ids: Vec<Uuid> = Vec::with_capacity(ctx.rooms.len());
+                            room_ids.push(saved.2);
+                            for r in &ctx.rooms {
+                                if r.id != saved.2 {
+                                    room_ids.push(r.id);
+                                }
+                            }
+                            for rid in room_ids {
+                                timetable[idx].day_of_week = SCHEDULE_DAYS[td];
+                                timetable[idx].slot_id = slot.id;
+                                timetable[idx].room_id = rid;
+                                let probe = timetable[idx].clone();
+                                let valid = ctx.hard_constraints.iter().all(|rule| {
+                                    !matches!(
+                                        rule.evaluate(&probe, timetable, &serde_json::Value::Null),
+                                        EvaluationResult::HardViolation(_)
+                                    )
+                                });
+                                if valid {
+                                    g_day_counts.entry(lesson.group_id).or_insert([0; 6])[cur_day] -= 1;
+                                    g_day_counts.entry(lesson.group_id).or_insert([0; 6])[td] += 1;
+                                    *g_subj_day.entry((lesson.group_id, lesson.subject_id, cur_day)).or_insert(1) -= 1;
+                                    *g_subj_day.entry((lesson.group_id, lesson.subject_id, td)).or_insert(0) += 1;
+                                    placed = true;
+                                    moved_any = true;
+                                    break 'outer;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !placed {
+                    timetable[idx].day_of_week = saved.0;
+                    timetable[idx].slot_id = saved.1;
+                    timetable[idx].room_id = saved.2;
+                }
+            }
+
+            if !moved_any {
+                break;
+            }
+        }
     }
 
     fn compact_group_gaps(
@@ -596,10 +713,12 @@ impl SchedulingEngine {
                     if target_day != cur_day && target_dups > 0 {
                         continue;
                     }
-                    // On other days, only accept moving into a slot that does not grow the target day's gaps
-                    // and stays within a balanced length (<= cur_count).
+                    // On other days, preserve balanced 3-para-first daily counts.
                     let old_target_gaps = mask_gaps(target_mask_base);
                     if target_day != cur_day && target_mask_base.count_ones() >= cur_mask.count_ones() {
+                        continue;
+                    }
+                    if target_day != cur_day && target_mask_base.count_ones() >= 3 && cur_mask.count_ones() <= 3 {
                         continue;
                     }
 
