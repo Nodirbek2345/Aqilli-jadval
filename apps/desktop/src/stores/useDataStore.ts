@@ -160,6 +160,8 @@ interface DataState {
   blockedTeacherPairs: Record<string, string[]>;
   blockedSubjectDays: Record<string, number[]>;
   blockedSubjectPairs: Record<string, string[]>;
+  blockedGroupDays: Record<string, number[]>;
+  blockedGroupPairs: Record<string, string[]>;
 
   // Teachers
   addTeacher: (t: Omit<Teacher, 'id' | 'createdAt'>) => void;
@@ -243,6 +245,8 @@ interface DataState {
   toggleTeacherBlockedPair: (teacherId: string, day: number, slot: number) => void;
   toggleSubjectBlockedDay: (subjectId: string, day: number) => void;
   toggleSubjectBlockedPair: (subjectId: string, day: number, slot: number) => void;
+  toggleGroupBlockedDay: (groupId: string, day: number) => void;
+  toggleGroupBlockedPair: (groupId: string, day: number, slot: number) => void;
 
   // Import & Clear
   importData: (data: { teachers?: Omit<Teacher, 'id' | 'createdAt'>[] | any[]; groups?: Omit<Group, 'id' | 'createdAt'>[] | any[]; subjects?: Omit<Subject, 'id' | 'createdAt'>[] | any[]; rooms?: Omit<Room, 'id' | 'createdAt'>[] | any[]; lessons?: Omit<Lesson, 'id' | 'createdAt'>[] | any[] }) => void;
@@ -291,6 +295,8 @@ export const useDataStore = create<DataState>()(
       blockedTeacherPairs: {},
       blockedSubjectDays: {},
       blockedSubjectPairs: {},
+      blockedGroupDays: {},
+      blockedGroupPairs: {},
 
       // Teachers
       addTeacher: (t) => set((s) => ({
@@ -328,11 +334,17 @@ export const useDataStore = create<DataState>()(
           groups: s.groups.map((g) => (idSet.has(g.id) ? { ...g, ...data } : g)),
         };
       }),
-      deleteGroup: (id) => set((s) => ({
-        groups: s.groups.filter((g) => g.id !== id),
-        lessons: s.lessons.filter((l) => l.groupId !== id),
-      })),
-      clearGroups: () => set({ groups: [], lessons: [] }),
+      deleteGroup: (id) => set((s) => {
+        const { [id]: _d, ...restGDays } = s.blockedGroupDays;
+        const { [id]: _p, ...restGPairs } = s.blockedGroupPairs;
+        return {
+          groups: s.groups.filter((g) => g.id !== id),
+          lessons: s.lessons.filter((l) => l.groupId !== id),
+          blockedGroupDays: restGDays,
+          blockedGroupPairs: restGPairs,
+        };
+      }),
+      clearGroups: () => set({ groups: [], lessons: [], blockedGroupDays: {}, blockedGroupPairs: {} }),
 
       // Subjects
       addSubject: (sub) => set((s) => ({
@@ -521,6 +533,8 @@ export const useDataStore = create<DataState>()(
           blockedTeacherPairs: state.blockedTeacherPairs,
           blockedSubjectDays: state.blockedSubjectDays,
           blockedSubjectPairs: state.blockedSubjectPairs,
+          blockedGroupDays: state.blockedGroupDays,
+          blockedGroupPairs: state.blockedGroupPairs,
         };
         const json = JSON.stringify(backupData);
         const sizeKb = (new Blob([json]).size / 1024).toFixed(1);
@@ -562,6 +576,8 @@ export const useDataStore = create<DataState>()(
             blockedTeacherPairs: data.blockedTeacherPairs || {},
             blockedSubjectDays: data.blockedSubjectDays || {},
             blockedSubjectPairs: data.blockedSubjectPairs || {},
+            blockedGroupDays: data.blockedGroupDays || {},
+            blockedGroupPairs: data.blockedGroupPairs || {},
           });
         }
       },
@@ -611,6 +627,18 @@ export const useDataStore = create<DataState>()(
         return { blockedSubjectPairs: { ...s.blockedSubjectPairs, [subjectId]: next } };
       }),
 
+      toggleGroupBlockedDay: (groupId, day) => set((s) => {
+        const cur = s.blockedGroupDays[groupId] || [];
+        const next = cur.includes(day) ? cur.filter((d) => d !== day) : [...cur, day].sort((a, b) => a - b);
+        return { blockedGroupDays: { ...s.blockedGroupDays, [groupId]: next } };
+      }),
+      toggleGroupBlockedPair: (groupId, day, slot) => set((s) => {
+        const key = `${day}-${slot}`;
+        const cur = s.blockedGroupPairs[groupId] || [];
+        const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
+        return { blockedGroupPairs: { ...s.blockedGroupPairs, [groupId]: next } };
+      }),
+
       // Import
       importData: (data) => set((s) => ({
         teachers: [
@@ -655,6 +683,8 @@ export const useDataStore = create<DataState>()(
         blockedTeacherPairs: {},
         blockedSubjectDays: {},
         blockedSubjectPairs: {},
+        blockedGroupDays: {},
+        blockedGroupPairs: {},
       }),
 
     }),

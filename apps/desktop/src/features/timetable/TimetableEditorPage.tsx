@@ -27,6 +27,7 @@ import {
 } from '../../lib/conflictResolver';
 import {
   collectBlockedSubjectSlots,
+  collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
   getNormalizedPairSlots,
   getSlotLabels,
@@ -286,6 +287,8 @@ export function TimetableEditorPage() {
     blockedTeacherPairs,
     blockedSubjectDays,
     blockedSubjectPairs,
+    blockedGroupDays,
+    blockedGroupPairs,
     setTimetable,
     addTimetableEntry,
     updateTimetableEntry,
@@ -307,6 +310,8 @@ export function TimetableEditorPage() {
       blockedTeacherPairs: s.blockedTeacherPairs,
       blockedSubjectDays: s.blockedSubjectDays,
       blockedSubjectPairs: s.blockedSubjectPairs,
+      blockedGroupDays: s.blockedGroupDays,
+      blockedGroupPairs: s.blockedGroupPairs,
       setTimetable: s.setTimetable,
       addTimetableEntry: s.addTimetableEntry,
       updateTimetableEntry: s.updateTimetableEntry,
@@ -333,11 +338,20 @@ export function TimetableEditorPage() {
         blockedSubjectPairs,
         pairCount,
       }),
+      blockedGroupSlots: collectBlockedGroupSlots({
+        blockedGroupDays,
+        blockedGroupPairs,
+        pairCount,
+      }),
     };
-  }, [pairSlots, closedDays, preferEarlyDays, blockedTeacherDays, blockedTeacherPairs, blockedSubjectDays, blockedSubjectPairs, constraints]);
+  }, [pairSlots, closedDays, preferEarlyDays, blockedTeacherDays, blockedTeacherPairs, blockedSubjectDays, blockedSubjectPairs, blockedGroupDays, blockedGroupPairs, constraints]);
   const blockedTeacherSet = useMemo(
     () => new Set(scheduleOpts.blockedTeacherSlots.map((b) => `${b.id}|${b.day}|${b.slot}`)),
     [scheduleOpts.blockedTeacherSlots]
+  );
+  const groupClosedSet = useMemo(
+    () => new Set(scheduleOpts.blockedGroupSlots.map((b) => `${b.id}|${b.day}|${b.slot}`)),
+    [scheduleOpts.blockedGroupSlots]
   );
   const blockedSubjectSet = useMemo(
     () => new Set(scheduleOpts.blockedSubjectSlots.map((b) => `${b.id}|${b.day}|${b.slot}`)),
@@ -469,6 +483,9 @@ export function TimetableEditorPage() {
       if (blockedSubjectSet.has(`${lesson.subjectId}|${day}|${slot}`)) {
         w.push(`"${subjectMap.get(lesson.subjectId)?.name || 'Fan'}" fani ${SCHEDULE_DAYS[day]}, ${slot + 1}-parada yopilgan`);
       }
+      if (groupClosedSet.has(`${lesson.groupId}|${day}|${slot}`)) {
+        w.push(`Bu guruh uchun ${SCHEDULE_DAYS[day]}, ${slot + 1}-para yopilgan`);
+      }
       for (const tid of lesson.teacherIds || []) {
         if (blockedTeacherSet.has(`${tid}|${day}|${slot}`)) {
           w.push(`${teacherMap.get(tid)?.name || "O'qituvchi"} ${SCHEDULE_DAYS[day]}, ${slot + 1}-parada yopilgan`);
@@ -510,7 +527,7 @@ export function TimetableEditorPage() {
       }
       return w;
     },
-    [lessonMap, subjectMap, teacherMap, roomMap, groups, slotEntriesMap, closedDaySet, blockedSubjectSet, blockedTeacherSet]
+    [lessonMap, subjectMap, teacherMap, roomMap, groups, slotEntriesMap, closedDaySet, groupClosedSet, blockedSubjectSet, blockedTeacherSet]
   );
 
   // Drag & Drop
@@ -894,12 +911,12 @@ export function TimetableEditorPage() {
                                 setEditorView('single');
                                 setEditModal({ day: di, slot: si, entryId: cellEntries[0]?.id });
                               }}
-                              title={`${g.name} — ${SCHEDULE_DAYS[di]}, ${si + 1}-para${closedDaySet.has(di) ? ' (Yopiq)' : ' (tahrirlash)'}`}
+                              title={`${g.name} — ${SCHEDULE_DAYS[di]}, ${si + 1}-para${closedDaySet.has(di) || groupClosedSet.has(`${g.id}|${di}|${si}`) ? ' (Yopiq)' : ' (tahrirlash)'}`}
                               className={`border p-0.5 h-11 text-center cursor-pointer transition-colors ${
                                 hasConflict
                                   ? 'bg-red-50 dark:bg-red-900/30 ring-2 ring-inset ring-red-500'
-                                  : closedDaySet.has(di)
-                                    ? 'bg-slate-100/90 dark:bg-slate-800/70'
+                                  : closedDaySet.has(di) || groupClosedSet.has(`${g.id}|${di}|${si}`)
+                                    ? 'bg-slate-200 dark:bg-slate-800/70'
                                     : 'hover:bg-brand-50/50 dark:hover:bg-slate-800'
                               }`}
                             >
@@ -985,7 +1002,7 @@ export function TimetableEditorPage() {
                       const isDragSrc = dragEntryId && entry?.id === dragEntryId;
 
                       if (!entry) {
-                        const isDayClosed = closedDaySet.has(di);
+                        const isDayClosed = closedDaySet.has(di) || groupClosedSet.has(`${selectedGroupId}|${di}|${si}`);
                         return (
                           <td
                             key={key}

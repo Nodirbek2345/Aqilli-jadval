@@ -250,6 +250,19 @@ export function collectBlockedSubjectSlots(params: {
   return result;
 }
 
+export function collectBlockedGroupSlots(params: {
+  blockedGroupDays?: Record<string, number[]>;
+  blockedGroupPairs?: Record<string, string[]>;
+  pairCount?: number;
+}): BlockedEntitySlot[] {
+  // Kun/para yopish mantiqi fanlarniki bilan bir xil
+  return collectBlockedSubjectSlots({
+    blockedSubjectDays: params.blockedGroupDays,
+    blockedSubjectPairs: params.blockedGroupPairs,
+    pairCount: params.pairCount,
+  });
+}
+
 export function countOpenSlotsForEntity(params: {
   entityId: string;
   blockedDays?: Record<string, number[]>;

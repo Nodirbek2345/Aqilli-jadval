@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { getVersion } from '@tauri-apps/api/app';
-import { check } from '@tauri-apps/plugin-updater';
-import { relaunch } from '@tauri-apps/plugin-process';
 import {
   DownloadCloud,
   RefreshCw,
@@ -13,91 +12,35 @@ import {
   ExternalLink,
   AlertCircle,
 } from 'lucide-react';
+import { useUpdateStore } from '../../stores/useUpdateStore';
 
 const RELEASES_URL = 'https://github.com/Nodirbek2345/Aqilli-jadval/releases/latest';
 
-type UpdateStatus =
-  | 'idle'
-  | 'checking'
-  | 'latest'
-  | 'available'
-  | 'downloading'
-  | 'error'
-  | 'done';
-
-function formatError(err: unknown): string {
-  if (typeof err === 'string') return err;
-  if (err && typeof err === 'object' && 'message' in err) {
-    return String((err as { message: unknown }).message);
-  }
-  try {
-    return JSON.stringify(err);
-  } catch {
-    return String(err);
-  }
-}
-
-function classifyUpdateError(err: unknown): { message: string; detail: string; showReleaseLink: boolean } {
-  const raw = formatError(err);
-  const lower = raw.toLowerCase();
-
-  if (lower.includes('404') || lower.includes('not found') || lower.includes('latest.json')) {
-    return {
-      message:
-        "Serverda yangilanish manifest fayli (latest.json) topilmadi (HTTP 404). Yangi relizni qo'lda yuklab olishingiz mumkin.",
-      detail: raw,
-      showReleaseLink: true,
-    };
-  }
-  if (lower.includes('signature') || lower.includes('pubkey') || lower.includes('minisign') || lower.includes('verify')) {
-    return {
-      message: "Yangilanish imzosi tasdiqlanmadi. Yangi versiyani qo'lda o'rnating.",
-      detail: raw,
-      showReleaseLink: true,
-    };
-  }
-  if (lower.includes('permission') || lower.includes('not allowed')) {
-    return {
-      message: "Yangilanish yoki qayta ishga tushirish uchun ruxsat yetishmadi.",
-      detail: raw,
-      showReleaseLink: true,
-    };
-  }
-  if (
-    lower.includes('network') ||
-    lower.includes('timeout') ||
-    lower.includes('dns') ||
-    lower.includes('failed to fetch') ||
-    lower.includes('error sending request') ||
-    lower.includes('connection')
-  ) {
-    return {
-      message: "Internet aloqasi yoki serverga ulanishda muammo yuz berdi. Aloqani tekshirib qayta urinib ko'ring.",
-      detail: raw,
-      showReleaseLink: true,
-    };
-  }
-
-  return {
-    message: "Yangilanishni tekshirishda kutilmagan xatolik yuz berdi.",
-    detail: raw,
-    showReleaseLink: true,
-  };
-}
-
 export function UpdatePage() {
   const [version, setVersion] = useState<string>('Yuklanmoqda...');
-  const [isChecking, setIsChecking] = useState(false);
-  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('idle');
-  const [updateInfo, setUpdateInfo] = useState<any>(null);
-  const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
-  const [downloadedBytes, setDownloadedBytes] = useState(0);
-  const [errorInfo, setErrorInfo] = useState<{
-    message: string;
-    detail: string;
-    showReleaseLink: boolean;
-  } | null>(null);
-  const [manualRestartNeeded, setManualRestartNeeded] = useState(false);
+  const {
+    updateStatus,
+    updateInfo,
+    downloadProgress,
+    downloadedBytes,
+    errorInfo,
+    manualRestartNeeded,
+    isChecking,
+    checkForUpdates,
+    downloadAndInstall,
+  } = useUpdateStore(
+    useShallow((s) => ({
+      updateStatus: s.status,
+      updateInfo: s.updateInfo,
+      downloadProgress: s.downloadProgress,
+      downloadedBytes: s.downloadedBytes,
+      errorInfo: s.errorInfo,
+      manualRestartNeeded: s.manualRestartNeeded,
+      isChecking: s.isBusy,
+      checkForUpdates: s.checkForUpdates,
+      downloadAndInstall: s.downloadAndInstall,
+    }))
+  );
 
   useEffect(() => {
     let active = true;
@@ -112,87 +55,6 @@ export function UpdatePage() {
       active = false;
     };
   }, []);
-
-  const checkForUpdates = async () => {
-    setUpdateStatus('checking');
-    setErrorInfo(null);
-    setManualRestartNeeded(false);
-    setIsChecking(true);
-
-    try {
-      const update = await check();
-      if (update) {
-        setUpdateInfo(update);
-        setUpdateStatus('available');
-      } else {
-        setUpdateInfo(null);
-        setUpdateStatus('latest');
-      }
-    } catch (e) {
-      console.error('Update check failed:', e);
-      setErrorInfo(classifyUpdateError(e));
-      setUpdateStatus('error');
-    } finally {
-      setIsChecking(false);
-    }
-  };
-
-  const downloadAndInstall = async () => {
-    if (!updateInfo) return;
-    setIsChecking(true);
-    setErrorInfo(null);
-    setDownloadProgress(null);
-    setDownloadedBytes(0);
-    setUpdateStatus('downloading');
-
-    let installed = false;
-    try {
-      let downloaded = 0;
-      let contentLength = 0;
-
-      await updateInfo.downloadAndInstall((event: any) => {
-        switch (event.event) {
-          case 'Started':
-            contentLength = event.data?.contentLength || 0;
-            if (contentLength > 0) setDownloadProgress(0);
-            break;
-          case 'Progress':
-            downloaded += event.data?.chunkLength || 0;
-            setDownloadedBytes(downloaded);
-            if (contentLength > 0) {
-              setDownloadProgress(Math.min(100, Math.round((downloaded / contentLength) * 100)));
-            }
-            break;
-          case 'Finished':
-            installed = true;
-            setDownloadProgress(100);
-            setUpdateStatus('done');
-            break;
-        }
-      });
-
-      installed = true;
-      setUpdateStatus('done');
-
-      try {
-        await relaunch();
-      } catch (relaunchErr) {
-        console.error('Relaunch failed:', relaunchErr);
-        setManualRestartNeeded(true);
-      }
-    } catch (e) {
-      console.error('Update install failed:', e);
-      if (installed) {
-        setUpdateStatus('done');
-        setManualRestartNeeded(true);
-      } else {
-        setErrorInfo(classifyUpdateError(e));
-        setUpdateStatus('error');
-      }
-    } finally {
-      setIsChecking(false);
-    }
-  };
 
   return (
     <div className="h-full flex flex-col gap-6 max-w-4xl mx-auto w-full relative">
@@ -301,7 +163,7 @@ export function UpdatePage() {
           {updateStatus === 'available' ? (
             <button
               type="button"
-              onClick={downloadAndInstall}
+              onClick={() => void downloadAndInstall()}
               disabled={isChecking}
               className="flex items-center gap-2 px-7 py-3 rounded-xl font-semibold text-sm text-white transition-colors bg-green-600 hover:bg-green-700 disabled:opacity-60"
             >
@@ -310,7 +172,7 @@ export function UpdatePage() {
           ) : (
             <button
               type="button"
-              onClick={checkForUpdates}
+              onClick={() => void checkForUpdates(false)}
               disabled={isChecking || updateStatus === 'downloading' || updateStatus === 'done'}
               className={`flex items-center gap-2 px-7 py-3 rounded-xl font-semibold text-sm text-white transition-colors ${
                 isChecking || updateStatus === 'downloading' || updateStatus === 'done'

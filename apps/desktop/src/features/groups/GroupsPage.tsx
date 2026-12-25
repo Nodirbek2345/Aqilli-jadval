@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useMemo, useState } from 'react';
 import { Pencil, Trash2, Plus, CheckCircle2, X, SlidersHorizontal } from 'lucide-react';
 import { useDataStore, Group } from '../../stores/useDataStore';
@@ -213,6 +214,12 @@ export function GroupsPage() {
                     <td className="px-4 py-3 text-sm">{g.shift}-smena</td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-1.5">
+                        <Link
+                          to={`/groups/${g.id}`}
+                          className="inline-flex items-center px-2.5 py-1.5 text-xs font-bold text-white bg-brand-600 hover:bg-brand-700 rounded-md"
+                        >
+                          Kunlar va o&apos;qituvchilar
+                        </Link>
                         <button
                           onClick={() => openEdit(g)}
                           title="Tahrirlash"

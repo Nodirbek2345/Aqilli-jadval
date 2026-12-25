@@ -15,6 +15,7 @@ import { buildScheduleSnapshot } from '../../lib/scheduleSnapshot';
 import { buildScheduleDoc } from '../../lib/scheduleDoc';
 import {
   collectBlockedSubjectSlots,
+  collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
   getNormalizedPairSlots,
   getSlotLabels,
@@ -41,6 +42,8 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
     blockedTeacherPairs,
     blockedSubjectDays,
     blockedSubjectPairs,
+    blockedGroupDays,
+    blockedGroupPairs,
     clearTimetable,
     institutionName,
   } = useDataStore(
@@ -62,6 +65,8 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
       blockedTeacherPairs: s.blockedTeacherPairs,
       blockedSubjectDays: s.blockedSubjectDays,
       blockedSubjectPairs: s.blockedSubjectPairs,
+      blockedGroupDays: s.blockedGroupDays,
+      blockedGroupPairs: s.blockedGroupPairs,
       clearTimetable: s.clearTimetable,
       institutionName: s.institutionName,
     }))
@@ -85,8 +90,17 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
         blockedSubjectPairs,
         pairCount,
       }),
+      blockedGroupSlots: collectBlockedGroupSlots({
+        blockedGroupDays,
+        blockedGroupPairs,
+        pairCount,
+      }),
     };
-  }, [pairSlots, closedDays, preferEarlyDays, blockedTeacherDays, blockedTeacherPairs, blockedSubjectDays, blockedSubjectPairs, constraints]);
+  }, [pairSlots, closedDays, preferEarlyDays, blockedTeacherDays, blockedTeacherPairs, blockedSubjectDays, blockedSubjectPairs, blockedGroupDays, blockedGroupPairs, constraints]);
+  const groupClosedSet = useMemo(
+    () => new Set(scheduleOpts.blockedGroupSlots.map((b) => `${b.id}|${b.day}|${b.slot}`)),
+    [scheduleOpts.blockedGroupSlots]
+  );
   const { t } = useTerminology();
   const [exporting, setExporting] = useState(false);
   const [exportDropdownOpen, setExportDropdownOpen] = useState(false);
@@ -250,6 +264,8 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
             blockedTeacherPairs,
             blockedSubjectDays,
             blockedSubjectPairs,
+            blockedGroupDays,
+            blockedGroupPairs,
           });
           await invoke('export_excel', { id: timetableId || null, path, snapshot });
           alert("Excel fayl muvaffaqiyatli saqlandi! (Umumiy jadval + O'qituvchilar + har bir guruh alohida varaqda)");
@@ -327,6 +343,9 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
   };
 
   // O(1) entry lookup for individual views (supports SplitTeaching multi-entry cells)
+  const isSelectedGroupClosed = (day: number, slot: number) =>
+    viewMode === 'group' && groupClosedSet.has(`${selectedGroupId}|${day}|${slot}`);
+
   const getEntries = (day: number, slot: number): TimetableEntry[] => {
     if (viewMode === 'group') return entriesByGroupDaySlot.get(`${selectedGroupId}|${day}|${slot}`) || [];
     if (viewMode === 'teacher') return entriesByTeacherDaySlot.get(`${selectedTeacherId}|${day}|${slot}`) || [];
@@ -699,16 +718,18 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                                 .filter(Boolean)
                                 .join('\n────────\n');
 
+                              const isClosed = closedDaySet.has(dIndex) || groupClosedSet.has(`${group.id}|${dIndex}|${sIndex}`);
+
                               return (
                                 <td
                                   key={`${dIndex}-${sIndex}`}
-                                  title={tooltip || `${group.name} — ${DAYS[dIndex]}, ${sIndex + 1}-para${closedDaySet.has(dIndex) ? ' (Yopiq)' : ' (tahrirlash uchun bosing)'}`}
+                                  title={tooltip || `${group.name} — ${DAYS[dIndex]}, ${sIndex + 1}-para${isClosed ? ' (Yopiq)' : ' (tahrirlash uchun bosing)'}`}
                                   onClick={() => navigate(`/timetable/editor?group=${group.id}&day=${dIndex}&slot=${sIndex}`)}
                                   className={`border p-0.5 h-12 text-center relative group/cell cursor-pointer transition-colors ${
                                     hasConflict
                                       ? 'bg-red-50 dark:bg-red-900/30 ring-2 ring-inset ring-red-500'
-                                      : closedDaySet.has(dIndex)
-                                        ? 'bg-slate-100/90 dark:bg-slate-800/70'
+                                      : isClosed
+                                        ? 'bg-slate-200 dark:bg-slate-700/80'
                                         : 'hover:bg-slate-100 dark:hover:bg-slate-800'
                                   }`}
                                 >
@@ -833,10 +854,10 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                             <td
                               key={`${dayIndex}-${slotIndex}`}
                               className={`border p-2 h-[100px] align-top ${
-                                closedDaySet.has(dayIndex) ? 'bg-slate-100/80 dark:bg-slate-800/60' : ''
+                                closedDaySet.has(dayIndex) || isSelectedGroupClosed(dayIndex, slotIndex) ? 'bg-slate-100/80 dark:bg-slate-800/60' : ''
                               }`}
                             >
-                              {cellEntries.length === 0 && closedDaySet.has(dayIndex) ? (
+                              {cellEntries.length === 0 && (closedDaySet.has(dayIndex) || isSelectedGroupClosed(dayIndex, slotIndex)) ? (
                                 <div className="w-full h-full flex items-center justify-center text-[10px] font-semibold text-slate-400">
                                   Yopiq
                                 </div>

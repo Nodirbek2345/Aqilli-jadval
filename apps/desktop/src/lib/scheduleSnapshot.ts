@@ -10,6 +10,7 @@ import type {
 } from '../stores/useDataStore';
 import {
   collectBlockedSubjectSlots,
+  collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
   getNormalizedPairSlots,
   type BlockedEntitySlot,
@@ -58,6 +59,7 @@ export interface LiveScheduleSnapshot {
   closedDays: number[];
   blockedTeacherSlots: BlockedEntitySlot[];
   blockedSubjectSlots: BlockedEntitySlot[];
+  blockedGroupSlots: BlockedEntitySlot[];
   preferEarlyDays: boolean;
 }
 
@@ -76,6 +78,8 @@ export function buildScheduleSnapshot(data: {
   blockedTeacherPairs?: Record<string, string[]>;
   blockedSubjectDays?: Record<string, number[]>;
   blockedSubjectPairs?: Record<string, string[]>;
+  blockedGroupDays?: Record<string, number[]>;
+  blockedGroupPairs?: Record<string, string[]>;
 }): LiveScheduleSnapshot {
   const slotTimes = getNormalizedPairSlots(data.pairSlots);
   const pairCount = slotTimes.length;
@@ -131,6 +135,11 @@ export function buildScheduleSnapshot(data: {
     blockedSubjectSlots: collectBlockedSubjectSlots({
       blockedSubjectDays: data.blockedSubjectDays,
       blockedSubjectPairs: data.blockedSubjectPairs,
+      pairCount,
+    }),
+    blockedGroupSlots: collectBlockedGroupSlots({
+      blockedGroupDays: data.blockedGroupDays,
+      blockedGroupPairs: data.blockedGroupPairs,
       pairCount,
     }),
     preferEarlyDays: data.preferEarlyDays !== false,

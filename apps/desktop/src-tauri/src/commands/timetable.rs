@@ -306,6 +306,8 @@ pub struct LiveScheduleSnapshot {
     #[serde(default)]
     pub blocked_subject_slots: Vec<BlockedEntitySlot>,
     #[serde(default)]
+    pub blocked_group_slots: Vec<BlockedEntitySlot>,
+    #[serde(default)]
     pub prefer_early_days: Option<bool>,
 }
 
@@ -504,6 +506,14 @@ pub fn build_domain_from_snapshot(snapshot: &LiveScheduleSnapshot) -> DomainSnap
         }
     }
 
+    for bs in &snapshot.blocked_group_slots {
+        if let (Some(&gid), Some(&sid)) = (id_map.get(&bs.id), slot_id_by_num.get(&bs.slot)) {
+            if (0..=5).contains(&bs.day) {
+                group_unavailable.entry(gid).or_default().push((day_from_i32(bs.day), sid));
+            }
+        }
+    }
+
     let entries: Vec<TimetableEntry> = snapshot
         .entries
         .iter()
@@ -573,6 +583,8 @@ pub struct GenerateTimetableRequest {
     pub blocked_teacher_slots: Vec<BlockedEntitySlot>,
     #[serde(default)]
     pub blocked_subject_slots: Vec<BlockedEntitySlot>,
+    #[serde(default)]
+    pub blocked_group_slots: Vec<BlockedEntitySlot>,
     #[serde(default)]
     pub prefer_early_days: Option<bool>,
 }
@@ -682,6 +694,25 @@ pub async fn generate_timetable(
             return Err(AppError::Validation(format!(
                 "Jadval tuzish imkonsiz: \"{}\" guruhida {} para bor, lekin ochiq kunlarda haftasiga max {} para mavjud ({} kun × {} para).",
                 g_name, hrs, max_week_slots, open_days_count, pairs_per_day
+            )));
+        }
+    }
+
+    // Guruhga alohida yopilgan kun/paralar
+    let mut blocked_g_open: HashMap<&str, HashSet<(i32, i32)>> = HashMap::new();
+    for bs in &request.blocked_group_slots {
+        if !closed_day_set.contains(&bs.day) && (0..=5).contains(&bs.day) && bs.slot >= 0 && bs.slot < pairs_per_day {
+            blocked_g_open.entry(bs.id.as_str()).or_default().insert((bs.day, bs.slot));
+        }
+    }
+    for (gid, hrs) in &group_hours {
+        let blocked_cnt = blocked_g_open.get(gid).map(|s| s.len() as i32).unwrap_or(0);
+        let available = (max_week_slots - blocked_cnt).max(0);
+        if *hrs > available {
+            let g_name = group_name_by_id.get(gid).copied().unwrap_or(gid);
+            return Err(AppError::Validation(format!(
+                "Jadval tuzish imkonsiz: \"{}\" guruhida {} para bor, lekin yopilgan kun/paralardan keyin {} ta ochiq para qoldi.",
+                g_name, hrs, available
             )));
         }
     }
@@ -938,6 +969,14 @@ pub async fn generate_timetable(
                     for ts in &time_slots {
                         list.push((cd, ts.id));
                     }
+                }
+            }
+        }
+
+        for bs in &request.blocked_group_slots {
+            if let (Some(&gid), Some(&sid)) = (id_map.get(&bs.id), slot_id_by_num.get(&bs.slot)) {
+                if (0..=5).contains(&bs.day) {
+                    group_unavailable.entry(gid).or_default().push((day_from_i32(bs.day), sid));
                 }
             }
         }
@@ -1258,4 +1297,38 @@ pub async fn export_schedule_xlsx(
     path: String,
 ) -> Result<(), String> {
     eduflow_export::write_xlsx(&doc, &path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod group_block_tests {
+    use super::*;
+
+    #[test]
+    fn group_day_block_applies_only_to_that_group() {
+        let blocked: Vec<_> = (0..4)
+            .map(|slot| serde_json::json!({ "id": "a", "day": 0, "slot": slot }))
+            .collect();
+        let snapshot: LiveScheduleSnapshot = serde_json::from_value(serde_json::json!({
+            "entries": [],
+            "lessons": [
+                { "id": "l1", "subjectId": "s", "teacherIds": ["t1"], "groupId": "a", "weeklyHours": 6, "isSplit": false },
+                { "id": "l2", "subjectId": "s", "teacherIds": ["t2"], "groupId": "b", "weeklyHours": 6, "isSplit": false }
+            ],
+            "teachers": [{ "id": "t1", "name": "A" }, { "id": "t2", "name": "B" }],
+            "groups": [
+                { "id": "a", "name": "1-26", "studentCount": 25 },
+                { "id": "b", "name": "2-26", "studentCount": 25 }
+            ],
+            "rooms": [],
+            "subjects": [{ "id": "s", "name": "Fizika", "shortName": "fiz", "weeklyHours": 6, "type": "lecture" }],
+            "blockedGroupSlots": blocked
+        }))
+        .unwrap();
+
+        let dom = build_domain_from_snapshot(&snapshot);
+        let group_a = dom.lessons[0].group_id;
+        let group_b = dom.lessons[1].group_id;
+        assert_eq!(dom.group_unavailable.get(&group_a).map(Vec::len), Some(4));
+        assert!(dom.group_unavailable.get(&group_b).is_none());
+    }
 }

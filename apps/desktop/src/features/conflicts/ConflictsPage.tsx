@@ -21,6 +21,7 @@ import {
 } from '../../lib/conflictResolver';
 import {
   collectBlockedSubjectSlots,
+  collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
   getNormalizedPairSlots,
 } from '../../lib/scheduleConfig';
@@ -41,6 +42,8 @@ export function ConflictsPage() {
     blockedTeacherPairs,
     blockedSubjectDays,
     blockedSubjectPairs,
+    blockedGroupDays,
+    blockedGroupPairs,
     setTimetable,
   } = useDataStore(
     useShallow((s) => ({
@@ -58,6 +61,8 @@ export function ConflictsPage() {
       blockedTeacherPairs: s.blockedTeacherPairs,
       blockedSubjectDays: s.blockedSubjectDays,
       blockedSubjectPairs: s.blockedSubjectPairs,
+      blockedGroupDays: s.blockedGroupDays,
+      blockedGroupPairs: s.blockedGroupPairs,
       setTimetable: s.setTimetable,
     }))
   );
@@ -82,8 +87,13 @@ export function ConflictsPage() {
         blockedSubjectPairs,
         pairCount,
       }),
+      blockedGroupSlots: collectBlockedGroupSlots({
+        blockedGroupDays,
+        blockedGroupPairs,
+        pairCount,
+      }),
     };
-  }, [pairSlots, closedDays, preferEarlyDays, blockedTeacherDays, blockedTeacherPairs, blockedSubjectDays, blockedSubjectPairs, constraints]);
+  }, [pairSlots, closedDays, preferEarlyDays, blockedTeacherDays, blockedTeacherPairs, blockedSubjectDays, blockedSubjectPairs, blockedGroupDays, blockedGroupPairs, constraints]);
 
   const analysis = useMemo(
     () =>

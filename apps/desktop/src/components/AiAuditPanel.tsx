@@ -31,6 +31,8 @@ export const AiAuditPanel: React.FC<AiAuditPanelProps> = ({ timetableId }) => {
       blockedTeacherPairs: s.blockedTeacherPairs,
       blockedSubjectDays: s.blockedSubjectDays,
       blockedSubjectPairs: s.blockedSubjectPairs,
+      blockedGroupDays: s.blockedGroupDays,
+      blockedGroupPairs: s.blockedGroupPairs,
     }))
   );
 

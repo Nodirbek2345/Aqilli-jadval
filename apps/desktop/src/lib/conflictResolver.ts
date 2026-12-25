@@ -25,6 +25,7 @@ export interface ScheduleRuleOptions {
   closedDays?: number[];
   blockedTeacherSlots?: BlockedEntitySlot[];
   blockedSubjectSlots?: BlockedEntitySlot[];
+  blockedGroupSlots?: BlockedEntitySlot[];
   preferEarlyDays?: boolean;
 }
 
@@ -35,7 +36,8 @@ export type HardConflictKind =
   | 'room_capacity'
   | 'closed_day'
   | 'teacher_unavailable'
-  | 'subject_unavailable';
+  | 'subject_unavailable'
+  | 'group_unavailable';
 
 export type SoftConflictKind =
   | 'teacher_gap'
@@ -182,6 +184,9 @@ export function analyzeTimetableConflicts(
   const blockedSubjectSet = new Set(
     (options.blockedSubjectSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
   );
+  const blockedGroupSet = new Set(
+    (options.blockedGroupSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+  );
 
   // Index entries by (day, slot) for O(N) hard-conflict checks
   const byDaySlot = new Map<string, TimetableEntry[]>();
@@ -208,6 +213,24 @@ export function analyzeTimetableConflicts(
         kind: 'closed_day',
         type: 'Yopiq hafta kuniga qo‘yilgan dars',
         description: `${groupMap.get(lesson.groupId)?.name || 'Guruh'}: ${subjectNameMap.get(lesson.subjectId) || 'Fan'} (${dayName}, ${e.slot + 1}-para)`,
+        day: e.day,
+        slot: e.slot,
+        entryIds: [e.id],
+        groupId: lesson.groupId,
+      });
+    }
+
+    // Blocked group check
+    if (blockedGroupSet.has(`${lesson.groupId}|${e.day}|${e.slot}`)) {
+      const gName = groupMap.get(lesson.groupId)?.name || 'Guruh';
+      const dayName = SCHEDULE_DAYS[e.day] || `Kun ${e.day + 1}`;
+      const msg = `${gName} guruhi uchun ${dayName}, ${e.slot + 1}-para yopilgan`;
+      pushCellConflict(cellConflicts, e.id, msg);
+      criticalConflicts.push({
+        id: `gblock-${e.id}`,
+        kind: 'group_unavailable',
+        type: 'Yopilgan guruh vaqtiga qo‘yilgan dars',
+        description: msg,
         day: e.day,
         slot: e.slot,
         entryIds: [e.id],
@@ -512,8 +535,10 @@ function hasHardConflictAt(
   vacantTeacherIds: Set<string> = new Set(),
   closedDaySet: Set<number> = new Set(),
   blockedTeacherSet: Set<string> = new Set(),
-  blockedSubjectSet: Set<string> = new Set()
+  blockedSubjectSet: Set<string> = new Set(),
+  blockedGroupSet: Set<string> = new Set()
 ): boolean {
+  if (blockedGroupSet.has(`${lesson.groupId}|${day}|${slot}`)) return true;
   if (closedDaySet.has(day)) return true;
   if (blockedSubjectSet.has(`${lesson.subjectId}|${day}|${slot}`)) return true;
   if (lesson.teacherIds.some((tid) => blockedTeacherSet.has(`${tid}|${day}|${slot}`))) return true;
@@ -599,6 +624,9 @@ export function findBestPlacement(
   const blockedSubjectSet = new Set(
     (options.blockedSubjectSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
   );
+  const blockedGroupSet = new Set(
+    (options.blockedGroupSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+  );
   const pairCount = Math.max(1, options.pairCount || SLOTS_PER_DAY);
   const preferEarlyDays = options.preferEarlyDays !== false;
 
@@ -649,7 +677,8 @@ export function findBestPlacement(
               vacantTeacherIds,
               closedDaySet,
               blockedTeacherSet,
-              blockedSubjectSet
+              blockedSubjectSet,
+              blockedGroupSet
             )
           ) {
             const soft = softPenaltyAt(lesson, day, slot, entry.id, timetable, lessonMap, allowedConsecutive);
@@ -681,7 +710,8 @@ export function findBestPlacement(
             vacantTeacherIds,
             closedDaySet,
             blockedTeacherSet,
-            blockedSubjectSet
+            blockedSubjectSet,
+            blockedGroupSet
           )
         ) {
           pickedRoom = roomId;
@@ -757,6 +787,9 @@ export function autoResolveConflicts(
   );
   const blockedSubjectSet = new Set(
     (options.blockedSubjectSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+  );
+  const blockedGroupSet = new Set(
+    (options.blockedGroupSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
   );
   const allowedConsecutive = getAllowedConsecutiveSubjectIds(constraints);
   const movedIds = new Set<string>();
@@ -853,7 +886,8 @@ export function autoResolveConflicts(
           vacantTeacherIds,
           closedDaySet,
           blockedTeacherSet,
-          blockedSubjectSet
+          blockedSubjectSet,
+          blockedGroupSet
         );
         const conflictB = hasHardConflictAt(
           lessonB,
@@ -868,7 +902,8 @@ export function autoResolveConflicts(
           vacantTeacherIds,
           closedDaySet,
           blockedTeacherSet,
-          blockedSubjectSet
+          blockedSubjectSet,
+          blockedGroupSet
         );
 
         if (!conflictA && !conflictB) {

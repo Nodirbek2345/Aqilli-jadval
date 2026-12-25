@@ -51,6 +51,9 @@ const WorkloadPage = lazy(() =>
 const TeacherConstraintsPage = lazy(() =>
   import('../features/constraints/ConstraintSubPages').then((m) => ({ default: m.TeacherConstraintsPage }))
 );
+const GroupSetupPage = lazy(() =>
+  import('../features/groups/GroupSetupPage').then((m) => ({ default: m.GroupSetupPage }))
+);
 const GroupConstraintsPage = lazy(() =>
   import('../features/constraints/ConstraintSubPages').then((m) => ({ default: m.GroupConstraintsPage }))
 );
@@ -116,6 +119,7 @@ export function AppRouter() {
           <Route path="/teachers" element={<TeachersPage />} />
           <Route path="/teachers/:id" element={<TeacherDetailPage />} />
           <Route path="/groups" element={<GroupsPage />} />
+          <Route path="/groups/:id" element={<GroupSetupPage />} />
           <Route path="/subjects" element={<SubjectsPage />} />
           <Route path="/rooms" element={<RoomsPage />} />
 

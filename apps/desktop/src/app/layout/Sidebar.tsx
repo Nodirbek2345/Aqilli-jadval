@@ -3,6 +3,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../../stores/useAppStore';
 import { useDataStore } from '../../stores/useDataStore';
+import { useUpdateStore } from '../../stores/useUpdateStore';
 import {
   LayoutDashboard,
   Calendar,
@@ -56,6 +57,7 @@ interface NavItem {
   subItems?: SubItem[];
   isGroup?: boolean;
   badge?: number;
+  isAlertBadge?: boolean;
   isAccent?: boolean;
 }
 
@@ -92,6 +94,7 @@ export const Sidebar = memo(function Sidebar() {
       timetable: s.timetable.length,
     }))
   );
+  const hasUpdate = useUpdateStore((s) => s.status === 'available');
 
   const location = useLocation();
   const { t } = useTerminology();
@@ -186,10 +189,16 @@ export const Sidebar = memo(function Sidebar() {
       { label: 'Tizim', isGroup: true },
       { to: '/import', label: 'Import', icon: Upload },
       { to: '/backup', label: 'Backup', icon: Database },
-      { to: '/update', label: 'Yangilanish', icon: DownloadCloud },
+      {
+        to: '/update',
+        label: 'Yangilanish',
+        icon: DownloadCloud,
+        badge: hasUpdate ? 1 : undefined,
+        isAlertBadge: hasUpdate,
+      },
       { to: '/settings', label: 'Sozlamalar', icon: Settings },
     ],
-    [t, counts]
+    [t, counts, hasUpdate]
   );
 
   return (
@@ -367,17 +376,24 @@ export const Sidebar = memo(function Sidebar() {
                     <span className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-600 dark:bg-brand-400 rounded-r-full" />
                   )}
                   {Icon && (
-                    <Icon
-                      className={cn(
-                        'w-[18px] h-[18px] shrink-0',
-                        isActive
-                          ? 'text-brand-600 dark:text-brand-400'
-                          : item.isAccent
-                            ? 'text-indigo-500 dark:text-indigo-400'
-                            : 'text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-300'
+                    <span className="relative shrink-0">
+                      <Icon
+                        className={cn(
+                          'w-[18px] h-[18px] shrink-0',
+                          isActive
+                            ? 'text-brand-600 dark:text-brand-400'
+                            : item.isAccent
+                              ? 'text-indigo-500 dark:text-indigo-400'
+                              : 'text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-300'
+                        )}
+                        strokeWidth={isActive ? 2.25 : 1.9}
+                      />
+                      {sidebarCollapsed && item.isAlertBadge && typeof item.badge === 'number' && item.badge > 0 && (
+                        <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full bg-red-500 text-white text-[9px] font-bold leading-none shadow-sm tabular-nums">
+                          {item.badge}
+                        </span>
                       )}
-                      strokeWidth={isActive ? 2.25 : 1.9}
-                    />
+                    </span>
                   )}
                   {!sidebarCollapsed && (
                     <>
@@ -386,9 +402,11 @@ export const Sidebar = memo(function Sidebar() {
                         <span
                           className={cn(
                             'text-[10px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums',
-                            isActive
-                              ? 'bg-brand-100 dark:bg-brand-800/50 text-brand-700 dark:text-brand-200'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                            item.isAlertBadge
+                              ? 'min-w-[18px] h-[18px] flex items-center justify-center rounded-full bg-red-500 text-white font-bold px-1 shadow-sm'
+                              : isActive
+                                ? 'bg-brand-100 dark:bg-brand-800/50 text-brand-700 dark:text-brand-200'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
                           )}
                         >
                           {item.badge}

@@ -22,10 +22,10 @@ function GlobalClosedDaysBar({
         <CalendarOff className="w-5 h-5 text-rose-500 shrink-0" />
         <div>
           <div className="text-sm font-bold text-slate-900 dark:text-white">
-            Yopiq hafta kunlari (barcha guruhlar uchun)
+            Yopiq hafta kunlari (butun muassasa uchun)
           </div>
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            Qaysi kun bosilib &quot;Yopiq&quot; bo&apos;lsa, o&apos;sha kunga umuman jadval qo&apos;yilmaydi
+            Bu tugmalar HAMMA guruhga ta&apos;sir qiladi. Bitta guruh yoki o&apos;qituvchi uchun pastdagi jadvaldan yoping
           </div>
         </div>
       </div>
@@ -350,7 +350,12 @@ export function TeacherConstraintsPage() {
   );
 }
 export function GroupConstraintsPage() {
-  const { groups, constraints, addConstraint, toggleConstraint, deleteConstraint } = useDataStore();
+  const {
+    groups, lessons, constraints, pairSlots, closedDays, blockedGroupDays, blockedGroupPairs,
+    toggleClosedDay, toggleGroupBlockedDay, toggleGroupBlockedPair,
+    addConstraint, toggleConstraint, deleteConstraint,
+  } = useDataStore();
+  const pairCount = getNormalizedPairSlots(pairSlots).length;
   const [isAdding, setIsAdding] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState('');
   const [constraintType, setConstraintType] = useState('no_gaps');
@@ -381,7 +386,7 @@ export function GroupConstraintsPage() {
   };
 
   return (
-    <div className="h-full flex flex-col p-6 animate-in fade-in zoom-in duration-500">
+    <div className="h-full overflow-y-auto flex flex-col p-6 animate-in fade-in zoom-in duration-500">
       <div className="flex items-center justify-between mb-6">
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
@@ -400,6 +405,81 @@ export function GroupConstraintsPage() {
           Yangi qoida
         </button>
       </div>
+
+      <GlobalClosedDaysBar closedDays={closedDays} onToggle={toggleClosedDay} />
+
+      {/* Guruh × Kun / Para yopish jadvali */}
+      {groups.length > 0 && (
+        <div className="mb-6 bg-card border rounded-xl shadow-sm overflow-x-auto">
+          <table className="w-full text-xs border-collapse min-w-[780px]">
+            <thead>
+              <tr className="bg-muted/30">
+                <th className="text-left px-4 py-2.5 font-semibold border-b border-r min-w-[140px]">Guruh</th>
+                <th className="px-2 py-2.5 font-semibold border-b border-r w-28">Ochiq / Yuklama</th>
+                {SCHEDULE_DAY_LABELS.map((day, dIdx) => (
+                  <th key={day} className={`px-2 py-2 font-semibold border-b border-r ${closedDays.includes(dIdx) ? 'text-slate-400 line-through' : ''}`}>
+                    {day}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {groups.map((g) => {
+                const load = lessons.reduce((sum, l) => sum + (l.groupId === g.id ? l.weeklyHours : 0), 0);
+                const open = countOpenSlotsForEntity({
+                  entityId: g.id,
+                  blockedDays: blockedGroupDays,
+                  blockedPairs: blockedGroupPairs,
+                  closedDays,
+                  pairCount,
+                });
+                const dayBlocks = new Set(blockedGroupDays[g.id] || []);
+                const pairBlocks = new Set(blockedGroupPairs[g.id] || []);
+                return (
+                  <tr key={g.id}>
+                    <td className="px-4 py-2 font-medium border-r">{g.name}</td>
+                    <td className={`px-2 py-2 text-center border-r font-bold tabular-nums ${load > open ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                      {open}p / {load}p
+                      {load > open && <div className="text-[10px] font-semibold">Yetarli emas!</div>}
+                    </td>
+                    {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
+                      if (closedDays.includes(dIdx)) {
+                        return <td key={day} className="border-r text-center text-[10px] text-slate-400">Yopiq kun</td>;
+                      }
+                      const whole = dayBlocks.has(dIdx);
+                      return (
+                        <td key={day} className="px-1.5 py-1.5 border-r">
+                          <button
+                            type="button"
+                            onClick={() => toggleGroupBlockedDay(g.id, dIdx)}
+                            className={`w-full mb-1 py-0.5 rounded text-[10px] font-bold ${whole ? 'bg-rose-500 text-white' : 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-900/20 dark:border-emerald-800 dark:text-emerald-300'}`}
+                          >
+                            {whole ? 'Yopiq' : 'Kun ochiq'}
+                          </button>
+                          <div className="grid grid-cols-4 gap-0.5">
+                            {Array.from({ length: pairCount }).map((_, sIdx) => (
+                              <button
+                                key={sIdx}
+                                type="button"
+                                disabled={whole}
+                                title={`${g.name} — ${day}, ${sIdx + 1}-para`}
+                                onClick={() => toggleGroupBlockedPair(g.id, dIdx, sIdx)}
+                                className={`py-0.5 rounded text-[9px] font-bold ${whole || pairBlocks.has(`${dIdx}-${sIdx}`) ? 'bg-rose-500/85 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}
+                              >
+                                {sIdx + 1}p
+                              </button>
+                            ))}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {isAdding && (
         <div className="mb-6 p-5 bg-card border rounded-xl shadow-sm flex flex-col md:flex-row gap-4 items-end animate-in slide-in-from-top-2">

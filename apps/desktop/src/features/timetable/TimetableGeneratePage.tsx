@@ -20,6 +20,7 @@ import {
   SCHEDULE_DAY_LABELS,
   SCHEDULE_DAY_SHORT,
   collectBlockedSubjectSlots,
+  collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
   countOpenSlotsForEntity,
   getMaxWeekSlots,
@@ -54,6 +55,8 @@ export function TimetableGeneratePage() {
     blockedTeacherPairs,
     blockedSubjectDays,
     blockedSubjectPairs,
+    blockedGroupDays,
+    blockedGroupPairs,
     toggleClosedDay,
     setPreferEarlyDays,
     copyGroupLessons,
@@ -74,6 +77,8 @@ export function TimetableGeneratePage() {
       blockedTeacherPairs: s.blockedTeacherPairs,
       blockedSubjectDays: s.blockedSubjectDays,
       blockedSubjectPairs: s.blockedSubjectPairs,
+      blockedGroupDays: s.blockedGroupDays,
+      blockedGroupPairs: s.blockedGroupPairs,
       toggleClosedDay: s.toggleClosedDay,
       setPreferEarlyDays: s.setPreferEarlyDays,
       copyGroupLessons: s.copyGroupLessons,
@@ -147,12 +152,19 @@ export function TimetableGeneratePage() {
       groupSubjectHours.set(k, (groupSubjectHours.get(k) || 0) + l.weeklyHours);
     }
 
+    const groupOpenSlots = new Map<string, number>();
     for (const g of groups) {
       const h = groupHours.get(g.id) || 0;
-      if (h > maxWeekSlots) {
-        blockers.push(
-          `"${g.name}" guruhida ${h} para bor (${openDaysCount} ochiq kun × ${pairCount} para = max ${maxWeekSlots} para).`
-        );
+      const openSlots = countOpenSlotsForEntity({
+        entityId: g.id,
+        blockedDays: blockedGroupDays,
+        blockedPairs: blockedGroupPairs,
+        closedDays,
+        pairCount,
+      });
+      groupOpenSlots.set(g.id, openSlots);
+      if (h > openSlots) {
+        blockers.push(`"${g.name}" guruhida ${h} para bor, lekin ochiq joy: ${openSlots} para!`);
       }
     }
     for (const x of teachers) {
@@ -206,6 +218,7 @@ export function TimetableGeneratePage() {
 
     return {
       groupHours,
+      groupOpenSlots,
       filledGroups,
       emptyGroups,
       templateGroup,
@@ -226,6 +239,8 @@ export function TimetableGeneratePage() {
     blockedTeacherPairs,
     blockedSubjectDays,
     blockedSubjectPairs,
+    blockedGroupDays,
+    blockedGroupPairs,
   ]);
 
   const isReady =
@@ -329,6 +344,11 @@ export function TimetableGeneratePage() {
           blockedSubjectSlots: collectBlockedSubjectSlots({
             blockedSubjectDays,
             blockedSubjectPairs,
+            pairCount,
+          }),
+          blockedGroupSlots: collectBlockedGroupSlots({
+            blockedGroupDays,
+            blockedGroupPairs,
             pairCount,
           }),
           preferEarlyDays,
@@ -460,7 +480,7 @@ export function TimetableGeneratePage() {
                 <div className="flex flex-wrap gap-1.5">
                   {groups.map((g) => {
                     const hrs = readiness.groupHours.get(g.id) || 0;
-                    const over = hrs > maxWeekSlots;
+                    const over = hrs > (readiness.groupOpenSlots.get(g.id) ?? maxWeekSlots);
                     return (
                       <span
                         key={g.id}
