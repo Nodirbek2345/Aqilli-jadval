@@ -1,15 +1,26 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
-import { Pencil, Trash2, Plus } from 'lucide-react';
+import { Pencil, Trash2, Plus, Lock, Unlock, SlidersHorizontal } from 'lucide-react';
 import { useDataStore, Subject } from '../../stores/useDataStore';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useTerminology } from '../../hooks/useTerminology';
 
 export function SubjectsPage() {
-  const { subjects, addSubject, updateSubject, deleteSubject, clearSubjects } = useDataStore(
+  const {
+    subjects,
+    blockedSubjectDays,
+    toggleSubjectBlockedAllWeek,
+    addSubject,
+    updateSubject,
+    deleteSubject,
+    clearSubjects,
+  } = useDataStore(
     useShallow((s) => ({
       subjects: s.subjects,
+      blockedSubjectDays: s.blockedSubjectDays,
+      toggleSubjectBlockedAllWeek: s.toggleSubjectBlockedAllWeek,
       addSubject: s.addSubject,
       updateSubject: s.updateSubject,
       deleteSubject: s.deleteSubject,
@@ -86,26 +97,56 @@ export function SubjectsPage() {
                 <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Qisqa nom</th>
                 <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Haftalik para</th>
                 <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Turi</th>
+                <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">Holat</th>
                 <th className="text-right px-4 py-3 text-sm font-medium text-muted-foreground">Amallar</th>
               </tr>
             </thead>
             <tbody className="divide-y">
-              {subjects.map((s, i) => (
-                <tr key={s.id} className="hover:bg-muted/30 transition-colors">
+              {subjects.map((s, i) => {
+                const blockedDays = blockedSubjectDays[s.id] || [];
+                const allClosed = [0, 1, 2, 3, 4, 5].every((d) => blockedDays.includes(d));
+                const partiallyClosed = !allClosed && blockedDays.length > 0;
+                return (
+                <tr key={s.id} className={`hover:bg-muted/30 transition-colors ${allClosed ? 'opacity-70' : ''}`}>
                   <td className="px-4 py-3 text-sm">{i + 1}</td>
                   <td className="px-4 py-3"><div className="w-4 h-4 rounded-full" style={{ backgroundColor: s.color }} /></td>
                   <td className="px-4 py-3 font-medium">{s.name}</td>
                   <td className="px-4 py-3 text-sm text-muted-foreground">{s.shortName || '—'}</td>
                   <td className="px-4 py-3 text-sm">{s.weeklyHours}</td>
                   <td className="px-4 py-3 text-sm"><span className="px-2 py-0.5 bg-muted rounded-full text-xs">{typeLabel(s.type)}</span></td>
+                  <td className="px-4 py-3 text-sm">
+                    <button
+                      type="button"
+                      onClick={() => toggleSubjectBlockedAllWeek(s.id)}
+                      title={allClosed ? "Barcha kunlarda ochish" : "Barcha kunlarda yopish (dars qo'yilmaydi)"}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                        allClosed
+                          ? 'bg-rose-500/20 text-rose-700 dark:text-rose-200 border-rose-400/50'
+                          : partiallyClosed
+                            ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-400/40'
+                            : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-200 border-emerald-400/40'
+                      }`}
+                    >
+                      {allClosed ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                      {allClosed ? 'Yopiq' : partiallyClosed ? `${blockedDays.length} kun yopiq` : 'Ochiq'}
+                    </button>
+                  </td>
                   <td className="px-4 py-3 text-right">
                     <div className="flex items-center justify-end gap-1">
+                      <Link
+                        to="/constraints/subject"
+                        title="Kun va paralar bo'yicha yopish"
+                        className="p-1.5 text-muted-foreground hover:text-indigo-600 hover:bg-indigo-500/10 rounded-md transition-colors"
+                      >
+                        <SlidersHorizontal className="w-4 h-4" />
+                      </Link>
                       <button onClick={() => openEdit(s)} className="p-1.5 text-muted-foreground hover:text-brand-600 hover:bg-brand-50 dark:hover:bg-brand-900/30 rounded-md transition-colors"><Pencil className="w-4 h-4" /></button>
                       <button onClick={() => setDeleteId(s.id)} className="p-1.5 text-muted-foreground hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-md transition-colors"><Trash2 className="w-4 h-4" /></button>
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

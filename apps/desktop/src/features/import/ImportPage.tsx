@@ -1,4 +1,5 @@
-import { useState, useRef } from 'react';
+import { useMemo, useState, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Upload,
   CheckCircle,
@@ -9,16 +10,48 @@ import {
   Loader2,
   X,
   AlertTriangle,
+  History,
+  Trash2,
+  Clock,
+  FileJson,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { XMLParser } from 'fast-xml-parser';
-import { useDataStore } from '../../stores/useDataStore';
+import { useDataStore, type ImportBatch } from '../../stores/useDataStore';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import {
   parseExcelWorkbook,
   type ExcelWorkbookData,
   type ParsedExcelImport,
 } from '../../lib/excelImport';
+
+const TIME_PRESETS: { label: string; ms: number }[] = [
+  { label: '1 daqiqa', ms: 60 * 1000 },
+  { label: '5 daqiqa', ms: 5 * 60 * 1000 },
+  { label: '15 daqiqa', ms: 15 * 60 * 1000 },
+  { label: '1 soat', ms: 60 * 60 * 1000 },
+  { label: '24 soat', ms: 24 * 60 * 60 * 1000 },
+];
+
+function formatRelativeUz(iso: string): string {
+  const diffMs = Date.now() - new Date(iso).getTime();
+  if (Number.isNaN(diffMs) || diffMs < 0) return 'Hozirgina';
+  const sec = Math.floor(diffMs / 1000);
+  if (sec < 60) return `${Math.max(1, sec)} soniya oldin`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min} daqiqa oldin`;
+  const hrs = Math.floor(min / 60);
+  if (hrs < 24) return `${hrs} soat oldin`;
+  const days = Math.floor(hrs / 24);
+  return `${days} kun oldin`;
+}
+
+function toLocalDatetimeValue(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 const uniqueId = () => Math.random().toString(36).substring(2, 9) + Date.now().toString(36);
 
@@ -27,14 +60,80 @@ const isExcelFile = (name: string) =>
   EXCEL_EXTENSIONS.some((ext) => name.toLowerCase().endsWith(ext));
 
 export function ImportPage() {
-  const importData = useDataStore((s) => s.importData);
-  const applyExcelImport = useDataStore((s) => s.applyExcelImport);
+  const {
+    teachers,
+    groups,
+    subjects,
+    rooms,
+    lessons,
+    importHistory,
+    importData,
+    applyExcelImport,
+    removeImportBatch,
+    removeAddedSince,
+  } = useDataStore(
+    useShallow((s) => ({
+      teachers: s.teachers,
+      groups: s.groups,
+      subjects: s.subjects,
+      rooms: s.rooms,
+      lessons: s.lessons,
+      importHistory: s.importHistory,
+      importData: s.importData,
+      applyExcelImport: s.applyExcelImport,
+      removeImportBatch: s.removeImportBatch,
+      removeAddedSince: s.removeAddedSince,
+    }))
+  );
   const [status, setStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [excelPreview, setExcelPreview] = useState<ParsedExcelImport | null>(null);
   const [replaceTimetable, setReplaceTimetable] = useState(true);
+  const [pendingRemoveBatch, setPendingRemoveBatch] = useState<ImportBatch | null>(null);
+  const [selectedCutoffIso, setSelectedCutoffIso] = useState<string>('');
+  const [customDatetime, setCustomDatetime] = useState<string>(() =>
+    toLocalDatetimeValue(Date.now() - 60 * 60 * 1000)
+  );
+  const [confirmTimeRemove, setConfirmTimeRemove] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const timePreview = useMemo(() => {
+    if (!selectedCutoffIso) return null;
+    const cutoffMs = new Date(selectedCutoffIso).getTime();
+    if (Number.isNaN(cutoffMs)) return null;
+    const isAfter = (iso?: string) => {
+      if (!iso) return false;
+      const ms = new Date(iso).getTime();
+      return !Number.isNaN(ms) && ms >= cutoffMs;
+    };
+    const batches = importHistory.filter((b) => isAfter(b.importedAt));
+    const tIds = new Set(teachers.filter((x) => isAfter(x.createdAt)).map((x) => x.id));
+    const gIds = new Set(groups.filter((x) => isAfter(x.createdAt)).map((x) => x.id));
+    const sIds = new Set(subjects.filter((x) => isAfter(x.createdAt)).map((x) => x.id));
+    const rIds = new Set(rooms.filter((x) => isAfter(x.createdAt)).map((x) => x.id));
+    const lIds = new Set(lessons.filter((x) => isAfter(x.createdAt)).map((x) => x.id));
+    let ttCount = 0;
+    for (const b of batches) {
+      b.teacherIds.forEach((id) => tIds.add(id));
+      b.groupIds.forEach((id) => gIds.add(id));
+      b.subjectIds.forEach((id) => sIds.add(id));
+      b.roomIds.forEach((id) => rIds.add(id));
+      b.lessonIds.forEach((id) => lIds.add(id));
+      ttCount += b.timetableIds.length;
+    }
+    const total = batches.length + tIds.size + gIds.size + sIds.size + rIds.size + lIds.size + ttCount;
+    return {
+      batches: batches.length,
+      teachers: tIds.size,
+      groups: gIds.size,
+      subjects: sIds.size,
+      rooms: rIds.size,
+      lessons: lIds.size,
+      timetable: ttCount,
+      total,
+    };
+  }, [selectedCutoffIso, importHistory, teachers, groups, subjects, rooms, lessons]);
 
   const openExcelPreview = (wb: ExcelWorkbookData) => {
     const state = useDataStore.getState();
@@ -121,15 +220,18 @@ export function ImportPage() {
 
   const confirmExcelImport = () => {
     if (!excelPreview) return;
-    applyExcelImport({
-      teachers: excelPreview.teachers,
-      groups: excelPreview.groups,
-      subjects: excelPreview.subjects,
-      rooms: excelPreview.rooms,
-      lessons: excelPreview.lessons,
-      timetable: excelPreview.timetable,
-      replaceTimetable,
-    });
+    applyExcelImport(
+      {
+        teachers: excelPreview.teachers,
+        groups: excelPreview.groups,
+        subjects: excelPreview.subjects,
+        rooms: excelPreview.rooms,
+        lessons: excelPreview.lessons,
+        timetable: excelPreview.timetable,
+        replaceTimetable,
+      },
+      { fileName: excelPreview.fileName, source: 'excel' }
+    );
 
     const parts: string[] = [];
     if (excelPreview.teachers.length) parts.push(`${excelPreview.teachers.length} o'qituvchi`);
@@ -340,7 +442,7 @@ export function ImportPage() {
         if (importedRooms.length > 0) finalData.rooms = importedRooms;
         if (importedLessons.length > 0) finalData.lessons = importedLessons;
 
-        importData(finalData);
+        importData(finalData, { fileName: file.name, source: 'xml' });
 
         const counts = [];
         if (importedTeachers.length) counts.push(`${importedTeachers.length} o'qituvchi`);
@@ -353,7 +455,7 @@ export function ImportPage() {
         setStatus('success');
       } else if (lowerName.endsWith('.json')) {
         const data = JSON.parse(text);
-        importData(data);
+        importData(data, { fileName: file.name, source: 'json' });
         const counts = [];
         if (data.teachers?.length) counts.push(`${data.teachers.length} o'qituvchi`);
         if (data.groups?.length) counts.push(`${data.groups.length} guruh`);
@@ -375,46 +477,58 @@ export function ImportPage() {
         });
 
         if (headers.includes('name') && headers.includes('phone')) {
-          importData({
-            teachers: items.map((r) => ({
-              name: r.name,
-              phone: r.phone || '',
-              email: r.email || '',
-              subjects: [],
-              maxHoursPerWeek: Number(r.maxhours) || 18,
-            })),
-          });
+          importData(
+            {
+              teachers: items.map((r) => ({
+                name: r.name,
+                phone: r.phone || '',
+                email: r.email || '',
+                subjects: [],
+                maxHoursPerWeek: Number(r.maxhours) || 18,
+              })),
+            },
+            { fileName: file.name, source: 'csv' }
+          );
           setMessage(`${items.length} ta o'qituvchi import qilindi!`);
         } else if (headers.includes('name') && headers.includes('studentcount')) {
-          importData({
-            groups: items.map((r) => ({
-              name: r.name,
-              studentCount: Number(r.studentcount) || 30,
-              shift: Number(r.shift) || 1,
-              grade: Number(r.grade) || 1,
-            })),
-          });
+          importData(
+            {
+              groups: items.map((r) => ({
+                name: r.name,
+                studentCount: Number(r.studentcount) || 30,
+                shift: Number(r.shift) || 1,
+                grade: Number(r.grade) || 1,
+              })),
+            },
+            { fileName: file.name, source: 'csv' }
+          );
           setMessage(`${items.length} ta guruh import qilindi!`);
         } else if (headers.includes('name') && headers.includes('weeklyhours')) {
-          importData({
-            subjects: items.map((r) => ({
-              name: r.name,
-              shortName: r.shortname || '',
-              weeklyHours: Number(r.weeklyhours) || 2,
-              type: (r.type as 'academic') || 'academic',
-              color: '',
-            })),
-          });
+          importData(
+            {
+              subjects: items.map((r) => ({
+                name: r.name,
+                shortName: r.shortname || '',
+                weeklyHours: Number(r.weeklyhours) || 2,
+                type: (r.type as 'academic') || 'academic',
+                color: '',
+              })),
+            },
+            { fileName: file.name, source: 'csv' }
+          );
           setMessage(`${items.length} ta fan import qilindi!`);
         } else if (headers.includes('name') && headers.includes('capacity')) {
-          importData({
-            rooms: items.map((r) => ({
-              name: r.name,
-              capacity: Number(r.capacity) || 30,
-              type: (r.type as 'classroom') || 'classroom',
-              building: r.building || '',
-            })),
-          });
+          importData(
+            {
+              rooms: items.map((r) => ({
+                name: r.name,
+                capacity: Number(r.capacity) || 30,
+                type: (r.type as 'classroom') || 'classroom',
+                building: r.building || '',
+              })),
+            },
+            { fileName: file.name, source: 'csv' }
+          );
           setMessage(`${items.length} ta xona import qilindi!`);
         } else {
           throw new Error("CSV ustunlari tanib bo'lmadi. 'name' ustuni bo'lishi kerak.");
@@ -744,6 +858,241 @@ export function ImportPage() {
           </div>
         </div>
       )}
+
+      {/* Smart Import Removal: Time-based + Per-file Rollback */}
+      <section className="glass-panel rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/60 pb-4">
+          <div>
+            <h3 className="text-lg font-bold flex items-center gap-2">
+              <History className="w-5 h-5 text-rose-500 dark:text-rose-300" />
+              Import qilingan faylni olib tashlash va vaqt bo&apos;yicha tozalash
+            </h3>
+            <p className="text-xs text-muted-foreground mt-1">
+              Har bir o&apos;chirishdan oldin diskda avtomatik <strong>xavfsizlik nusxasi</strong> saqlanadi — xato bo&apos;lsa Backup bo&apos;limidan tiklash mumkin.
+            </p>
+          </div>
+          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-white/15 dark:bg-white/10 border border-border/60">
+            {importHistory.length} ta yozuv
+          </span>
+        </div>
+
+        {/* Time-based Removal Bar */}
+        <div className="rounded-xl border border-border/60 bg-white/30 dark:bg-white/5 p-4 space-y-3">
+          <div className="flex items-center gap-1.5 text-xs font-bold">
+            <Clock className="w-4 h-4 text-amber-600 dark:text-amber-300" />
+            Vaqt bo&apos;yicha o&apos;chirish (eski importlarga ham ishlaydi)
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {TIME_PRESETS.map((p) => {
+              const handleSelect = () => {
+                const iso = new Date(Date.now() - p.ms).toISOString();
+                setSelectedCutoffIso(iso);
+                setCustomDatetime(toLocalDatetimeValue(Date.now() - p.ms));
+              };
+              return (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={handleSelect}
+                  className="px-3 py-1.5 rounded-lg border border-border/70 bg-card hover:bg-rose-500/15 hover:border-rose-400/50 text-xs font-semibold transition-colors"
+                >
+                  Oxirgi {p.label}
+                </button>
+              );
+            })}
+            <div className="flex items-center gap-2 ml-auto flex-wrap">
+              <input
+                type="datetime-local"
+                value={customDatetime}
+                onChange={(e) => {
+                  setCustomDatetime(e.target.value);
+                  if (e.target.value) {
+                    setSelectedCutoffIso(new Date(e.target.value).toISOString());
+                  }
+                }}
+                className="px-2.5 py-1.5 rounded-lg border text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (customDatetime) setSelectedCutoffIso(new Date(customDatetime).toISOString());
+                }}
+                className="px-3 py-1.5 rounded-lg border border-brand-400/40 bg-brand-500/15 text-brand-700 dark:text-blue-200 text-xs font-bold"
+              >
+                Tekshirish
+              </button>
+            </div>
+          </div>
+
+          {selectedCutoffIso && timePreview && (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border/50 text-xs">
+              {timePreview.total > 0 ? (
+                <>
+                  <div className="text-slate-700 dark:text-slate-200">
+                    <strong>{new Date(selectedCutoffIso).toLocaleString('uz-UZ')}</strong> dan keyin qo&apos;shilgan:{' '}
+                    <span className="font-bold text-rose-600 dark:text-rose-300">
+                      {[
+                        timePreview.batches ? `${timePreview.batches} ta fayl` : '',
+                        timePreview.teachers ? `${timePreview.teachers} o'qituvchi` : '',
+                        timePreview.groups ? `${timePreview.groups} guruh` : '',
+                        timePreview.subjects ? `${timePreview.subjects} fan` : '',
+                        timePreview.rooms ? `${timePreview.rooms} xona` : '',
+                        timePreview.lessons ? `${timePreview.lessons} dars` : '',
+                        timePreview.timetable ? `${timePreview.timetable} katak` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(', ')}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCutoffIso('')}
+                      className="px-3 py-1.5 rounded-lg border border-border/60 text-xs font-medium"
+                    >
+                      Bekor
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmTimeRemove(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Shu ma&apos;lumotlarni o&apos;chirish
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="flex items-center justify-between w-full text-muted-foreground">
+                  <span>{new Date(selectedCutoffIso).toLocaleString('uz-UZ')} dan keyin hech narsa qo&apos;shilmagan.</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCutoffIso('')}
+                    className="text-xs underline"
+                  >
+                    Yopish
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* File-by-file Import History List */}
+        {importHistory.length === 0 ? (
+          <div className="p-6 text-center text-xs text-muted-foreground border border-dashed border-border/60 rounded-xl">
+            Hali import fayllari tarixi qayd etilmagan. Yangi fayl yuklasangiz shu yerda ko&apos;rinadi — eski ma&apos;lumotlarni esa yuqoridagi <strong>vaqt bo&apos;yicha o&apos;chirish</strong> orqali olib tashlashingiz mumkin.
+          </div>
+        ) : (
+          <div className="divide-y divide-border/50 border border-border/60 rounded-xl overflow-hidden">
+            {importHistory
+              .slice()
+              .reverse()
+              .map((b) => {
+                const Icon =
+                  b.source === 'excel'
+                    ? FileSpreadsheet
+                    : b.source === 'xml'
+                      ? FileCode2
+                      : b.source === 'json'
+                        ? FileJson
+                        : Upload;
+                const chips = [
+                  b.counts.teachers ? `${b.counts.teachers} o'qit.` : '',
+                  b.counts.groups ? `${b.counts.groups} guruh` : '',
+                  b.counts.subjects ? `${b.counts.subjects} fan` : '',
+                  b.counts.rooms ? `${b.counts.rooms} xona` : '',
+                  b.counts.lessons ? `${b.counts.lessons} dars` : '',
+                  b.counts.timetable ? `${b.counts.timetable} katak` : '',
+                ].filter(Boolean);
+
+                return (
+                  <div
+                    key={b.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-white/25 dark:bg-white/[0.03] hover:bg-white/40 dark:hover:bg-white/[0.07] transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-9 h-9 rounded-xl bg-brand-500/15 border border-border/60 flex items-center justify-center shrink-0">
+                        <Icon className="w-4 h-4 text-brand-600 dark:text-blue-300" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm truncate">{b.fileName}</div>
+                        <div className="text-[11px] text-muted-foreground flex flex-wrap items-center gap-1.5 mt-0.5">
+                          <span className="uppercase font-semibold">{b.source}</span>
+                          <span>·</span>
+                          <span>{formatRelativeUz(b.importedAt)}</span>
+                          <span>·</span>
+                          <span>{new Date(b.importedAt).toLocaleString('uz-UZ')}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap gap-1">
+                        {chips.map((c) => (
+                          <span
+                            key={c}
+                            className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-500/15 text-slate-700 dark:text-slate-200 border border-border/50"
+                          >
+                            +{c}
+                          </span>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPendingRemoveBatch(b)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-400/40 bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-200 text-xs font-bold"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Olib tashlash
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        )}
+      </section>
+
+      <ConfirmDialog
+        isOpen={!!pendingRemoveBatch}
+        onCancel={() => setPendingRemoveBatch(null)}
+        onConfirm={() => {
+          if (pendingRemoveBatch) {
+            const res = removeImportBatch(pendingRemoveBatch.id);
+            setMessage(
+              `"${pendingRemoveBatch.fileName}" olib tashlandi (${res.teachers} o'qituvchi, ${res.groups} guruh, ${res.subjects} fan, ${res.rooms} xona, ${res.lessons} dars, ${res.timetable} katak). Oldingi holat xavfsizlik nusxasida saqlandi.`
+            );
+            setStatus('success');
+          }
+          setPendingRemoveBatch(null);
+        }}
+        title="Import faylini olib tashlash"
+        message={
+          pendingRemoveBatch
+            ? `"${pendingRemoveBatch.fileName}" fayli orqali qo'shilgan barcha ma'lumotlar va ularga bog'liq darslar olib tashlanadi. Avtomatik xavfsizlik nusxasi saqlanadi.`
+            : ''
+        }
+      />
+
+      <ConfirmDialog
+        isOpen={confirmTimeRemove}
+        onCancel={() => setConfirmTimeRemove(false)}
+        onConfirm={() => {
+          if (selectedCutoffIso) {
+            const res = removeAddedSince(selectedCutoffIso);
+            setMessage(
+              `Vaqt bo'yicha olib tashlandi: ${res.batches} ta fayl, ${res.teachers} o'qituvchi, ${res.groups} guruh, ${res.subjects} fan, ${res.rooms} xona, ${res.lessons} dars, ${res.timetable} katak. Oldingi holat xavfsizlik nusxasida saqlandi.`
+            );
+            setStatus('success');
+            setSelectedCutoffIso('');
+          }
+          setConfirmTimeRemove(false);
+        }}
+        title="Vaqt bo'yicha o'chirishni tasdiqlash"
+        message={
+          selectedCutoffIso
+            ? `${new Date(selectedCutoffIso).toLocaleString('uz-UZ')} dan keyin qo'shilgan barcha ma'lumotlar va bog'liq darslar o'chiriladi. Avtomatik xavfsizlik nusxasi saqlanadi.`
+            : ''
+        }
+      />
 
       <input ref={fileRef} type="file" onChange={handleFile} className="hidden" />
     </div>

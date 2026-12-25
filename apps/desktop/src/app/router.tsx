@@ -24,6 +24,9 @@ const TimetableTeacherPage = lazy(() =>
 const TimetableRoomPage = lazy(() =>
   import('../features/timetable/TimetableSubPages').then((m) => ({ default: m.TimetableRoomPage }))
 );
+const SavedTimetablesPage = lazy(() =>
+  import('../features/timetable/SavedTimetablesPage').then((m) => ({ default: m.SavedTimetablesPage }))
+);
 const TeachersPage = lazy(() =>
   import('../features/teachers/TeachersPage').then((m) => ({ default: m.TeachersPage }))
 );
@@ -109,6 +112,7 @@ export function AppRouter() {
           {/* Timetable Routes */}
           <Route path="/timetable" element={<Navigate to="/timetable/weekly" replace />} />
           <Route path="/timetable/generate" element={<TimetableGeneratePage />} />
+          <Route path="/timetable/saved" element={<SavedTimetablesPage />} />
           <Route path="/timetable/editor" element={<TimetableEditorPage />} />
           <Route path="/timetable/weekly" element={<TimetableWeeklyPage />} />
           <Route path="/timetable/daily" element={<TimetableDailyPage />} />

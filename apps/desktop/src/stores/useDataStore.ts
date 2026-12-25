@@ -139,6 +139,50 @@ export interface PairSlotConfig {
   end: string;
 }
 
+export interface ImportBatch {
+  id: string;
+  fileName: string;
+  source: 'excel' | 'xml' | 'json' | 'csv';
+  importedAt: string;
+  teacherIds: string[];
+  groupIds: string[];
+  subjectIds: string[];
+  roomIds: string[];
+  lessonIds: string[];
+  timetableIds: string[];
+  counts: {
+    teachers: number;
+    groups: number;
+    subjects: number;
+    rooms: number;
+    lessons: number;
+    timetable: number;
+  };
+}
+
+export interface SavedTimetable {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  locked: boolean;
+  entries: TimetableEntry[];
+  groupCount: number;
+  entryCount: number;
+  pairSlotsSnapshot: PairSlotConfig[];
+  closedDaysSnapshot: number[];
+}
+
+export interface RemovalSummary {
+  batches: number;
+  teachers: number;
+  groups: number;
+  subjects: number;
+  rooms: number;
+  lessons: number;
+  timetable: number;
+}
+
 const DEFAULT_PAIR_SLOTS: PairSlotConfig[] = [
   { start: '08:00', end: '09:20' },
   { start: '09:30', end: '10:50' },
@@ -159,6 +203,10 @@ interface DataState {
   constraints: Constraint[];
   timetableId: string | null;
   timetable: TimetableEntry[];
+  savedTimetables: SavedTimetable[];
+  activeSavedId: string | null;
+  activeSavedLocked: boolean;
+  importHistory: ImportBatch[];
   conflicts: Conflict[];
   chatMessages: ChatMessage[];
   backups: BackupRecord[];
@@ -232,6 +280,12 @@ interface DataState {
   updateTimetableEntry: (id: string, updates: Partial<TimetableEntry>) => void;
   deleteTimetableEntry: (id: string) => void;
   moveTimetableEntry: (id: string, newDay: number, newSlot: number) => void;
+  archiveCurrentTimetable: (name?: string) => SavedTimetable | null;
+  startNewTimetable: (archiveName?: string, saveCurrentFirst?: boolean) => SavedTimetable | null;
+  openSavedTimetable: (id: string, mode: 'view' | 'clone') => boolean;
+  renameSavedTimetable: (id: string, name: string) => void;
+  toggleLockSavedTimetable: (id: string) => void;
+  deleteSavedTimetable: (id: string) => void;
 
   // Conflicts
   setConflicts: (c: Conflict[]) => void;
@@ -265,18 +319,28 @@ interface DataState {
   toggleGroupBlockedPair: (groupId: string, day: number, slot: number) => void;
   clearGroupBlocks: () => void;
   clearTeacherBlocks: () => void;
+  clearSubjectBlocks: () => void;
+  toggleSubjectBlockedAllWeek: (subjectId: string) => void;
 
   // Import & Clear
-  importData: (data: { teachers?: Omit<Teacher, 'id' | 'createdAt'>[] | any[]; groups?: Omit<Group, 'id' | 'createdAt'>[] | any[]; subjects?: Omit<Subject, 'id' | 'createdAt'>[] | any[]; rooms?: Omit<Room, 'id' | 'createdAt'>[] | any[]; lessons?: Omit<Lesson, 'id' | 'createdAt'>[] | any[] }) => void;
-  applyExcelImport: (payload: {
-    teachers: Teacher[];
-    groups: Group[];
-    subjects: Subject[];
-    rooms: Room[];
-    lessons: Lesson[];
-    timetable: TimetableEntry[];
-    replaceTimetable?: boolean;
-  }) => void;
+  importData: (
+    data: { teachers?: Omit<Teacher, 'id' | 'createdAt'>[] | any[]; groups?: Omit<Group, 'id' | 'createdAt'>[] | any[]; subjects?: Omit<Subject, 'id' | 'createdAt'>[] | any[]; rooms?: Omit<Room, 'id' | 'createdAt'>[] | any[]; lessons?: Omit<Lesson, 'id' | 'createdAt'>[] | any[] },
+    importMeta?: { fileName: string; source: ImportBatch['source'] }
+  ) => void;
+  applyExcelImport: (
+    payload: {
+      teachers: Teacher[];
+      groups: Group[];
+      subjects: Subject[];
+      rooms: Room[];
+      lessons: Lesson[];
+      timetable: TimetableEntry[];
+      replaceTimetable?: boolean;
+    },
+    importMeta?: { fileName: string; source: 'excel' }
+  ) => void;
+  removeImportBatch: (batchId: string) => RemovalSummary;
+  removeAddedSince: (cutoffIso: string) => RemovalSummary;
   clearAllData: () => void;
 
 }
@@ -302,6 +366,10 @@ export const useDataStore = create<DataState>()(
       constraints: [],
       timetableId: null,
       timetable: [],
+      savedTimetables: [],
+      activeSavedId: null,
+      activeSavedLocked: false,
+      importHistory: [],
       conflicts: [],
       chatMessages: [],
       backups: [],
@@ -540,6 +608,129 @@ export const useDataStore = create<DataState>()(
       moveTimetableEntry: (id, newDay, newSlot) => set((s) => ({
         timetable: s.timetable.map((e) => (e.id === id ? { ...e, day: newDay, slot: newSlot } : e)),
       })),
+      archiveCurrentTimetable: (customName) => {
+        const state = get();
+        if (state.timetable.length === 0) return null;
+        const lessonGroupMap = new Map(state.lessons.map((l) => [l.id, l.groupId]));
+        const gSet = new Set<string>();
+        for (const e of state.timetable) {
+          const gid = lessonGroupMap.get(e.lessonId);
+          if (gid) gSet.add(gid);
+        }
+        const ts = now();
+        const saved: SavedTimetable = {
+          id: uid(),
+          name:
+            customName?.trim() ||
+            `Jadval #${state.savedTimetables.length + 1} (${new Date().toLocaleDateString('uz-UZ')} ${new Date().toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' })})`,
+          createdAt: ts,
+          updatedAt: ts,
+          locked: true,
+          entries: state.timetable.map((e) => ({ ...e })),
+          groupCount: gSet.size,
+          entryCount: state.timetable.length,
+          pairSlotsSnapshot: state.pairSlots.map((p) => ({ ...p })),
+          closedDaysSnapshot: [...state.closedDays],
+        };
+        set((s) => ({
+          savedTimetables: [...s.savedTimetables, saved].slice(-50),
+        }));
+        return saved;
+      },
+      startNewTimetable: (archiveName, saveCurrentFirst = true) => {
+        const state = get();
+        let archived: SavedTimetable | null = null;
+        if (saveCurrentFirst && state.timetable.length > 0 && !state.activeSavedLocked) {
+          archived = get().archiveCurrentTimetable(archiveName);
+        }
+        set({
+          timetable: [],
+          timetableId: null,
+          activeSavedId: null,
+          activeSavedLocked: false,
+          conflicts: [],
+        });
+        return archived;
+      },
+      openSavedTimetable: (id, mode) => {
+        const state = get();
+        const target = state.savedTimetables.find((x) => x.id === id);
+        if (!target) return false;
+        // Preserve current editable timetable untouched before switching away.
+        if (state.timetable.length > 0 && !state.activeSavedLocked && state.activeSavedId !== id) {
+          get().archiveCurrentTimetable();
+        }
+        if (mode === 'clone') {
+          set({
+            timetable: target.entries.map((e) => ({ ...e, id: uid() })),
+            timetableId: null,
+            activeSavedId: null,
+            activeSavedLocked: false,
+            pairSlots:
+              target.pairSlotsSnapshot?.length > 0
+                ? target.pairSlotsSnapshot.map((p) => ({ ...p }))
+                : state.pairSlots,
+            closedDays: Array.isArray(target.closedDaysSnapshot)
+              ? [...target.closedDaysSnapshot]
+              : state.closedDays,
+            conflicts: [],
+          });
+        } else {
+          set({
+            timetable: target.entries.map((e) => ({ ...e })),
+            timetableId: target.id,
+            activeSavedId: target.id,
+            activeSavedLocked: target.locked,
+            pairSlots:
+              target.pairSlotsSnapshot?.length > 0
+                ? target.pairSlotsSnapshot.map((p) => ({ ...p }))
+                : state.pairSlots,
+            closedDays: Array.isArray(target.closedDaysSnapshot)
+              ? [...target.closedDaysSnapshot]
+              : state.closedDays,
+            conflicts: [],
+          });
+        }
+        return true;
+      },
+      renameSavedTimetable: (id, name) => {
+        const trimmed = name.trim();
+        if (!trimmed) return;
+        set((s) => ({
+          savedTimetables: s.savedTimetables.map((x) =>
+            x.id === id ? { ...x, name: trimmed, updatedAt: now() } : x
+          ),
+        }));
+      },
+      toggleLockSavedTimetable: (id) =>
+        set((s) => {
+          const next = s.savedTimetables.map((x) =>
+            x.id === id ? { ...x, locked: !x.locked, updatedAt: now() } : x
+          );
+          const active = next.find((x) => x.id === s.activeSavedId);
+          return {
+            savedTimetables: next,
+            activeSavedLocked: active ? active.locked : s.activeSavedLocked,
+          };
+        }),
+      deleteSavedTimetable: (id) => {
+        const state = get();
+        if (isTauriRuntime()) {
+          const { geminiApiKey: _omit, ...safeCopy } = extractPersistableData(state);
+          void createDiskBackupSafe(
+            `Arxiv jadval o'chirishdan oldin — ${new Date().toLocaleString('uz-UZ')}`,
+            JSON.stringify(safeCopy),
+            'safety'
+          ).then(async () => {
+            const fresh = await listDiskBackupsSafe();
+            get().setBackupsFromDisk(fresh);
+          });
+        }
+        set((s) => ({
+          savedTimetables: s.savedTimetables.filter((x) => x.id !== id),
+          ...(s.activeSavedId === id ? { activeSavedId: null, activeSavedLocked: false } : {}),
+        }));
+      },
 
       // Conflicts
       setConflicts: (c) => set({ conflicts: c }),
@@ -689,6 +880,10 @@ export const useDataStore = create<DataState>()(
           autoRules: Array.isArray(data.autoRules) && data.autoRules.length > 0 ? data.autoRules : cur.autoRules,
           timetableId: data.timetableId ?? cur.timetableId,
           timetable: Array.isArray(data.timetable) ? data.timetable : cur.timetable,
+          savedTimetables: Array.isArray(data.savedTimetables) ? data.savedTimetables : cur.savedTimetables,
+          activeSavedId: data.activeSavedId ?? cur.activeSavedId,
+          activeSavedLocked: typeof data.activeSavedLocked === 'boolean' ? data.activeSavedLocked : cur.activeSavedLocked,
+          importHistory: Array.isArray(data.importHistory) ? data.importHistory : cur.importHistory,
           conflicts: Array.isArray(data.conflicts) ? data.conflicts : cur.conflicts,
           chatMessages: Array.isArray(data.chatMessages) ? data.chatMessages : cur.chatMessages,
           institutionName: typeof data.institutionName === 'string' ? data.institutionName : cur.institutionName,
@@ -776,37 +971,84 @@ export const useDataStore = create<DataState>()(
       }),
       clearGroupBlocks: () => set({ blockedGroupDays: {}, blockedGroupPairs: {} }),
       clearTeacherBlocks: () => set({ blockedTeacherDays: {}, blockedTeacherPairs: {} }),
+      clearSubjectBlocks: () => set({ blockedSubjectDays: {}, blockedSubjectPairs: {} }),
+      toggleSubjectBlockedAllWeek: (subjectId) => set((s) => {
+        const cur = s.blockedSubjectDays[subjectId] || [];
+        const allClosed = [0, 1, 2, 3, 4, 5].every((d) => cur.includes(d));
+        if (allClosed) {
+          const { [subjectId]: _d, ...restD } = s.blockedSubjectDays;
+          const { [subjectId]: _p, ...restP } = s.blockedSubjectPairs;
+          return { blockedSubjectDays: restD, blockedSubjectPairs: restP };
+        }
+        return {
+          blockedSubjectDays: { ...s.blockedSubjectDays, [subjectId]: [0, 1, 2, 3, 4, 5] },
+        };
+      }),
 
       // Import
-      importData: (data) => set((s) => ({
-        teachers: [
-          ...s.teachers,
-          ...(data.teachers || []).map((t: any) => ({ ...t, id: t.id || uid(), createdAt: t.createdAt || now() })),
-        ],
-        groups: [
-          ...s.groups,
-          ...(data.groups || []).map((g: any) => ({ ...g, id: g.id || uid(), createdAt: g.createdAt || now() })),
-        ],
-        subjects: [
-          ...s.subjects,
-          ...(data.subjects || []).map((sub: any) => ({
-            ...sub,
-            id: sub.id || uid(),
-            color: sub.color || SUBJECT_COLORS[colorIndex++ % SUBJECT_COLORS.length],
-            createdAt: sub.createdAt || now(),
-          })),
-        ],
-        rooms: [
-          ...s.rooms,
-          ...(data.rooms || []).map((r: any) => ({ ...r, id: r.id || uid(), createdAt: r.createdAt || now() })),
-        ],
-        lessons: [
-          ...s.lessons,
-          ...(data.lessons || []).map((l: any) => ({ ...l, id: l.id || uid(), createdAt: l.createdAt || now() })),
-        ]
-      })),
+      importData: (data, importMeta) => {
+        const ts = now();
+        const addedTeachers: Teacher[] = (data.teachers || []).map((t: any) => ({
+          ...t,
+          id: t.id || uid(),
+          createdAt: t.createdAt || ts,
+        }));
+        const addedGroups: Group[] = (data.groups || []).map((g: any) => ({
+          ...g,
+          id: g.id || uid(),
+          createdAt: g.createdAt || ts,
+        }));
+        const addedSubjects: Subject[] = (data.subjects || []).map((sub: any) => ({
+          ...sub,
+          id: sub.id || uid(),
+          color: sub.color || SUBJECT_COLORS[colorIndex++ % SUBJECT_COLORS.length],
+          createdAt: sub.createdAt || ts,
+        }));
+        const addedRooms: Room[] = (data.rooms || []).map((r: any) => ({
+          ...r,
+          id: r.id || uid(),
+          createdAt: r.createdAt || ts,
+        }));
+        const addedLessons: Lesson[] = (data.lessons || []).map((l: any) => ({
+          ...l,
+          id: l.id || uid(),
+          createdAt: l.createdAt || ts,
+        }));
 
-      applyExcelImport: (payload) => {
+        const batch: ImportBatch | null = importMeta
+          ? {
+              id: uid(),
+              fileName: importMeta.fileName,
+              source: importMeta.source,
+              importedAt: ts,
+              teacherIds: addedTeachers.map((x) => x.id),
+              groupIds: addedGroups.map((x) => x.id),
+              subjectIds: addedSubjects.map((x) => x.id),
+              roomIds: addedRooms.map((x) => x.id),
+              lessonIds: addedLessons.map((x) => x.id),
+              timetableIds: [],
+              counts: {
+                teachers: addedTeachers.length,
+                groups: addedGroups.length,
+                subjects: addedSubjects.length,
+                rooms: addedRooms.length,
+                lessons: addedLessons.length,
+                timetable: 0,
+              },
+            }
+          : null;
+
+        set((s) => ({
+          teachers: [...s.teachers, ...addedTeachers],
+          groups: [...s.groups, ...addedGroups],
+          subjects: [...s.subjects, ...addedSubjects],
+          rooms: [...s.rooms, ...addedRooms],
+          lessons: [...s.lessons, ...addedLessons],
+          importHistory: batch ? [...s.importHistory, batch].slice(-100) : s.importHistory,
+        }));
+      },
+
+      applyExcelImport: (payload, importMeta) => {
         const state = get();
         if (isTauriRuntime() && (state.teachers.length > 0 || state.lessons.length > 0 || state.timetable.length > 0)) {
           const { geminiApiKey: _omit, ...safeCopy } = extractPersistableData(state);
@@ -819,17 +1061,213 @@ export const useDataStore = create<DataState>()(
             get().setBackupsFromDisk(fresh);
           });
         }
+        const ts = now();
+        const tWithTs = payload.teachers.map((x) => ({ ...x, createdAt: ts }));
+        const gWithTs = payload.groups.map((x) => ({ ...x, createdAt: ts }));
+        const sWithTs = payload.subjects.map((x) => ({ ...x, createdAt: ts }));
+        const rWithTs = payload.rooms.map((x) => ({ ...x, createdAt: ts }));
+        const lWithTs = payload.lessons.map((x) => ({ ...x, createdAt: ts }));
+
+        const batch: ImportBatch | null = importMeta
+          ? {
+              id: uid(),
+              fileName: importMeta.fileName,
+              source: importMeta.source,
+              importedAt: ts,
+              teacherIds: tWithTs.map((x) => x.id),
+              groupIds: gWithTs.map((x) => x.id),
+              subjectIds: sWithTs.map((x) => x.id),
+              roomIds: rWithTs.map((x) => x.id),
+              lessonIds: lWithTs.map((x) => x.id),
+              timetableIds: payload.timetable.map((x) => x.id),
+              counts: {
+                teachers: tWithTs.length,
+                groups: gWithTs.length,
+                subjects: sWithTs.length,
+                rooms: rWithTs.length,
+                lessons: lWithTs.length,
+                timetable: payload.timetable.length,
+              },
+            }
+          : null;
+
         set((s) => ({
-          teachers: payload.teachers.length > 0 ? [...s.teachers, ...payload.teachers] : s.teachers,
-          groups: payload.groups.length > 0 ? [...s.groups, ...payload.groups] : s.groups,
-          subjects: payload.subjects.length > 0 ? [...s.subjects, ...payload.subjects] : s.subjects,
-          rooms: payload.rooms.length > 0 ? [...s.rooms, ...payload.rooms] : s.rooms,
-          lessons: payload.lessons.length > 0 ? [...s.lessons, ...payload.lessons] : s.lessons,
+          teachers: tWithTs.length > 0 ? [...s.teachers, ...tWithTs] : s.teachers,
+          groups: gWithTs.length > 0 ? [...s.groups, ...gWithTs] : s.groups,
+          subjects: sWithTs.length > 0 ? [...s.subjects, ...sWithTs] : s.subjects,
+          rooms: rWithTs.length > 0 ? [...s.rooms, ...rWithTs] : s.rooms,
+          lessons: lWithTs.length > 0 ? [...s.lessons, ...lWithTs] : s.lessons,
           timetable: payload.timetable.length > 0
             ? (payload.replaceTimetable ? payload.timetable : [...s.timetable, ...payload.timetable])
             : s.timetable,
           conflicts: payload.replaceTimetable && payload.timetable.length > 0 ? [] : s.conflicts,
+          importHistory: batch ? [...s.importHistory, batch].slice(-100) : s.importHistory,
         }));
+      },
+
+      removeImportBatch: (batchId) => {
+        const state = get();
+        const batch = state.importHistory.find((b) => b.id === batchId);
+        if (!batch) {
+          return { batches: 0, teachers: 0, groups: 0, subjects: 0, rooms: 0, lessons: 0, timetable: 0 };
+        }
+        if (isTauriRuntime()) {
+          const { geminiApiKey: _omit, ...safeCopy } = extractPersistableData(state);
+          void createDiskBackupSafe(
+            `Importni olib tashlashdan oldin (${batch.fileName}) — ${new Date().toLocaleString('uz-UZ')}`,
+            JSON.stringify(safeCopy),
+            'safety'
+          ).then(async () => {
+            const fresh = await listDiskBackupsSafe();
+            get().setBackupsFromDisk(fresh);
+          });
+        }
+        const rmT = new Set(batch.teacherIds);
+        const rmG = new Set(batch.groupIds);
+        const rmS = new Set(batch.subjectIds);
+        const rmR = new Set(batch.roomIds);
+        const rmL = new Set(batch.lessonIds);
+        const rmTT = new Set(batch.timetableIds);
+
+        const nextTeachers = state.teachers.filter((x) => !rmT.has(x.id));
+        const nextGroups = state.groups.filter((x) => !rmG.has(x.id));
+        const nextSubjects = state.subjects.filter((x) => !rmS.has(x.id));
+        const nextRooms = state.rooms.filter((x) => !rmR.has(x.id));
+        const nextLessons = state.lessons
+          .filter((l) => !rmL.has(l.id) && !rmG.has(l.groupId) && !rmS.has(l.subjectId))
+          .map((l) => ({ ...l, teacherIds: l.teacherIds.filter((tid) => !rmT.has(tid)) }))
+          .filter((l) => l.teacherIds.length > 0);
+        const keptLessonIds = new Set(nextLessons.map((l) => l.id));
+        const nextTimetable = state.timetable.filter(
+          (e) => !rmTT.has(e.id) && keptLessonIds.has(e.lessonId) && !rmR.has(e.roomId)
+        );
+        const strip = <T,>(rec: Record<string, T>, ids: Set<string>) =>
+          Object.fromEntries(Object.entries(rec).filter(([k]) => !ids.has(k)));
+
+        const summary: RemovalSummary = {
+          batches: 1,
+          teachers: state.teachers.length - nextTeachers.length,
+          groups: state.groups.length - nextGroups.length,
+          subjects: state.subjects.length - nextSubjects.length,
+          rooms: state.rooms.length - nextRooms.length,
+          lessons: state.lessons.length - nextLessons.length,
+          timetable: state.timetable.length - nextTimetable.length,
+        };
+
+        set({
+          teachers: nextTeachers,
+          groups: nextGroups,
+          subjects: nextSubjects,
+          rooms: nextRooms,
+          lessons: nextLessons,
+          timetable: nextTimetable,
+          importHistory: state.importHistory.filter((b) => b.id !== batchId),
+          blockedTeacherDays: strip(state.blockedTeacherDays, rmT),
+          blockedTeacherPairs: strip(state.blockedTeacherPairs, rmT),
+          blockedGroupDays: strip(state.blockedGroupDays, rmG),
+          blockedGroupPairs: strip(state.blockedGroupPairs, rmG),
+          blockedSubjectDays: strip(state.blockedSubjectDays, rmS),
+          blockedSubjectPairs: strip(state.blockedSubjectPairs, rmS),
+          conflicts: [],
+        });
+        return summary;
+      },
+
+      removeAddedSince: (cutoffIso) => {
+        const cutoffMs = new Date(cutoffIso).getTime();
+        if (Number.isNaN(cutoffMs)) {
+          return { batches: 0, teachers: 0, groups: 0, subjects: 0, rooms: 0, lessons: 0, timetable: 0 };
+        }
+        const state = get();
+        const isAfter = (iso?: string) => {
+          if (!iso) return false;
+          const ms = new Date(iso).getTime();
+          return !Number.isNaN(ms) && ms >= cutoffMs;
+        };
+
+        const rmBatches = state.importHistory.filter((b) => isAfter(b.importedAt));
+        const rmT = new Set<string>(state.teachers.filter((x) => isAfter(x.createdAt)).map((x) => x.id));
+        const rmG = new Set<string>(state.groups.filter((x) => isAfter(x.createdAt)).map((x) => x.id));
+        const rmS = new Set<string>(state.subjects.filter((x) => isAfter(x.createdAt)).map((x) => x.id));
+        const rmR = new Set<string>(state.rooms.filter((x) => isAfter(x.createdAt)).map((x) => x.id));
+        const rmL = new Set<string>(state.lessons.filter((x) => isAfter(x.createdAt)).map((x) => x.id));
+        const rmTT = new Set<string>();
+        for (const b of rmBatches) {
+          b.teacherIds.forEach((id) => rmT.add(id));
+          b.groupIds.forEach((id) => rmG.add(id));
+          b.subjectIds.forEach((id) => rmS.add(id));
+          b.roomIds.forEach((id) => rmR.add(id));
+          b.lessonIds.forEach((id) => rmL.add(id));
+          b.timetableIds.forEach((id) => rmTT.add(id));
+        }
+
+        const nothing =
+          rmBatches.length === 0 &&
+          rmT.size === 0 &&
+          rmG.size === 0 &&
+          rmS.size === 0 &&
+          rmR.size === 0 &&
+          rmL.size === 0 &&
+          rmTT.size === 0;
+        if (nothing) {
+          return { batches: 0, teachers: 0, groups: 0, subjects: 0, rooms: 0, lessons: 0, timetable: 0 };
+        }
+
+        if (isTauriRuntime()) {
+          const { geminiApiKey: _omit, ...safeCopy } = extractPersistableData(state);
+          void createDiskBackupSafe(
+            `Vaqt bo'yicha o'chirishdan oldin — ${new Date().toLocaleString('uz-UZ')}`,
+            JSON.stringify(safeCopy),
+            'safety'
+          ).then(async () => {
+            const fresh = await listDiskBackupsSafe();
+            get().setBackupsFromDisk(fresh);
+          });
+        }
+
+        const nextTeachers = state.teachers.filter((x) => !rmT.has(x.id));
+        const nextGroups = state.groups.filter((x) => !rmG.has(x.id));
+        const nextSubjects = state.subjects.filter((x) => !rmS.has(x.id));
+        const nextRooms = state.rooms.filter((x) => !rmR.has(x.id));
+        const nextLessons = state.lessons
+          .filter((l) => !rmL.has(l.id) && !rmG.has(l.groupId) && !rmS.has(l.subjectId))
+          .map((l) => ({ ...l, teacherIds: l.teacherIds.filter((tid) => !rmT.has(tid)) }))
+          .filter((l) => l.teacherIds.length > 0);
+        const keptLessonIds = new Set(nextLessons.map((l) => l.id));
+        const nextTimetable = state.timetable.filter(
+          (e) => !rmTT.has(e.id) && keptLessonIds.has(e.lessonId) && !rmR.has(e.roomId)
+        );
+        const rmBatchIds = new Set(rmBatches.map((b) => b.id));
+        const strip = <T,>(rec: Record<string, T>, ids: Set<string>) =>
+          Object.fromEntries(Object.entries(rec).filter(([k]) => !ids.has(k)));
+
+        const summary: RemovalSummary = {
+          batches: rmBatches.length,
+          teachers: state.teachers.length - nextTeachers.length,
+          groups: state.groups.length - nextGroups.length,
+          subjects: state.subjects.length - nextSubjects.length,
+          rooms: state.rooms.length - nextRooms.length,
+          lessons: state.lessons.length - nextLessons.length,
+          timetable: state.timetable.length - nextTimetable.length,
+        };
+
+        set({
+          teachers: nextTeachers,
+          groups: nextGroups,
+          subjects: nextSubjects,
+          rooms: nextRooms,
+          lessons: nextLessons,
+          timetable: nextTimetable,
+          importHistory: state.importHistory.filter((b) => !rmBatchIds.has(b.id)),
+          blockedTeacherDays: strip(state.blockedTeacherDays, rmT),
+          blockedTeacherPairs: strip(state.blockedTeacherPairs, rmT),
+          blockedGroupDays: strip(state.blockedGroupDays, rmG),
+          blockedGroupPairs: strip(state.blockedGroupPairs, rmG),
+          blockedSubjectDays: strip(state.blockedSubjectDays, rmS),
+          blockedSubjectPairs: strip(state.blockedSubjectPairs, rmS),
+          conflicts: [],
+        });
+        return summary;
       },
 
       clearAllData: () => {

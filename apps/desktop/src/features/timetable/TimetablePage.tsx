@@ -1,7 +1,7 @@
 import { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useDataStore, type TimetableEntry } from '../../stores/useDataStore';
-import { Calendar, Clock, Loader2, Trash2, Printer, FileText, FileSpreadsheet, Image as ImageIcon, ChevronDown, Sparkles, Filter, Users, UserCog, DoorOpen, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Calendar, Clock, Loader2, Trash2, Printer, FileText, FileSpreadsheet, Image as ImageIcon, ChevronDown, Sparkles, Filter, Users, UserCog, DoorOpen, AlertTriangle, CheckCircle2, Archive, Plus, Lock, Copy } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeFile } from '@tauri-apps/plugin-fs';
@@ -46,6 +46,11 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
     blockedGroupPairs,
     clearTimetable,
     institutionName,
+    savedTimetables,
+    activeSavedId,
+    activeSavedLocked,
+    startNewTimetable,
+    openSavedTimetable,
   } = useDataStore(
     useShallow((s) => ({
       lessons: s.lessons,
@@ -69,6 +74,11 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
       blockedGroupPairs: s.blockedGroupPairs,
       clearTimetable: s.clearTimetable,
       institutionName: s.institutionName,
+      savedTimetables: s.savedTimetables,
+      activeSavedId: s.activeSavedId,
+      activeSavedLocked: s.activeSavedLocked,
+      startNewTimetable: s.startNewTimetable,
+      openSavedTimetable: s.openSavedTimetable,
     }))
   );
   const SLOTS = useMemo(() => getSlotLabels(pairSlots), [pairSlots]);
@@ -425,7 +435,29 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
             </p>
           )}
         </div>
-        <div className="flex gap-2 relative">
+        <div className="flex flex-wrap gap-2 relative">
+          <button
+            type="button"
+            onClick={() => navigate('/timetable/saved')}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-card border border-border rounded-lg hover:bg-muted transition-colors font-medium text-sm"
+            title="Saqlangan eski jadvallarni ko'rish va boshqarish"
+          >
+            <Archive className="w-4 h-4 text-brand-600 dark:text-blue-300" />
+            Saqlanganlar{savedTimetables.length > 0 ? ` (${savedTimetables.length})` : ''}
+          </button>
+          {timetable.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                startNewTimetable(undefined, true);
+                navigate('/timetable/generate');
+              }}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-200 rounded-lg hover:bg-emerald-500/25 transition-colors font-semibold text-sm"
+              title="Oldingi jadvalni o'chirmasdan saqlab qolib, yangi jadval boshlash"
+            >
+              <Plus className="w-4 h-4" /> Yangi jadval
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowPairTimes(true)}
@@ -482,6 +514,24 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
           </button>
         </div>
       </div>
+
+      {activeSavedLocked && timetable.length > 0 && (
+        <div className="print:hidden glass-panel rounded-xl px-4 py-2.5 border-amber-400/50 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="inline-flex items-center gap-2 font-semibold text-amber-800 dark:text-amber-200">
+            <Lock className="w-4 h-4 shrink-0" />
+            Himoyalangan arxiv jadval ochiq — oldingi nusxa o&apos;zgartirilmaydi.
+          </span>
+          {activeSavedId && (
+            <button
+              type="button"
+              onClick={() => openSavedTimetable(activeSavedId, 'clone')}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+            >
+              <Copy className="w-3.5 h-3.5" /> Nusxa olib tahrirlash
+            </button>
+          )}
+        </div>
+      )}
 
       {lessons.length > 0 && timetable.length === 0 && (
         <div className="flex-1 bg-white dark:bg-slate-800 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 flex flex-col items-center justify-center p-8 text-center print:hidden shadow-sm mt-4">

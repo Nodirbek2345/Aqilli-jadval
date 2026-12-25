@@ -20,6 +20,8 @@ import {
   RotateCcw,
   ExternalLink,
   Search,
+  BookOpen,
+  Archive,
 } from 'lucide-react';
 import { useDataStore } from '../../stores/useDataStore';
 import { useTerminology } from '../../hooks/useTerminology';
@@ -47,7 +49,7 @@ const STEPS = [
   'Konfliktsiz jadval tayyor!',
 ];
 
-type ConfigTab = 'groups' | 'teachers' | 'global';
+type ConfigTab = 'groups' | 'teachers' | 'subjects' | 'global';
 
 export function TimetableGeneratePage() {
   const {
@@ -56,6 +58,7 @@ export function TimetableGeneratePage() {
     subjects,
     rooms,
     lessons,
+    timetable,
     constraints,
     pairSlots,
     closedDays,
@@ -71,12 +74,17 @@ export function TimetableGeneratePage() {
     toggleGroupBlockedPair,
     toggleTeacherBlockedDay,
     toggleTeacherBlockedPair,
+    toggleSubjectBlockedDay,
+    toggleSubjectBlockedPair,
     clearGroupBlocks,
     clearTeacherBlocks,
+    clearSubjectBlocks,
     setPreferEarlyDays,
     copyGroupLessons,
     setTimetable,
     setTimetableId,
+    archiveCurrentTimetable,
+    savedTimetables,
   } = useDataStore(
     useShallow((s) => ({
       teachers: s.teachers,
@@ -84,6 +92,7 @@ export function TimetableGeneratePage() {
       subjects: s.subjects,
       rooms: s.rooms,
       lessons: s.lessons,
+      timetable: s.timetable,
       constraints: s.constraints,
       pairSlots: s.pairSlots,
       closedDays: s.closedDays,
@@ -99,12 +108,17 @@ export function TimetableGeneratePage() {
       toggleGroupBlockedPair: s.toggleGroupBlockedPair,
       toggleTeacherBlockedDay: s.toggleTeacherBlockedDay,
       toggleTeacherBlockedPair: s.toggleTeacherBlockedPair,
+      toggleSubjectBlockedDay: s.toggleSubjectBlockedDay,
+      toggleSubjectBlockedPair: s.toggleSubjectBlockedPair,
       clearGroupBlocks: s.clearGroupBlocks,
       clearTeacherBlocks: s.clearTeacherBlocks,
+      clearSubjectBlocks: s.clearSubjectBlocks,
       setPreferEarlyDays: s.setPreferEarlyDays,
       copyGroupLessons: s.copyGroupLessons,
       setTimetable: s.setTimetable,
       setTimetableId: s.setTimetableId,
+      archiveCurrentTimetable: s.archiveCurrentTimetable,
+      savedTimetables: s.savedTimetables,
     }))
   );
   const { t } = useTerminology();
@@ -128,6 +142,9 @@ export function TimetableGeneratePage() {
   const [showPairTimes, setShowPairTimes] = useState(false);
   const [activeTab, setActiveTab] = useState<ConfigTab>('groups');
   const [teacherSearch, setTeacherSearch] = useState('');
+  const [subjectSearch, setSubjectSearch] = useState('');
+  const [keepPreviousTimetable, setKeepPreviousTimetable] = useState(true);
+  const [oldArchiveName, setOldArchiveName] = useState('');
 
   // Count custom blocks for clear tab badges
   const customBlockedGroupCount = useMemo(() => {
@@ -152,11 +169,28 @@ export function TimetableGeneratePage() {
     return ids.size;
   }, [blockedTeacherDays, blockedTeacherPairs]);
 
+  const customBlockedSubjectCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [id, days] of Object.entries(blockedSubjectDays)) {
+      if (days?.length) ids.add(id);
+    }
+    for (const [id, pairs] of Object.entries(blockedSubjectPairs)) {
+      if (pairs?.length) ids.add(id);
+    }
+    return ids.size;
+  }, [blockedSubjectDays, blockedSubjectPairs]);
+
   const filteredTeachers = useMemo(() => {
     const q = teacherSearch.trim().toLowerCase();
     if (!q) return teachers;
     return teachers.filter((x) => x.name.toLowerCase().includes(q));
   }, [teachers, teacherSearch]);
+
+  const filteredSubjects = useMemo(() => {
+    const q = subjectSearch.trim().toLowerCase();
+    if (!q) return subjects;
+    return subjects.filter((s) => s.name.toLowerCase().includes(q) || (s.shortName || '').toLowerCase().includes(q));
+  }, [subjects, subjectSearch]);
 
   // Per-group readiness check (no weekly load blockers)
   const readiness = useMemo(() => {
@@ -325,6 +359,9 @@ export function TimetableGeneratePage() {
         if (gid) coveredSet.add(gid);
       }
 
+      if (keepPreviousTimetable && timetable.length > 0) {
+        archiveCurrentTimetable(oldArchiveName.trim() || undefined);
+      }
       setTimetable(entries);
       setTimetableId(result.timetableId);
       setGenSummary({
@@ -459,6 +496,23 @@ export function TimetableGeneratePage() {
                     {customBlockedTeacherCount > 0 && (
                       <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${activeTab === 'teachers' ? 'bg-white/25 text-white' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'}`}>
                         {customBlockedTeacherCount}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('subjects')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                      activeTab === 'subjects'
+                        ? 'bg-brand-600 text-white shadow-sm'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    {t('subjects')} ({subjects.length})
+                    {customBlockedSubjectCount > 0 && (
+                      <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${activeTab === 'subjects' ? 'bg-white/25 text-white' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'}`}>
+                        {customBlockedSubjectCount}
                       </span>
                     )}
                   </button>
@@ -749,7 +803,140 @@ export function TimetableGeneratePage() {
                 </div>
               )}
 
-              {/* TAB 3: Global Institution-wide Closed Days */}
+              {/* TAB 3: Per-Subject / Module Day/Para Matrix */}
+              {activeTab === 'subjects' && (
+                <div className="p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Yopilgan kun yoki parada tanlangan fan/modul <strong>hech bir guruhga qo&apos;yilmaydi.</strong>
+                    </p>
+                    <div className="flex items-center gap-2">
+                      {subjects.length > 5 && (
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="text"
+                            value={subjectSearch}
+                            onChange={(e) => setSubjectSearch(e.target.value)}
+                            placeholder={`${t('subject')} qidirish...`}
+                            className="pl-7 pr-2.5 py-1 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 w-44"
+                          />
+                        </div>
+                      )}
+                      {customBlockedSubjectCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={clearSubjectBlocks}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-700"
+                        >
+                          <RotateCcw className="w-3 h-3" /> Hammasini ochish
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {filteredSubjects.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-slate-500">
+                      {subjects.length === 0 ? `Hali ${t('subjects').toLowerCase()} kiritilmagan.` : 'Qidiruv natijasi topilmadi.'}
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto max-h-[380px] overflow-y-auto custom-scrollbar bg-white/40 dark:bg-slate-900/30 rounded-xl border border-border/70">
+                      <table className="w-full text-xs border-collapse min-w-[740px]">
+                        <thead className="sticky top-0 z-10">
+                          <tr className="bg-slate-50 dark:bg-slate-800">
+                            <th className="text-left px-3 py-2 font-bold border-b border-r min-w-[160px]">{t('subject')}</th>
+                            {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
+                              const globalClosed = closedDays.includes(dIdx);
+                              return (
+                                <th
+                                  key={day}
+                                  className={`text-center px-1.5 py-2 font-bold border-b border-r ${
+                                    globalClosed ? 'bg-rose-50 dark:bg-rose-950/30 text-rose-500 line-through' : ''
+                                  }`}
+                                >
+                                  {day}
+                                </th>
+                              );
+                            })}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {filteredSubjects.map((sub) => {
+                            const dayBlocks = new Set(blockedSubjectDays[sub.id] || []);
+                            const pairBlocks = new Set(blockedSubjectPairs[sub.id] || []);
+                            return (
+                              <tr key={sub.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                                <td className="px-3 py-2 border-r font-semibold text-slate-800 dark:text-slate-100">
+                                  <div className="flex items-center gap-2">
+                                    <span
+                                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: sub.color }}
+                                    />
+                                    <span className="truncate">{sub.name}</span>
+                                  </div>
+                                </td>
+                                {SCHEDULE_DAY_LABELS.map((day, dIdx) => {
+                                  const globalClosed = closedDays.includes(dIdx);
+                                  if (globalClosed) {
+                                    return (
+                                      <td
+                                        key={day}
+                                        className="px-1 py-1.5 border-r text-center bg-slate-100/80 dark:bg-slate-800/50 text-[10px] text-slate-400"
+                                      >
+                                        Umumiy yopiq
+                                      </td>
+                                    );
+                                  }
+                                  const whole = dayBlocks.has(dIdx);
+                                  return (
+                                    <td key={day} className="px-1 py-1 border-r align-middle">
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleSubjectBlockedDay(sub.id, dIdx)}
+                                        className={`w-full mb-1 py-0.5 rounded text-[10px] font-bold flex items-center justify-center gap-0.5 transition-colors ${
+                                          whole
+                                            ? 'bg-rose-500 text-white hover:bg-rose-600'
+                                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:border-emerald-800 dark:text-emerald-300'
+                                        }`}
+                                      >
+                                        {whole ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
+                                        {whole ? 'Yopiq' : 'Ochiq'}
+                                      </button>
+                                      <div className="grid grid-cols-4 gap-0.5">
+                                        {Array.from({ length: pairCount }).map((_, sIdx) => {
+                                          const pBlocked = whole || pairBlocks.has(`${dIdx}-${sIdx}`);
+                                          return (
+                                            <button
+                                              key={sIdx}
+                                              type="button"
+                                              disabled={whole}
+                                              onClick={() => toggleSubjectBlockedPair(sub.id, dIdx, sIdx)}
+                                              title={`${sub.name} — ${day}, ${sIdx + 1}-para`}
+                                              className={`py-0.5 rounded text-[9px] font-bold transition-colors ${
+                                                pBlocked
+                                                  ? 'bg-rose-500/85 text-white'
+                                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-emerald-100'
+                                              } ${whole ? 'opacity-60 cursor-not-allowed' : ''}`}
+                                            >
+                                              {sIdx + 1}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 4: Global Institution-wide Closed Days */}
               {activeTab === 'global' && (
                 <div className="p-4 space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -839,6 +1026,45 @@ export function TimetableGeneratePage() {
             {errorMsg && (
               <div className="p-3.5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 rounded-xl text-xs font-semibold text-left">
                 {errorMsg}
+              </div>
+            )}
+
+            {/* Preserve Previous Timetable as Locked Archive */}
+            {timetable.length > 0 && (
+              <div className="p-3.5 rounded-xl border border-emerald-400/40 bg-emerald-500/10 flex flex-wrap items-center justify-between gap-3 text-left text-xs">
+                <label className="flex items-start gap-2.5 cursor-pointer flex-1 min-w-[240px]">
+                  <input
+                    type="checkbox"
+                    checked={keepPreviousTimetable}
+                    onChange={(e) => setKeepPreviousTimetable(e.target.checked)}
+                    className="mt-0.5 rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>
+                    <strong className="flex items-center gap-1.5 text-emerald-800 dark:text-emerald-200">
+                      <Archive className="w-3.5 h-3.5" /> Oldingi jadvalni o&apos;chirmasdan saqlab qolish ({timetable.length} para)
+                    </strong>
+                    <span className="text-[11px] text-slate-600 dark:text-slate-300 block mt-0.5">
+                      Yangi jadval tuzilganda oldingi jadval <strong>himoyalangan arxiv</strong> sifatida saqlanadi va o&apos;zgartirilmaydi.
+                    </span>
+                  </span>
+                </label>
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  {keepPreviousTimetable && (
+                    <input
+                      type="text"
+                      value={oldArchiveName}
+                      onChange={(e) => setOldArchiveName(e.target.value)}
+                      placeholder={`Eski jadval nomi (ixtiyoriy)`}
+                      className="px-2.5 py-1.5 rounded-lg border text-xs w-48"
+                    />
+                  )}
+                  <Link
+                    to="/timetable/saved"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border/70 bg-card text-xs font-semibold hover:bg-muted"
+                  >
+                    Saqlanganlar ({savedTimetables.length})
+                  </Link>
+                </div>
               </div>
             )}
 
