@@ -5,7 +5,6 @@ import { useDataStore, type Lesson } from '../../stores/useDataStore';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import {
-  countOpenSlotsForEntity,
   getMaxWeekSlots,
   getNormalizedPairSlots,
 } from '../../lib/scheduleConfig';
@@ -18,8 +17,6 @@ export function LessonsPage() {
     subjects,
     pairSlots,
     closedDays,
-    blockedTeacherDays,
-    blockedTeacherPairs,
     addLessonsBulk,
     updateLesson,
     copyGroupLessons,
@@ -33,8 +30,6 @@ export function LessonsPage() {
       subjects: s.subjects,
       pairSlots: s.pairSlots,
       closedDays: s.closedDays,
-      blockedTeacherDays: s.blockedTeacherDays,
-      blockedTeacherPairs: s.blockedTeacherPairs,
       addLessonsBulk: s.addLessonsBulk,
       updateLesson: s.updateLesson,
       copyGroupLessons: s.copyGroupLessons,
@@ -51,6 +46,8 @@ export function LessonsPage() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [filterGroupId, setFilterGroupId] = useState<string>('ALL');
   const [notice, setNotice] = useState<{ kind: 'ok' | 'warn'; text: string } | null>(null);
+  const [modalGroupSearch, setModalGroupSearch] = useState('');
+  const [modalTeacherSearch, setModalTeacherSearch] = useState('');
 
   const [form, setForm] = useState<{
     subjectId: string;
@@ -112,31 +109,6 @@ export function LessonsPage() {
     return best;
   }, [groups, groupStats]);
 
-  // Teacher weekly load alerts across ALL groups
-  const teacherLoadWarnings = useMemo(() => {
-    const loads = new Map<string, number>();
-    for (const l of lessons) {
-      for (const tid of l.teacherIds) {
-        loads.set(tid, (loads.get(tid) || 0) + l.weeklyHours);
-      }
-    }
-    const critical: { name: string; hours: number; openSlots: number }[] = [];
-    const soft: { name: string; hours: number; max: number }[] = [];
-    for (const t of teachers) {
-      const h = loads.get(t.id) || 0;
-      const openSlots = countOpenSlotsForEntity({
-        entityId: t.id,
-        blockedDays: blockedTeacherDays,
-        blockedPairs: blockedTeacherPairs,
-        closedDays,
-        pairCount,
-      });
-      if (h > openSlots) critical.push({ name: t.name, hours: h, openSlots });
-      else if (h > t.maxHoursPerWeek) soft.push({ name: t.name, hours: h, max: t.maxHoursPerWeek });
-    }
-    return { critical, soft };
-  }, [lessons, teachers, blockedTeacherDays, blockedTeacherPairs, closedDays, pairCount]);
-
   const filteredLessons = useMemo(() => {
     if (filterGroupId === 'ALL') return lessons;
     return lessons.filter((l) => l.groupId === filterGroupId);
@@ -149,6 +121,8 @@ export function LessonsPage() {
 
   const openAdd = () => {
     setEditingLesson(null);
+    setModalGroupSearch('');
+    setModalTeacherSearch('');
     setForm({
       subjectId: subjects[0]?.id || '',
       teacherIds: teachers.length > 0 ? [teachers[0].id] : [],
@@ -162,13 +136,15 @@ export function LessonsPage() {
 
   const openEdit = (lesson: Lesson) => {
     setEditingLesson(lesson);
+    setModalGroupSearch('');
+    setModalTeacherSearch('');
     setForm({
       subjectId: lesson.subjectId,
       teacherIds: [...lesson.teacherIds],
       groupIds: [lesson.groupId],
       weeklyHours: lesson.weeklyHours,
       teachingMode: lesson.teachingMode === 'SplitTeaching' ? 'SplitTeaching' : 'TeamTeaching',
-      skipDuplicates: false,
+      skipDuplicates: true,
     });
     setShowModal(true);
   };
@@ -194,14 +170,40 @@ export function LessonsPage() {
       form.teacherIds.length > 1 ? form.teachingMode : 'TeamTeaching';
 
     if (editingLesson) {
+      const [primaryGroupId, ...extraGroupIds] = form.groupIds;
       updateLesson(editingLesson.id, {
         subjectId: form.subjectId,
         teacherIds: form.teacherIds,
-        groupId: form.groupIds[0],
+        groupId: primaryGroupId,
         weeklyHours: form.weeklyHours,
         teachingMode: mode,
       });
-      setNotice({ kind: 'ok', text: 'Dars muvaffaqiyatli yangilandi.' });
+
+      if (extraGroupIds.length > 0) {
+        const existingGS = new Set(lessons.map((l) => `${l.groupId}|${l.subjectId}`));
+        const extraItems: Omit<Lesson, 'id' | 'createdAt'>[] = [];
+        let skipped = 0;
+        for (const gId of extraGroupIds) {
+          if (form.skipDuplicates && existingGS.has(`${gId}|${form.subjectId}`)) {
+            skipped++;
+            continue;
+          }
+          extraItems.push({
+            subjectId: form.subjectId,
+            teacherIds: [...form.teacherIds],
+            groupId: gId,
+            weeklyHours: form.weeklyHours,
+            teachingMode: mode,
+          });
+        }
+        const added = addLessonsBulk(extraItems);
+        setNotice({
+          kind: 'ok',
+          text: `Dars yangilandi va qo'shimcha ${added} ta guruhga biriktirildi${skipped > 0 ? ` (${skipped} tasida mavjud edi)` : ''}.`,
+        });
+      } else {
+        setNotice({ kind: 'ok', text: 'Dars muvaffaqiyatli yangilandi.' });
+      }
       setShowModal(false);
       return;
     }
@@ -316,14 +318,13 @@ export function LessonsPage() {
   };
 
   const noData = teachers.length === 0 || groups.length === 0 || subjects.length === 0;
-  const selectedSubject = subjectMap.get(form.subjectId);
 
   return (
     <div className="h-full flex flex-col gap-3.5">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-2xl font-bold">Darslar (Yuklamalar)</h2>
+          <h2 className="text-2xl font-bold">Darslar</h2>
           <p className="text-xs text-muted-foreground mt-0.5">
             {lessons.length} ta dars · {totalWeeklyHours} para/hafta · {filledGroups.length}/{groups.length} guruhda dars bor · limit: {maxWeekSlots} para/hafta
           </p>
@@ -414,32 +415,7 @@ export function LessonsPage() {
         </div>
       )}
 
-      {/* Teacher overload warnings */}
-      {(teacherLoadWarnings.critical.length > 0 || teacherLoadWarnings.soft.length > 0) && (
-        <div
-          className={`flex items-start gap-2.5 px-4 py-2.5 rounded-xl border text-xs ${
-            teacherLoadWarnings.critical.length > 0
-              ? 'bg-red-50 border-red-200 text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300'
-              : 'bg-amber-50 border-amber-200 text-amber-700 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300'
-          }`}
-        >
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <div className="space-y-0.5">
-            {teacherLoadWarnings.critical.map((w) => (
-              <div key={w.name}>
-                <strong>{w.name}</strong>: jami <strong>{w.hours} para/hafta</strong> (ochiq joy: {w.openSlots} para! Jadval tuzib bo&apos;lmaydi — ba&apos;zi guruhlarga boshqa o&apos;qituvchi qo&apos;ying yoki yopiq kun/paralarni oching).
-              </div>
-            ))}
-            {teacherLoadWarnings.soft.map((w) => (
-              <div key={w.name}>
-                <strong>{w.name}</strong>: jami <strong>{w.hours} para/hafta</strong> (belgilangan limit: {w.max} para).
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Group filter pills with hours coverage */}
+      {/* Group filter pills */}
       {groups.length > 0 && (
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar">
           <button
@@ -573,18 +549,51 @@ export function LessonsPage() {
       <Modal
         isOpen={showModal}
         onClose={() => setShowModal(false)}
-        title={editingLesson ? 'Darsni tahrirlash' : 'Yangi dars (1 yoki barcha guruhlarga)'}
+        title={editingLesson ? 'Darsni tahrirlash (bir nechta guruhga qo\'llash mumkin)' : 'Yangi dars (1 yoki bir nechta guruhga)'}
       >
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium mb-1">
-              Fan *
-              {selectedSubject && (
-                <span className="ml-2 text-xs font-normal text-muted-foreground">
-                  (standart: {selectedSubject.weeklyHours} para/hafta)
-                </span>
+          {/* Selected summary right at the top so user ALWAYS sees full chosen names */}
+          {(form.teacherIds.length > 0 || form.groupIds.length > 0) && (
+            <div className="p-2.5 rounded-xl border border-blue-400/35 bg-blue-500/10 space-y-2 text-xs">
+              {form.teacherIds.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="font-bold text-brand-700 dark:text-blue-200 mr-1">O&apos;qituvchi:</span>
+                  {form.teacherIds.map((tid) => (
+                    <span
+                      key={tid}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/70 dark:bg-white/10 border border-border/60 font-semibold"
+                    >
+                      <span>{teacherMap.get(tid)?.name || tid}</span>
+                      <button type="button" onClick={() => toggleTeacher(tid)} className="hover:text-rose-500">
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
               )}
-            </label>
+              {form.groupIds.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 max-h-24 overflow-y-auto custom-scrollbar">
+                  <span className="font-bold text-emerald-700 dark:text-emerald-200 mr-1">
+                    Tanlangan guruhlar ({form.groupIds.length}):
+                  </span>
+                  {form.groupIds.map((gid) => (
+                    <span
+                      key={gid}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 font-semibold"
+                    >
+                      <span>{groupMap.get(gid)?.name || gid}</span>
+                      <button type="button" onClick={() => toggleFormGroup(gid)} className="hover:text-rose-500">
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-sm font-medium mb-1">Fan *</label>
             <select
               value={form.subjectId}
               onChange={(e) => setForm({ ...form, subjectId: e.target.value })}
@@ -599,22 +608,39 @@ export function LessonsPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium mb-1">O&apos;qituvchi(lar) *</label>
-            <div className="max-h-32 overflow-y-auto border rounded-md p-2 bg-background space-y-1">
-              {teachers.map((t) => (
-                <label
-                  key={t.id}
-                  className="flex items-center gap-2 text-sm cursor-pointer hover:bg-muted/50 p-1 rounded"
-                >
-                  <input
-                    type="checkbox"
-                    checked={form.teacherIds.includes(t.id)}
-                    onChange={() => toggleTeacher(t.id)}
-                    className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
-                  />
-                  {t.name}
-                </label>
-              ))}
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="text-sm font-medium">O&apos;qituvchi(lar) *</label>
+              {teachers.length > 5 && (
+                <input
+                  type="text"
+                  value={modalTeacherSearch}
+                  onChange={(e) => setModalTeacherSearch(e.target.value)}
+                  placeholder="O'qituvchi qidirish..."
+                  className="px-2 py-1 text-xs rounded-md border w-44"
+                />
+              )}
+            </div>
+            <div className="max-h-32 overflow-y-auto border rounded-md p-2 bg-background space-y-1 custom-scrollbar">
+              {teachers
+                .filter(
+                  (t) =>
+                    !modalTeacherSearch.trim() ||
+                    t.name.toLowerCase().includes(modalTeacherSearch.trim().toLowerCase())
+                )
+                .map((t) => (
+                  <label
+                    key={t.id}
+                    className="flex items-center gap-2 text-sm cursor-pointer hover:bg-muted/50 p-1 rounded"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={form.teacherIds.includes(t.id)}
+                      onChange={() => toggleTeacher(t.id)}
+                      className="rounded border-gray-300 text-brand-600 focus:ring-brand-500 shrink-0"
+                    />
+                    <span className="break-words">{t.name}</span>
+                  </label>
+                ))}
             </div>
             {form.teacherIds.length === 0 && (
               <span className="text-xs text-red-500 mt-1 block">Kamida 1 ta o&apos;qituvchi tanlanishi kerak</span>
@@ -634,89 +660,90 @@ export function LessonsPage() {
             )}
           </div>
 
-          {editingLesson ? (
-            <div>
-              <label className="block text-sm font-medium mb-1">Guruh *</label>
-              <select
-                value={form.groupIds[0] || ''}
-                onChange={(e) => setForm({ ...form, groupIds: [e.target.value] })}
-                className="w-full px-3 py-2 border rounded-md bg-background focus:outline-none focus:ring-2 focus:ring-brand-500"
-              >
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-sm font-medium">
-                  Guruhlar * ({form.groupIds.length}/{groups.length})
-                </label>
-                <div className="flex items-center gap-2 text-xs">
+          {/* Multi-group full-width picker (WORKS FOR BOTH ADD AND EDIT!) */}
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <label className="text-sm font-medium">
+                Guruhlar * ({form.groupIds.length}/{groups.length})
+              </label>
+              <div className="flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, groupIds: groups.map((g) => g.id) })}
+                  className="text-brand-600 hover:underline font-medium"
+                >
+                  Barchasi
+                </button>
+                {emptyGroups.length > 0 && emptyGroups.length < groups.length && (
                   <button
                     type="button"
-                    onClick={() => setForm({ ...form, groupIds: groups.map((g) => g.id) })}
-                    className="text-brand-600 hover:underline font-medium"
+                    onClick={() => setForm({ ...form, groupIds: emptyGroups.map((g) => g.id) })}
+                    className="text-amber-600 hover:underline font-medium"
                   >
-                    Barchasi
+                    Bo&apos;shlar
                   </button>
-                  {emptyGroups.length > 0 && emptyGroups.length < groups.length && (
-                    <button
-                      type="button"
-                      onClick={() => setForm({ ...form, groupIds: emptyGroups.map((g) => g.id) })}
-                      className="text-amber-600 hover:underline font-medium"
-                    >
-                      Bo&apos;shlar
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setForm({ ...form, groupIds: [] })}
-                    className="text-muted-foreground hover:underline"
-                  >
-                    Tozalash
-                  </button>
-                </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, groupIds: editingLesson ? [editingLesson.groupId] : [] })}
+                  className="text-muted-foreground hover:underline"
+                >
+                  Tozalash
+                </button>
               </div>
-              <div className="max-h-36 overflow-y-auto border rounded-md p-2 bg-background grid grid-cols-2 gap-1">
-                {groups.map((g) => {
+            </div>
+            {groups.length > 5 && (
+              <input
+                type="text"
+                value={modalGroupSearch}
+                onChange={(e) => setModalGroupSearch(e.target.value)}
+                placeholder="Guruh nomi bo'yicha qidirish..."
+                className="w-full mb-1.5 px-2.5 py-1.5 text-xs rounded-md border"
+              />
+            )}
+            <div className="max-h-44 overflow-y-auto border rounded-md p-2 bg-background space-y-1 custom-scrollbar">
+              {groups
+                .filter(
+                  (g) =>
+                    !modalGroupSearch.trim() ||
+                    g.name.toLowerCase().includes(modalGroupSearch.trim().toLowerCase())
+                )
+                .map((g) => {
                   const hasSubject = lessons.some((l) => l.groupId === g.id && l.subjectId === form.subjectId);
                   return (
                     <label
                       key={g.id}
-                      className="flex items-center gap-2 text-sm cursor-pointer hover:bg-muted/50 p-1 rounded"
+                      className="flex items-center gap-2 text-sm cursor-pointer hover:bg-muted/50 px-1.5 py-1 rounded"
                     >
                       <input
                         type="checkbox"
                         checked={form.groupIds.includes(g.id)}
                         onChange={() => toggleFormGroup(g.id)}
-                        className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+                        className="rounded border-gray-300 text-brand-600 focus:ring-brand-500 shrink-0"
                       />
-                      <span className="truncate">{g.name}</span>
+                      <span className="leading-snug">{g.name}</span>
                       {hasSubject && (
-                        <span className="text-[10px] text-amber-600 ml-auto shrink-0">bor</span>
+                        <span className="text-[10px] text-amber-600 dark:text-amber-300 ml-auto shrink-0 font-semibold">
+                          bor
+                        </span>
                       )}
                     </label>
                   );
                 })}
-              </div>
-              <label className="flex items-center gap-2 mt-2 text-xs text-muted-foreground cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.skipDuplicates}
-                  onChange={(e) => setForm({ ...form, skipDuplicates: e.target.checked })}
-                  className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
-                />
-                Bu fan allaqachon bor guruhlarni o&apos;tkazib yuborish (dublikatsiz)
-              </label>
             </div>
-          )}
+            <label className="flex items-center gap-2 mt-2 text-xs text-muted-foreground cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.skipDuplicates}
+                onChange={(e) => setForm({ ...form, skipDuplicates: e.target.checked })}
+                className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+              />
+              Bu fan allaqachon bor guruhlarni o&apos;tkazib yuborish (dublikatsiz)
+            </label>
+          </div>
 
           <div>
-            <label className="block text-sm font-medium mb-1">Haftalik para (har bir guruhga)</label>
+            <label className="block text-sm font-medium mb-1">Para soni (har bir guruhga)</label>
             <input
               type="number"
               value={form.weeklyHours}
@@ -741,7 +768,9 @@ export function LessonsPage() {
               className="px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition-colors disabled:opacity-50"
             >
               {editingLesson
-                ? 'Saqlash'
+                ? form.groupIds.length > 1
+                  ? `Saqlash va +${form.groupIds.length - 1} guruhga biriktirish`
+                  : 'Saqlash'
                 : form.groupIds.length > 1
                   ? `${form.groupIds.length} ta guruhga qo'shish`
                   : "Qo'shish"}

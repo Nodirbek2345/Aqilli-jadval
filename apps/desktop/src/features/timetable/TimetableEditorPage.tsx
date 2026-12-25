@@ -375,7 +375,10 @@ export function TimetableEditorPage() {
   const [notice, setNotice] = useState<{ kind: 'warn' | 'ok'; text: string } | null>(null);
   const [showPanel, setShowPanel] = useState(true);
   const [panelFilter, setPanelFilter] = useState('');
-  const [editorView, setEditorView] = useState<'single' | 'all'>('single');
+  const [editorView, setEditorView] = useState<'single' | 'selected' | 'all'>('single');
+  const [selectedMultiGroupIds, setSelectedMultiGroupIds] = useState<string[]>(() =>
+    groups.length > 0 ? [groups[0].id] : []
+  );
   const [showPairTimes, setShowPairTimes] = useState(false);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -717,7 +720,7 @@ export function TimetableEditorPage() {
             onClick={() => setShowPanel(!showPanel)}
             className={`flex items-center gap-1.5 px-3 py-1.5 border rounded-lg font-semibold text-xs transition-colors ${
               showPanel
-                ? 'bg-brand-50 dark:bg-blue-500/20 border-brand-300 dark:border-blue-300/60 text-brand-700 dark:text-blue-100 shadow-sm'
+                ? 'bg-brand-50 dark:bg-blue-500/20 border-brand-300 dark:border-blue-300/60 text-brand-700 dark:!text-blue-100 shadow-sm'
                 : 'bg-card border-border text-slate-700 dark:text-slate-100 hover:bg-muted'
             }`}
           >
@@ -797,6 +800,22 @@ export function TimetableEditorPage() {
           </button>
           <button
             type="button"
+            onClick={() => {
+              setEditorView('selected');
+              if (selectedMultiGroupIds.length === 0 && groups.length > 0) {
+                setSelectedMultiGroupIds([selectedGroupId || groups[0].id]);
+              }
+            }}
+            className={`px-3 py-1.5 text-xs font-semibold transition-colors ${
+              editorView === 'selected'
+                ? 'bg-brand-600 text-white'
+                : 'bg-background text-muted-foreground hover:bg-muted'
+            }`}
+          >
+            Tanlangan ({selectedMultiGroupIds.length})
+          </button>
+          <button
+            type="button"
             onClick={() => setEditorView('all')}
             className={`px-3 py-1.5 text-xs font-semibold transition-colors ${
               editorView === 'all'
@@ -812,15 +831,14 @@ export function TimetableEditorPage() {
           <div className="flex items-center gap-1.5 overflow-x-auto flex-1 min-w-0 custom-scrollbar">
             {groups.map((g) => {
               const req = groupPlacedSummary.req.get(g.id) || 0;
-              const plc = groupPlacedSummary.plc.get(g.id) || 0;
               const active = g.id === selectedGroupId;
-              const done = req > 0 && plc >= req;
+              const done = req > 0 && (groupPlacedSummary.plc.get(g.id) || 0) >= req;
               return (
                 <button
                   key={g.id}
                   type="button"
                   onClick={() => setSelectedGroupId(g.id)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold border whitespace-nowrap transition-colors flex items-center gap-1.5 ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold border whitespace-nowrap transition-colors ${
                     active
                       ? 'bg-brand-600 text-white border-brand-600'
                       : done
@@ -830,13 +848,60 @@ export function TimetableEditorPage() {
                           : 'bg-background border-border text-foreground hover:bg-muted'
                   }`}
                 >
-                  <span>{g.name}</span>
-                  <span className={`text-[10px] tabular-nums ${active ? 'text-white/85' : 'opacity-75'}`}>
-                    {plc}/{req}
-                  </span>
+                  {g.name}
                 </button>
               );
             })}
+          </div>
+        )}
+
+        {editorView === 'selected' && (
+          <div className="w-full space-y-2 pt-2 border-t border-border/50">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-muted-foreground">
+                Ko&apos;rish/tahrirlash uchun bir nechta guruhni tanlang (barcha nomlar to&apos;liq ko&apos;rsatiladi):
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedMultiGroupIds(groups.map((g) => g.id))}
+                  className="text-brand-600 dark:text-blue-300 font-semibold hover:underline"
+                >
+                  Barchasi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedMultiGroupIds([])}
+                  className="text-muted-foreground hover:underline"
+                >
+                  Tozalash
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {groups.map((g) => {
+                const checked = selectedMultiGroupIds.includes(g.id);
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() =>
+                      setSelectedMultiGroupIds((prev) =>
+                        prev.includes(g.id) ? prev.filter((x) => x !== g.id) : [...prev, g.id]
+                      )
+                    }
+                    className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                      checked
+                        ? 'bg-brand-600 text-white border-blue-300/70'
+                        : 'bg-background/50 border-border text-foreground hover:bg-muted'
+                    }`}
+                  >
+                    {checked ? '✓ ' : ''}
+                    {g.name}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -849,7 +914,7 @@ export function TimetableEditorPage() {
 
       {/* Grid + Panel */}
       <div className="flex-1 flex gap-3 overflow-hidden min-h-0">
-        {editorView === 'all' ? (
+        {editorView === 'all' || editorView === 'selected' ? (
           <div className="flex-1 glass-panel rounded-xl overflow-auto custom-scrollbar">
             <div className="min-w-[920px] p-3">
               <table className="w-full border-collapse text-xs">
@@ -889,13 +954,13 @@ export function TimetableEditorPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {groups.map((g) => (
+                  {(editorView === 'selected'
+                    ? groups.filter((g) => selectedMultiGroupIds.includes(g.id))
+                    : groups
+                  ).map((g) => (
                     <tr key={g.id}>
                       <td className="border p-2 font-bold sticky left-0 glass-sticky z-10 whitespace-nowrap shadow-[2px_0_5px_-2px_rgba(0,0,0,0.12)]">
-                        <div>{g.name}</div>
-                        <div className="text-[10px] font-normal text-slate-500 dark:text-slate-300">
-                          {groupPlacedSummary.plc.get(g.id) || 0}/{groupPlacedSummary.req.get(g.id) || 0}p
-                        </div>
+                        {g.name}
                       </td>
                       {SCHEDULE_DAYS.map((_d, di) =>
                         SLOTS.map((_s, si) => {

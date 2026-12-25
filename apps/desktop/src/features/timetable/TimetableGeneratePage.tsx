@@ -145,6 +145,27 @@ export function TimetableGeneratePage() {
   const [subjectSearch, setSubjectSearch] = useState('');
   const [keepPreviousTimetable, setKeepPreviousTimetable] = useState(true);
   const [oldArchiveName, setOldArchiveName] = useState('');
+  const [groupScopeMode, setGroupScopeMode] = useState<'all' | 'selected'>('all');
+  const [selectedGenGroupIds, setSelectedGenGroupIds] = useState<string[]>([]);
+  const [genGroupSearch, setGenGroupSearch] = useState('');
+
+  const effectiveGenGroups = useMemo(() => {
+    if (groupScopeMode === 'all') return groups;
+    const set = new Set(selectedGenGroupIds);
+    return groups.filter((g) => set.has(g.id));
+  }, [groupScopeMode, groups, selectedGenGroupIds]);
+
+  const effectiveGenGroupIdSet = useMemo(
+    () => new Set(effectiveGenGroups.map((g) => g.id)),
+    [effectiveGenGroups]
+  );
+
+  const toggleGenGroupId = (gid: string) => {
+    setGroupScopeMode('selected');
+    setSelectedGenGroupIds((prev) =>
+      prev.includes(gid) ? prev.filter((x) => x !== gid) : [...prev, gid]
+    );
+  };
 
   // Count custom blocks for clear tab badges
   const customBlockedGroupCount = useMemo(() => {
@@ -241,9 +262,9 @@ export function TimetableGeneratePage() {
 
   const isReady =
     teachers.length > 0 &&
-    groups.length > 0 &&
+    effectiveGenGroups.length > 0 &&
     subjects.length > 0 &&
-    lessons.length > 0 &&
+    lessons.some((l) => effectiveGenGroupIdSet.has(l.groupId)) &&
     readiness.blockers.length === 0;
 
   const handleCopyEmptyGroups = () => {
@@ -292,11 +313,18 @@ export function TimetableGeneratePage() {
         }
       });
 
+      const targetLessons =
+        groupScopeMode === 'selected'
+          ? lessons.filter((l) => effectiveGenGroupIdSet.has(l.groupId))
+          : lessons;
+      const targetGroups =
+        groupScopeMode === 'selected' ? effectiveGenGroups : groups;
+
       const result: any = await invoke('generate_timetable', {
         request: {
           institutionId: '00000000-0000-0000-0000-000000000000',
           seed: Math.floor(Math.random() * 1000000),
-          lessons: lessons.map((l) => ({
+          lessons: targetLessons.map((l) => ({
             id: l.id,
             subjectId: l.subjectId,
             teacherIds: l.teacherIds,
@@ -314,7 +342,7 @@ export function TimetableGeneratePage() {
             capacity: r.capacity,
             type: r.type,
           })),
-          groups: groups.map((g) => ({
+          groups: targetGroups.map((g) => ({
             id: g.id,
             name: g.name,
             studentCount: g.studentCount,
@@ -351,8 +379,19 @@ export function TimetableGeneratePage() {
         },
       });
 
-      const entries = result.entries || [];
+      const generatedEntries = result.entries || [];
       const lessonGroupMap = new Map(lessons.map((l) => [l.id, l.groupId]));
+      // Smart merge: when generating for selected groups, keep ALL unselected groups' existing entries untouched!
+      const entries =
+        groupScopeMode === 'selected'
+          ? [
+              ...timetable.filter((e) => {
+                const gid = lessonGroupMap.get(e.lessonId);
+                return !gid || !effectiveGenGroupIdSet.has(gid);
+              }),
+              ...generatedEntries,
+            ]
+          : generatedEntries;
       const coveredSet = new Set<string>();
       for (const e of entries) {
         const gid = lessonGroupMap.get(e.lessonId);
@@ -423,13 +462,134 @@ export function TimetableGeneratePage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 md:grid-cols-6 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
               <StatusItem label={t('teachers')} count={teachers.length} />
               <StatusItem label={t('groups')} count={groups.length} />
               <StatusItem label={t('subjects')} count={subjects.length} />
               <StatusItem label={t('rooms')} count={rooms.length} forceReady />
               <StatusItem label={t('lessons')} count={lessons.length} />
-              <StatusItem label="Paralar" count={readiness.totalRoomSlotsNeeded} forceReady />
+            </div>
+
+            {/* Group scope selector: ALL groups OR choose specific multiple groups with FULL visible names */}
+            <div className="text-left rounded-xl border border-blue-400/35 bg-blue-500/10 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                    Qaysi guruhlar uchun jadval yaratiladi:
+                  </span>
+                  <div className="inline-flex rounded-lg border border-border/70 overflow-hidden text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setGroupScopeMode('all')}
+                      className={`px-3 py-1 font-bold transition-colors ${
+                        groupScopeMode === 'all' ? 'bg-brand-600 text-white' : 'bg-card hover:bg-muted'
+                      }`}
+                    >
+                      Barcha guruhlar ({groups.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGroupScopeMode('selected');
+                        if (selectedGenGroupIds.length === 0 && groups.length > 0) {
+                          setSelectedGenGroupIds([groups[0].id]);
+                        }
+                      }}
+                      className={`px-3 py-1 font-bold transition-colors ${
+                        groupScopeMode === 'selected' ? 'bg-brand-600 text-white' : 'bg-card hover:bg-muted'
+                      }`}
+                    >
+                      Tanlangan guruhlar ({selectedGenGroupIds.length})
+                    </button>
+                  </div>
+                </div>
+                {groupScopeMode === 'selected' && (
+                  <div className="flex items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedGenGroupIds(groups.map((g) => g.id))}
+                      className="text-brand-600 dark:text-blue-300 font-semibold hover:underline"
+                    >
+                      Barchasi
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedGenGroupIds([])}
+                      className="text-muted-foreground hover:underline"
+                    >
+                      Tozalash
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {groupScopeMode === 'selected' && (
+                <>
+                  {selectedGenGroupIds.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {groups
+                        .filter((g) => selectedGenGroupIds.includes(g.id))
+                        .map((g) => (
+                          <span
+                            key={g.id}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-600 text-white text-xs font-semibold"
+                          >
+                            <span>{g.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => toggleGenGroupId(g.id)}
+                              className="hover:opacity-75"
+                              title="Olib tashlash"
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                    </div>
+                  )}
+                  {groups.length > 5 && (
+                    <input
+                      type="text"
+                      value={genGroupSearch}
+                      onChange={(e) => setGenGroupSearch(e.target.value)}
+                      placeholder="Guruh nomi bo'yicha qidirish..."
+                      className="w-full sm:w-72 px-2.5 py-1 text-xs rounded-lg border"
+                    />
+                  )}
+                  <div className="max-h-36 overflow-y-auto space-y-1 pr-1 custom-scrollbar">
+                    {groups
+                      .filter(
+                        (g) =>
+                          !genGroupSearch.trim() ||
+                          g.name.toLowerCase().includes(genGroupSearch.trim().toLowerCase())
+                      )
+                      .map((g) => {
+                        const checked = selectedGenGroupIds.includes(g.id);
+                        return (
+                          <label
+                            key={g.id}
+                            className={`flex items-center gap-2 px-2.5 py-1 rounded-lg border text-xs cursor-pointer transition-colors ${
+                              checked
+                                ? 'bg-brand-500/20 border-blue-400/50 font-semibold'
+                                : 'bg-white/20 dark:bg-white/5 border-border/50 hover:bg-white/35 dark:hover:bg-white/10'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleGenGroupId(g.id)}
+                              className="rounded border-slate-400 text-brand-600 shrink-0"
+                            />
+                            <span className="leading-snug">{g.name}</span>
+                          </label>
+                        );
+                      })}
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Boshqa guruhlarning mavjud jadvali o&apos;zgarmasdan saqlanib qoladi.
+                  </p>
+                </>
+              )}
             </div>
 
             {/* Warning if a weekday is globally closed for ALL groups */}
@@ -1076,9 +1236,11 @@ export function TimetableGeneratePage() {
                 >
                   <Sparkles className="w-5 h-5" />
                   <span>
-                    {readiness.filledGroups.length > 1
-                      ? `${readiness.filledGroups.length} TA GURUH UCHUN BIRGA GENERATSIYA QILISH`
-                      : 'JADVALNI GENERATSIYA QILISH'}
+                    {groupScopeMode === 'selected'
+                      ? `TANLANGAN ${effectiveGenGroups.length} TA GURUH UCHUN JADVAL YARATISH`
+                      : readiness.filledGroups.length > 1
+                        ? `${readiness.filledGroups.length} TA GURUH UCHUN BIRGA GENERATSIYA QILISH`
+                        : 'JADVALNI GENERATSIYA QILISH'}
                   </span>
                   <Zap className="w-5 h-5" />
                 </button>
