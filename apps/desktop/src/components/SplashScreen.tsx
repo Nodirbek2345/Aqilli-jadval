@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-// @ts-ignore
-import SplashImage from '../assets/splash-loading.png';
 
-const SPLASH_VISIBLE_MS = 1650;
-const SPLASH_FADE_MS = 320;
+const SPLASH_VISIBLE_MS = 1800;
+const SPLASH_FADE_MS = 340;
 
 interface SplashScreenProps {
   onDone: () => void;
@@ -11,7 +9,6 @@ interface SplashScreenProps {
 
 export function SplashScreen({ onDone }: SplashScreenProps) {
   const [phase, setPhase] = useState<'enter' | 'ready' | 'exit'>('enter');
-  const [imgReady, setImgReady] = useState(false);
   const exitedRef = useRef(false);
   const exitDoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onDoneRef = useRef(onDone);
@@ -29,7 +26,7 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
   useEffect(() => {
     const readyTimer = setTimeout(() => {
       setPhase((cur) => (cur === 'exit' ? cur : 'ready'));
-    }, SPLASH_VISIBLE_MS - 350);
+    }, SPLASH_VISIBLE_MS - 360);
     const exitTimer = setTimeout(startExit, SPLASH_VISIBLE_MS);
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -57,60 +54,81 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
       }`}
       style={{
         background:
-          'radial-gradient(circle at 50% 42%, #0c192c 0%, #060d18 52%, #03060c 100%)',
+          'radial-gradient(circle at 50% 48%, #0e2038 0%, #071120 48%, #03070f 100%)',
         transition: `opacity ${SPLASH_FADE_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
       }}
     >
-      {/* Static ambient glow (non-animated so GPU caches it once) */}
+      {/* Calm GPU-composited breathing ambient glow behind title */}
       <div
         aria-hidden="true"
-        className="absolute w-[380px] h-[380px] sm:w-[460px] sm:h-[460px] rounded-full pointer-events-none"
+        className="absolute w-[340px] h-[220px] sm:w-[520px] sm:h-[280px] rounded-full pointer-events-none splash-aura"
         style={{
           background:
-            'radial-gradient(circle, rgba(56, 189, 248, 0.22) 0%, rgba(37, 99, 235, 0.08) 48%, transparent 72%)',
+            'radial-gradient(ellipse at center, rgba(56, 189, 248, 0.24) 0%, rgba(99, 102, 241, 0.1) 48%, transparent 74%)',
         }}
       />
 
-      {/* Content */}
-      <div className="relative flex flex-col items-center px-6">
-        {/* Static outer shadow wrapper so the floating inner layer never re-blurs an 80px shadow every frame */}
-        <div className="relative w-[240px] h-[240px] sm:w-[300px] sm:h-[300px] rounded-3xl shadow-[0_24px_64px_rgba(0,0,0,0.6)]">
-          <div className="w-full h-full rounded-3xl overflow-hidden border border-sky-400/20 bg-white splash-float-layer">
-            <img
-              src={SplashImage}
-              alt="Aqlli Jadval AI"
-              decoding="async"
-              fetchPriority="high"
-              draggable={false}
-              onLoad={() => setImgReady(true)}
-              className={`w-full h-full object-contain transition-opacity duration-200 ${
-                imgReady ? 'opacity-100' : 'opacity-0'
-              }`}
-            />
-          </div>
-        </div>
+      {/* Minimalist ultra-clean centered block (matching Image 2 only) */}
+      <div className="relative flex flex-col items-center px-6 text-center">
+        {/* Subtle animated hairline accent above wordmark */}
+        <div
+          aria-hidden="true"
+          className="mb-4 w-12 h-[2px] rounded-full splash-accent-line"
+          style={{
+            background:
+              'linear-gradient(90deg, transparent 0%, #38bdf8 50%, #a5b4fc 100%)',
+          }}
+        />
 
-        {/* Title */}
-        <h1 className="mt-6 text-2xl sm:text-3xl font-bold tracking-tight text-white">
+        {/* Main wordmark */}
+        <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-white via-sky-50 to-sky-200/85 splash-title-enter drop-shadow-[0_6px_24px_rgba(56,189,248,0.18)]">
           Aqlli Jadval
         </h1>
-        <p className="mt-1.5 text-xs sm:text-sm font-medium text-sky-200/80 tracking-wide">
+
+        {/* Subtitle */}
+        <p className="mt-2.5 text-xs sm:text-[13px] font-semibold uppercase tracking-[0.18em] text-sky-200/80 splash-subtitle-enter">
           AI Dars Jadvali Boshqaruv Tizimi
         </p>
 
-        {/* Pure CSS GPU-composited progress sweep (scaleX, zero layout/reflow!) */}
-        <div className="mt-6 w-56 sm:w-64 h-1.5 rounded-full bg-white/10 overflow-hidden border border-white/10">
+        {/* Sleek animated progress bar with luminous sliding shimmer */}
+        <div className="relative mt-8 w-64 sm:w-80 h-1.5 rounded-full bg-white/[0.08] overflow-hidden border border-white/[0.12] shadow-[0_0_24px_rgba(56,189,248,0.16)] splash-bar-enter">
           <div
             className="h-full w-full rounded-full splash-progress-bar"
             style={{
-              background: 'linear-gradient(90deg, #38bdf8 0%, #60a5fa 50%, #a5b4fc 100%)',
+              background:
+                'linear-gradient(90deg, #0ea5e9 0%, #38bdf8 38%, #818cf8 78%, #c7d2fe 100%)',
               animationDuration: `${SPLASH_VISIBLE_MS}ms`,
             }}
           />
+          <div
+            aria-hidden="true"
+            className="absolute inset-y-0 left-0 w-24 pointer-events-none splash-bar-shimmer"
+            style={{
+              background:
+                'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.65) 50%, transparent 100%)',
+            }}
+          />
         </div>
-        <span className="mt-2.5 text-[11px] font-medium text-slate-300/75">
-          {phase === 'ready' ? 'Tayyor!' : 'Yuklanmoqda...'}
-        </span>
+
+        {/* Status text with subtle animated dots */}
+        <div
+          className={`mt-3.5 text-xs font-medium tracking-wide flex items-center justify-center gap-0.5 transition-colors duration-200 splash-status-enter ${
+            phase === 'ready' ? 'text-sky-200' : 'text-slate-300/75'
+          }`}
+        >
+          {phase === 'ready' ? (
+            <span>Tayyor!</span>
+          ) : (
+            <>
+              <span>Yuklanmoqda</span>
+              <span className="inline-flex w-4 justify-start">
+                <span className="splash-dot splash-dot-1">.</span>
+                <span className="splash-dot splash-dot-2">.</span>
+                <span className="splash-dot splash-dot-3">.</span>
+              </span>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
