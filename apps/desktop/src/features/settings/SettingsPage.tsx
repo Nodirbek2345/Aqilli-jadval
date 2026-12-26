@@ -20,6 +20,7 @@ import { useEffect, useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { PairSlotsEditor } from '../../components/PairTimesModal';
+import { SecuritySettingsSection } from './SecuritySettingsSection';
 import {
   DEFAULT_SHIFT2_PARA_SLOTS,
   SCHEDULE_DAY_LABELS,
@@ -365,6 +366,11 @@ export function SettingsPage() {
           </div>
 
         </section>
+
+        {/* Security / Login & Password */}
+        <div className="pt-6 border-t border-slate-200 dark:border-slate-800">
+          <SecuritySettingsSection />
+        </div>
 
         {/* About / Developer Credit */}
         <section className="pt-6 border-t border-slate-200 dark:border-slate-800">

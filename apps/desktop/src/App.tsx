@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, useLocation, useNavigate } from 'react-router-dom';
 import { AppRouter, preloadAllRoutesIdle } from './app/router';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { LockScreen } from './components/LockScreen';
+import { RecoveryCodeModal } from './components/RecoveryCodeModal';
 import { SplashScreen } from './components/SplashScreen';
 import { applyThemeClass, useThemeStore } from './stores/useThemeStore';
 import { useUpdateStore } from './stores/useUpdateStore';
 import { useDataStore } from './stores/useDataStore';
+import { useAuthStore } from './stores/useAuthStore';
 import {
   hasPendingUpdateResume,
   initPersistenceBridge,
+  preserveViewBeforeLock,
   scheduleSessionRouteSave,
   useRecoveryStore,
 } from './lib/persistenceBridge';
@@ -62,9 +66,65 @@ function RouteSessionTracker() {
 export function App() {
   const theme = useThemeStore((s) => s.theme);
   const checkForUpdates = useUpdateStore((s) => s.checkForUpdates);
+  const authEnabled = useAuthStore((s) => Boolean(s.config?.enabled));
+  const autoLockMinutes = useAuthStore((s) => s.config?.autoLockMinutes ?? 0);
+  const isLocked = useAuthStore((s) => s.isLocked);
+  const authHydrated = useAuthStore((s) => s.hydrated);
+  const hydrateAuth = useAuthStore((s) => s.hydrate);
+  const lockNow = useAuthStore((s) => s.lockNow);
   // Skip launch splash animation when returning straight from an intentional update restart.
   const [showSplash, setShowSplash] = useState(() => !hasPendingUpdateResume());
   const handleSplashDone = useCallback(() => setShowSplash(false), []);
+  const lastActivityRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    void hydrateAuth();
+  }, [hydrateAuth]);
+
+  // Global quick-lock shortcut (Ctrl+Shift+L) when protection is enabled.
+  useEffect(() => {
+    if (!authEnabled || isLocked) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        void preserveViewBeforeLock().then(() => lockNow());
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [authEnabled, isLocked, lockNow]);
+
+  // Inactivity auto-lock timer (checks every 15s, throttled passive listeners).
+  useEffect(() => {
+    if (!authEnabled || isLocked || autoLockMinutes <= 0) return;
+    const timeoutMs = autoLockMinutes * 60 * 1000;
+    lastActivityRef.current = Date.now();
+    let lastTouchWrite = Date.now();
+
+    const bumpActivity = () => {
+      const now = Date.now();
+      if (now - lastTouchWrite < 2000) return;
+      lastTouchWrite = now;
+      lastActivityRef.current = now;
+    };
+
+    const events = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
+    for (const ev of events) {
+      window.addEventListener(ev, bumpActivity, { passive: true });
+    }
+    const checkTimer = setInterval(() => {
+      if (Date.now() - lastActivityRef.current >= timeoutMs) {
+        void preserveViewBeforeLock().then(() => lockNow());
+      }
+    }, 15_000);
+
+    return () => {
+      for (const ev of events) {
+        window.removeEventListener(ev, bumpActivity);
+      }
+      clearInterval(checkTimer);
+    };
+  }, [authEnabled, isLocked, autoLockMinutes, lockNow]);
 
   useEffect(() => {
     applyThemeClass(theme);
@@ -119,23 +179,32 @@ export function App() {
   }, [showSplash, checkForUpdates]);
 
   useEffect(() => {
-    // Never parse/compile all lazy route chunks during the splash animation!
-    if (showSplash) return;
+    // Never parse/compile all lazy route chunks during splash or while locked!
+    if (showSplash || isLocked || !authHydrated) return;
     const timer = setTimeout(() => {
       preloadAllRoutesIdle();
     }, 250);
     return () => clearTimeout(timer);
-  }, [showSplash]);
+  }, [showSplash, isLocked, authHydrated]);
 
   return (
     <ErrorBoundary>
       {showSplash && <SplashScreen onDone={handleSplashDone} />}
-      <div className={showSplash ? 'app-under-splash' : undefined}>
-        <BrowserRouter>
-          <RouteSessionTracker />
-          <AppRouter />
-        </BrowserRouter>
-      </div>
+      <RecoveryCodeModal />
+      {!authHydrated ? (
+        <div className="fixed inset-0 app-glass-canvas" aria-busy="true" />
+      ) : isLocked ? (
+        <div className={showSplash ? 'app-under-splash' : undefined}>
+          <LockScreen />
+        </div>
+      ) : (
+        <div className={showSplash ? 'app-under-splash' : undefined}>
+          <BrowserRouter>
+            <RouteSessionTracker />
+            <AppRouter />
+          </BrowserRouter>
+        </div>
+      )}
     </ErrorBoundary>
   );
 }

@@ -1,12 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, DownloadCloud, Search, Sun, Moon, Gem, Sparkles, ArrowLeft, ArrowRight, RotateCw, X } from 'lucide-react';
+import { Bell, DownloadCloud, Lock, Search, Sun, Moon, Gem, Sparkles, ArrowLeft, ArrowRight, RotateCw, X } from 'lucide-react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { useThemeStore } from '../../stores/useThemeStore';
 import { useDataStore } from '../../stores/useDataStore';
 import { useUpdateStore } from '../../stores/useUpdateStore';
 import { useAppStore } from '../../stores/useAppStore';
-import { flushStateNow, listDiskBackupsSafe } from '../../lib/persistenceBridge';
+import { useAuthStore } from '../../stores/useAuthStore';
+import { flushStateNow, listDiskBackupsSafe, preserveViewBeforeLock } from '../../lib/persistenceBridge';
 
 const routeTitles: Record<string, string> = {
   '/': 'Dashboard',
@@ -78,6 +79,9 @@ export const TopBar = memo(function TopBar() {
   const theme = useThemeStore((s) => s.theme);
   const toggleTheme = useThemeStore((s) => s.toggleTheme);
   const triggerRouteRefresh = useAppStore((s) => s.triggerRouteRefresh);
+  const authEnabled = useAuthStore((s) => Boolean(s.config?.enabled));
+  const authDisplayName = useAuthStore((s) => s.config?.displayName || '');
+  const lockNow = useAuthStore((s) => s.lockNow);
   const fullPath = pathname + search;
 
   // Smart in-app Back/Forward history stack (never leaves app or guesses window.history bounds)
@@ -400,6 +404,20 @@ export const TopBar = memo(function TopBar() {
           <Sparkles className="w-3.5 h-3.5" />
           <span className="text-xs font-semibold hidden md:inline">AI Yordam</span>
         </button>
+
+        {authEnabled && (
+          <button
+            type="button"
+            onClick={() => {
+              void preserveViewBeforeLock().then(() => lockNow());
+            }}
+            title={`Qulflash (Ctrl+Shift+L)${authDisplayName ? ` · ${authDisplayName}` : ''}`}
+            aria-label="Dasturni qulflash"
+            className="p-2 text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-colors"
+          >
+            <Lock className="w-4 h-4" />
+          </button>
+        )}
 
         <button
           type="button"

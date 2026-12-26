@@ -118,3 +118,32 @@ pub async fn log_client_error(
     .await
     .map_err(|e| AppError::Internal(format!("Log yozish xatosi: {e}")))
 }
+
+#[tauri::command]
+pub async fn load_auth_config(state: State<'_, AppState>) -> Result<Option<String>, AppError> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || persistence::load_auth_config(&dir))
+        .await
+        .map_err(|e| AppError::Internal(format!("Xavfsizlik sozlamalarini o'qish xatosi: {e}")))
+}
+
+#[tauri::command]
+pub async fn save_auth_config(
+    config_json: String,
+    state: State<'_, AppState>,
+) -> Result<(), AppError> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || persistence::save_auth_config(&dir, &config_json))
+        .await
+        .map_err(|e| AppError::Internal(format!("Xavfsizlik sozlamalarini saqlash xatosi: {e}")))?
+        .map_err(AppError::Internal)
+}
+
+#[tauri::command]
+pub async fn clear_auth_config(state: State<'_, AppState>) -> Result<(), AppError> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || persistence::clear_auth_config(&dir))
+        .await
+        .map_err(|e| AppError::Internal(format!("Xavfsizlik sozlamalarini o'chirish xatosi: {e}")))?
+        .map_err(AppError::Internal)
+}

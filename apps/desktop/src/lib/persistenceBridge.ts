@@ -198,6 +198,23 @@ export function recordWorkScrollTop(scrollTop: number): void {
   lastWorkScrollTop = Math.round(scrollTop);
 }
 
+/** Saves current route & scroll position and flushes unsaved edits right before locking the UI. */
+export async function preserveViewBeforeLock(): Promise<void> {
+  if (typeof window !== 'undefined') {
+    const curRoute = window.location.pathname + window.location.search;
+    if (isValidAppRoute(curRoute) && curRoute !== '/') {
+      useRecoveryStore.getState().setResumeRoute(curRoute);
+    }
+    const mainEl = document.querySelector('main[data-scroll-container="main"]') as HTMLElement | null;
+    const scrollTop = mainEl ? Math.round(mainEl.scrollTop) : lastWorkScrollTop;
+    if (scrollTop > 0) {
+      lastWorkScrollTop = scrollTop;
+      useRecoveryStore.getState().setResumeScroll(scrollTop);
+    }
+  }
+  await flushStateNow(false);
+}
+
 function readUpdateResumeMarker(): UpdateResumeMarker | null {
   try {
     const raw = localStorage.getItem(LOCAL_UPDATE_RESUME_KEY);

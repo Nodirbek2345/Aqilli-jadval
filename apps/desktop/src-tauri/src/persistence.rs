@@ -11,6 +11,7 @@ use uuid::Uuid;
 const SCHEMA_VERSION: u32 = 1;
 const MAX_STATE_BYTES: usize = 64 * 1024 * 1024; // 64 MB
 const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
+const MAX_AUTH_CONFIG_BYTES: usize = 16 * 1024; // 16 KB
 pub const MAX_IMPORT_BYTES: usize = 50 * 1024 * 1024; // 50 MB
 const MAX_LOG_BYTES: u64 = 256 * 1024; // 256 KB
 const MAX_ERROR_ENTRY_BYTES: usize = 4 * 1024;
@@ -79,6 +80,10 @@ fn state_backup_path(app_data_dir: &Path, index: usize) -> PathBuf {
 
 fn session_path(app_data_dir: &Path) -> PathBuf {
     storage_dir(app_data_dir).join("session.json")
+}
+
+fn auth_config_path(app_data_dir: &Path) -> PathBuf {
+    storage_dir(app_data_dir).join("auth.json")
 }
 
 fn backups_index_path(app_data_dir: &Path) -> PathBuf {
@@ -504,6 +509,40 @@ pub fn mark_clean_exit(app_data_dir: &Path) {
     let _ = save_session_state(app_data_dir, &route, true);
 }
 
+pub fn load_auth_config(app_data_dir: &Path) -> Option<String> {
+    let path = auth_config_path(app_data_dir);
+    let raw = fs::read_to_string(path).ok()?;
+    if raw.len() > MAX_AUTH_CONFIG_BYTES {
+        return None;
+    }
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    if !val.is_object() {
+        return None;
+    }
+    Some(raw)
+}
+
+pub fn save_auth_config(app_data_dir: &Path, config_json: &str) -> Result<(), String> {
+    if config_json.len() > MAX_AUTH_CONFIG_BYTES {
+        return Err("Xavfsizlik sozlamalari hajmi chegaradan oshib ketdi".into());
+    }
+    let val: Value = serde_json::from_str(config_json)
+        .map_err(|e| format!("Noto'g'ri xavfsizlik JSON formati: {e}"))?;
+    if !val.is_object() {
+        return Err("Xavfsizlik sozlamalari obyekt bo'lishi kerak".into());
+    }
+    atomic_write_bytes(&auth_config_path(app_data_dir), config_json.as_bytes())
+}
+
+pub fn clear_auth_config(app_data_dir: &Path) -> Result<(), String> {
+    let path = auth_config_path(app_data_dir);
+    if path.exists() {
+        fs::remove_file(&path)
+            .map_err(|e| format!("Xavfsizlik faylini o'chirib bo'lmadi: {e}"))?;
+    }
+    Ok(())
+}
+
 pub fn append_crash_log(app_data_dir: &Path, source: &str, message: &str, stack: Option<&str>) {
     let dir = logs_dir(app_data_dir);
     if fs::create_dir_all(&dir).is_err() {
@@ -604,6 +643,28 @@ mod tests {
         assert_eq!(read_disk_backup(&dir, &first_id).unwrap(), r#"{"ok":true}"#);
         delete_disk_backup(&dir, &first_id).unwrap();
         assert_eq!(list_disk_backups(&dir).len(), MAX_AUTO_BACKUPS - 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn auth_config_roundtrip_and_validation() {
+        let dir = temp_dir("auth");
+        assert!(load_auth_config(&dir).is_none());
+
+        assert!(save_auth_config(&dir, "not-json").is_err());
+        assert!(save_auth_config(&dir, "[1,2,3]").is_err());
+        let huge = format!(r#"{{"pad":"{}"}}"#, "a".repeat(MAX_AUTH_CONFIG_BYTES + 10));
+        assert!(save_auth_config(&dir, &huge).is_err());
+
+        let valid = r#"{"enabled":true,"username":"admin"}"#;
+        save_auth_config(&dir, valid).unwrap();
+        assert_eq!(load_auth_config(&dir).as_deref(), Some(valid));
+
+        clear_auth_config(&dir).unwrap();
+        assert!(load_auth_config(&dir).is_none());
+        // Calling clear when already missing is idempotent.
+        clear_auth_config(&dir).unwrap();
 
         let _ = fs::remove_dir_all(&dir);
     }
