@@ -58,6 +58,7 @@ export function UpdatePage() {
     errorInfo,
     manualRestartNeeded,
     isChecking,
+    lastCheckedAt,
     checkForUpdates,
     downloadAndInstall,
   } = useUpdateStore(
@@ -69,6 +70,7 @@ export function UpdatePage() {
       errorInfo: s.errorInfo,
       manualRestartNeeded: s.manualRestartNeeded,
       isChecking: s.isBusy,
+      lastCheckedAt: s.lastCheckedAt,
       checkForUpdates: s.checkForUpdates,
       downloadAndInstall: s.downloadAndInstall,
     }))
@@ -196,18 +198,29 @@ export function UpdatePage() {
           )}
 
           {updateStatus === 'available' ? (
-            <button
-              type="button"
-              onClick={() => void downloadAndInstall()}
-              disabled={isChecking}
-              className="flex items-center gap-2 px-7 py-3 rounded-xl font-semibold text-sm text-white transition-colors bg-green-600 hover:bg-green-700 disabled:opacity-60"
-            >
-              Yangilashni boshlash <Download className="w-4 h-4" />
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => void downloadAndInstall()}
+                disabled={isChecking}
+                className="flex items-center gap-2 px-7 py-3 rounded-xl font-semibold text-sm text-white transition-colors bg-green-600 hover:bg-green-700 disabled:opacity-60"
+              >
+                Yangilashni boshlash <Download className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void checkForUpdates(false, true)}
+                disabled={isChecking}
+                className="flex items-center gap-1.5 px-4 py-3 rounded-xl font-semibold text-sm border border-border/70 hover:bg-muted transition-colors disabled:opacity-60"
+              >
+                <RefreshCw className={`w-4 h-4 ${isChecking ? 'animate-spin' : ''}`} />
+                Qayta tekshirish
+              </button>
+            </div>
           ) : (
             <button
               type="button"
-              onClick={() => void checkForUpdates(false)}
+              onClick={() => void checkForUpdates(false, true)}
               disabled={isChecking || updateStatus === 'downloading' || updateStatus === 'done'}
               className={`flex items-center gap-2 px-7 py-3 rounded-xl font-semibold text-sm text-white transition-colors ${
                 isChecking || updateStatus === 'downloading' || updateStatus === 'done'
@@ -226,6 +239,11 @@ export function UpdatePage() {
               )}
             </button>
           )}
+
+          <p className="text-[11px] text-muted-foreground mt-4 tabular-nums">
+            Avto-tekshiruv faol: dasturdan chiqmasdan har 2 daqiqada va oynaga qaytganda tekshiriladi
+            {lastCheckedAt ? ` · oxirgi tekshiruv: ${new Date(lastCheckedAt).toLocaleTimeString('uz-UZ')}` : ''}
+          </p>
         </div>
       </div>
 

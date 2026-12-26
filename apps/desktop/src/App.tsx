@@ -13,7 +13,7 @@ import {
   useRecoveryStore,
 } from './lib/persistenceBridge';
 
-const UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000; // 4 soat
+const UPDATE_CHECK_INTERVAL_MS = 2 * 60 * 1000; // 2 daqiqa (dasturdan chiqmasdan jonli tekshiruv)
 
 function RouteSessionTracker() {
   const location = useLocation();
@@ -87,15 +87,34 @@ export function App() {
   useEffect(() => {
     // Defer silent update check until splash has exited so startup animation never stutters.
     if (showSplash) return;
-    const timer = setTimeout(() => {
-      void checkForUpdates(true);
+    const initialTimer = setTimeout(() => {
+      void checkForUpdates(true, true);
     }, 1200);
+    // Live polling every 2 minutes while working (skips when window is minimized/hidden).
     const interval = setInterval(() => {
       void checkForUpdates(true);
     }, UPDATE_CHECK_INTERVAL_MS);
+    // Instant check (with 45s cooldown) whenever user switches back to the app or reconnects.
+    const onFocus = () => {
+      void checkForUpdates(true);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkForUpdates(true);
+      }
+    };
+    const onOnline = () => {
+      void checkForUpdates(true, true);
+    };
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      clearTimeout(timer);
+      clearTimeout(initialTimer);
       clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [showSplash, checkForUpdates]);
 

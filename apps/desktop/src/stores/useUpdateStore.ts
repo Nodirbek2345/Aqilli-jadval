@@ -82,6 +82,9 @@ export function classifyUpdateError(err: unknown): UpdateErrorInfo {
   };
 }
 
+const SILENT_MIN_COOLDOWN_MS = 45 * 1000; // 45s anti-spam cooldown on focus/visibility
+const MAX_BACKOFF_MS = 5 * 60 * 1000; // 5 daqiqa
+
 interface UpdateState {
   status: UpdateStatus;
   updateInfo: any | null;
@@ -91,7 +94,10 @@ interface UpdateState {
   manualRestartNeeded: boolean;
   isBusy: boolean;
   dismissedVersion: string | null;
-  checkForUpdates: (silent?: boolean) => Promise<void>;
+  lastCheckedAt: string | null;
+  lastCheckAttemptMs: number;
+  consecutiveFailures: number;
+  checkForUpdates: (silent?: boolean, force?: boolean) => Promise<void>;
   downloadAndInstall: () => Promise<void>;
   dismissToast: () => void;
 }
@@ -105,46 +111,86 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
   manualRestartNeeded: false,
   isBusy: false,
   dismissedVersion: null,
+  lastCheckedAt: null,
+  lastCheckAttemptMs: 0,
+  consecutiveFailures: 0,
 
   dismissToast: () => {
     const ver = get().updateInfo?.version || '__dismissed__';
     set({ dismissedVersion: ver });
   },
 
-  checkForUpdates: async (silent = false) => {
+  checkForUpdates: async (silent = false, force = false) => {
     const cur = get();
     if (cur.isBusy || cur.status === 'downloading' || cur.status === 'done') return;
 
+    const nowMs = Date.now();
     if (silent) {
       // Skip silent check outside Tauri runtime (e.g. plain browser dev preview).
       if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
+      // Don't poll while app window is minimized/hidden (unless forced on reconnect).
+      if (!force && typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      // Anti-spam cooldown & exponential backoff on repeated offline errors.
+      if (!force && cur.lastCheckAttemptMs > 0) {
+        const minGap =
+          cur.consecutiveFailures > 0
+            ? Math.min(MAX_BACKOFF_MS, 60_000 * Math.pow(2, cur.consecutiveFailures - 1))
+            : SILENT_MIN_COOLDOWN_MS;
+        if (nowMs - cur.lastCheckAttemptMs < minGap) return;
+      }
+      set({ isBusy: true, lastCheckAttemptMs: nowMs });
     } else {
       set({
         status: 'checking',
         errorInfo: null,
         manualRestartNeeded: false,
         isBusy: true,
+        lastCheckAttemptMs: nowMs,
       });
     }
 
-    if (silent) {
-      set({ isBusy: true });
-    }
-
     try {
-      const update = await check();
+      const update = await check({
+        headers: {
+          'Cache-Control': 'no-cache',
+          Pragma: 'no-cache',
+        },
+        timeout: 15_000,
+      });
+      const checkedAt = new Date().toISOString();
       if (update) {
-        set({ updateInfo: update, status: 'available', errorInfo: null });
+        const prevVersion = cur.updateInfo?.version;
+        const isNewerNotice = prevVersion !== update.version;
+        set({
+          updateInfo: update,
+          status: 'available',
+          errorInfo: null,
+          lastCheckedAt: checkedAt,
+          consecutiveFailures: 0,
+          // Always re-show toast when a brand-new/newer version replaces an older dismissed one.
+          ...(isNewerNotice ? { dismissedVersion: null } : {}),
+        });
       } else {
-        set({ updateInfo: null, status: 'latest', errorInfo: null });
+        set({
+          updateInfo: null,
+          status: 'latest',
+          errorInfo: null,
+          lastCheckedAt: checkedAt,
+          consecutiveFailures: 0,
+        });
       }
     } catch (e) {
       if (silent) {
         // Keep previous state intact (e.g. don't clear an already found update when offline).
+        set((s) => ({ consecutiveFailures: Math.min(s.consecutiveFailures + 1, 5) }));
         console.debug('Silent update check skipped/failed:', e);
       } else {
         console.error('Update check failed:', e);
-        set({ errorInfo: classifyUpdateError(e), status: 'error' });
+        set({
+          errorInfo: classifyUpdateError(e),
+          status: 'error',
+          lastCheckedAt: new Date().toISOString(),
+        });
       }
     } finally {
       set({ isBusy: false });
