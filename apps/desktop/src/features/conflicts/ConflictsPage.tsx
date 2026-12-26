@@ -21,7 +21,7 @@ import {
   type CriticalConflictItem,
   type SoftConflictItem,
 } from '../../lib/conflictResolver';
-import { diffMoves, softTotalOf, suggestFixes, type EntryMove, type FixOption, type FixSuggestions } from '../../lib/conflictFixes';
+import { diffMoves, softTotalOf, solveConflictSmart, solveSoftConflictSmart, type EntryMove, type FixOption, type FixSuggestions } from '../../lib/conflictFixes';
 import type { TimetableEntry } from '../../stores/useDataStore';
 import {
   collectBlockedSubjectSlots,
@@ -142,10 +142,17 @@ export function ConflictsPage() {
 
   // Qo'llangan o'zgarish: ro'yxati va bekor qilish uchun oldingi holat
   const [applied, setApplied] = useState<{
-    before: TimetableEntry[]; after: TimetableEntry[]; moves: EntryMove[]; hard: [number, number]; soft: [number, number];
+    before: TimetableEntry[];
+    after: TimetableEntry[];
+    moves: EntryMove[];
+    hard: [number, number];
+    soft: [number, number];
+    score: [number, number];
+    label?: string;
   } | null>(null);
   const [fix, setFix] = useState<{ id: string; source: TimetableEntry[]; result: FixSuggestions } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
 
   const analyze = (t: TimetableEntry[]) =>
@@ -159,13 +166,18 @@ export function ConflictsPage() {
     return `${groupName(l?.groupId)} · ${subject}: ${cellName(m.fromDay, m.fromSlot)} → ${cellName(m.toDay, m.toSlot)}`;
   };
 
-  const apply = (next: TimetableEntry[]) => {
+  const apply = (next: TimetableEntry[], label?: string) => {
     const a = analyze(timetable);
     const b = analyze(next);
     setTimetable(next);
     setApplied({
-      before: timetable, after: next, moves: diffMoves(timetable, next),
-      hard: [a.criticalConflicts.length, b.criticalConflicts.length], soft: [softTotalOf(a), softTotalOf(b)],
+      before: timetable,
+      after: next,
+      moves: diffMoves(timetable, next),
+      hard: [a.criticalConflicts.length, b.criticalConflicts.length],
+      soft: [softTotalOf(a), softTotalOf(b)],
+      score: [a.qualityScore, b.qualityScore],
+      label,
     });
     setFix(null);
     setNotice('');
@@ -173,29 +185,153 @@ export function ConflictsPage() {
 
   const handleAutoResolve = () => {
     setBusy(true);
+    setBusyId('__all__');
     setNotice('');
     // Tugma "band" holatini chizib olishi uchun hisobni keyingi navbatga qo'yamiz
     setTimeout(() => {
-      const result = autoResolveConflicts(
-        timetable, lessons, teachers, groups, rooms, subjects, constraints, scheduleOpts
-      );
-      setBusy(false);
-      if (result.movedCount > 0) apply(result.entries);
-      else setNotice("Avtomatik ko'chirish bilan yaxshilab bo'lmadi. Har bir to'qnashuvdagi \"Tuzatish\" variantlarini ko'ring yoki yopiq vaqtlarni tekshiring.");
-    }, 30);
+      try {
+        const result = autoResolveConflicts(
+          timetable, lessons, teachers, groups, rooms, subjects, constraints, scheduleOpts
+        );
+        if (result.movedCount > 0) {
+          apply(result.entries, 'Avtomatik aqlli tuzatish');
+        } else if (criticalConflicts.length > 0) {
+          const first = criticalConflicts[0];
+          const diagRes = solveConflictSmart({
+            conflict: first,
+            timetable,
+            lessons,
+            teachers,
+            groups,
+            rooms,
+            subjects,
+            constraints,
+            options: scheduleOpts,
+            analyze,
+            limit: 3,
+          });
+          if (diagRes.options.length > 0) {
+            const best = diagRes.options[0];
+            apply(best.entries, best.strategyLabel);
+          } else {
+            setFix({ id: first.id, source: timetable, result: diagRes });
+            setNotice(
+              diagRes.diagnosis?.summary ||
+                "Joriy cheklovlar ichida avtomatik yechim topilmadi — quyidagi aniq sabablarni ko'rib chiqing."
+            );
+          }
+        } else {
+          setNotice("Avtomatik ko'chirish bilan qo'shimcha yaxshilab bo'lmadi.");
+        }
+      } finally {
+        setBusy(false);
+        setBusyId(null);
+      }
+    }, 25);
+  };
+
+  /** Tugma bosilganda darhol eng aqlli yechimni topib, o'zi qo'llaydi (Undo bilan). */
+  const autoFixConflict = (conflict: CriticalConflictItem) => {
+    setBusy(true);
+    setBusyId(conflict.id);
+    setNotice('');
+    setTimeout(() => {
+      try {
+        const result = solveConflictSmart({
+          conflict,
+          timetable,
+          lessons,
+          teachers,
+          groups,
+          rooms,
+          subjects,
+          constraints,
+          options: scheduleOpts,
+          analyze,
+          limit: 3,
+        });
+        if (result.options.length > 0) {
+          const best = result.options[0];
+          apply(best.entries, best.strategyLabel);
+        } else {
+          setFix({ id: conflict.id, source: timetable, result });
+          setNotice(
+            result.diagnosis?.summary ||
+              "Bu to'qnashuvni joriy cheklovlar bilan avtomatik yechib bo'lmadi."
+          );
+        }
+      } finally {
+        setBusy(false);
+        setBusyId(null);
+      }
+    }, 20);
   };
 
   const showFixes = (conflict: CriticalConflictItem) => {
     if (fix?.id === conflict.id) { setFix(null); return; }
-    const result = suggestFixes({
-      conflict,
-      timetable,
-      analyze,
-      groupOfLesson: (lessonId) => lessonOf(lessonId)?.groupId,
-      pairCount: scheduleOpts.pairCount,
-      closedDays,
-    });
-    setFix({ id: conflict.id, source: timetable, result });
+    setBusy(true);
+    setBusyId(`opt-${conflict.id}`);
+    setTimeout(() => {
+      try {
+        const result = solveConflictSmart({
+          conflict,
+          timetable,
+          lessons,
+          teachers,
+          groups,
+          rooms,
+          subjects,
+          constraints,
+          options: scheduleOpts,
+          analyze,
+          limit: 4,
+        });
+        setFix({ id: conflict.id, source: timetable, result });
+      } finally {
+        setBusy(false);
+        setBusyId(null);
+      }
+    }, 20);
+  };
+
+  const autoFixSoft = (c: SoftConflictItem) => {
+    setBusy(true);
+    setBusyId(c.id);
+    setNotice('');
+    setTimeout(() => {
+      try {
+        const best = solveSoftConflictSmart({
+          soft: c,
+          timetable,
+          lessons,
+          teachers,
+          groups,
+          rooms,
+          subjects,
+          constraints,
+          options: scheduleOpts,
+          analyze,
+        });
+        if (best) {
+          apply(best.entries, best.strategyLabel);
+        } else {
+          // Agar yakka ko'chirish bilan yechilmasa, umumiy aqlli optimallashtirishni sinab ko'ramiz
+          const bulk = autoResolveConflicts(
+            timetable, lessons, teachers, groups, rooms, subjects, constraints, scheduleOpts
+          );
+          if (bulk.movedCount > 0) {
+            apply(bulk.entries, 'Umumiy zichlashtirish');
+          } else {
+            setNotice(
+              `"${c.description}" ni boshqa joyni buzmasdan yakka holda tuzatib bo'lmadi — "Ko'rish" orqali muharrirda o'zgartiring.`
+            );
+          }
+        }
+      } finally {
+        setBusy(false);
+        setBusyId(null);
+      }
+    }, 20);
   };
 
   const openSoft = (c: SoftConflictItem) => {
@@ -267,14 +403,15 @@ export function ConflictsPage() {
       )}
 
       {applied && (
-        <div className="p-4 rounded-xl border border-green-300 dark:border-green-800 text-sm space-y-2">
-          <div className="flex items-center gap-2 font-semibold">
-            <CheckCircle2 className="w-5 h-5 text-green-600" />
-            <span className="flex-1">
-              {applied.moves.length} ta dars ko&apos;chirildi. Kritik: {applied.hard[0]} → {applied.hard[1]}, noqulaylik: {applied.soft[0]} → {applied.soft[1]} para
+        <div className="p-4 rounded-xl border border-green-300 dark:border-green-800 bg-green-50/40 dark:bg-emerald-950/20 text-sm space-y-2">
+          <div className="flex flex-wrap items-center gap-2 font-semibold">
+            <CheckCircle2 className="w-5 h-5 text-green-600 shrink-0" />
+            <span className="flex-1 min-w-0">
+              {applied.label ? `${applied.label}: ` : ''}
+              {applied.moves.length} ta dars ko&apos;chirildi. Kritik: {applied.hard[0]} → {applied.hard[1]}, noqulaylik: {applied.soft[0]} → {applied.soft[1]} para, sifat: {applied.score[0]}% → {applied.score[1]}%
             </span>
             {timetable === applied.after && (
-              <button type="button" className="underline" onClick={() => { setTimetable(applied.before); setApplied(null); }}>
+              <button type="button" className="underline text-green-700 dark:text-emerald-300" onClick={() => { setTimetable(applied.before); setApplied(null); }}>
                 Bekor qilish
               </button>
             )}
@@ -421,8 +558,21 @@ export function ConflictsPage() {
                           <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">{c.description}</p>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <button type="button" onClick={() => showFixes(c)} className="px-2.5 py-1.5 text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white rounded-lg flex items-center gap-1">
-                            <Wrench className="w-3 h-3" /> Tuzatish
+                          <button
+                            type="button"
+                            onClick={() => autoFixConflict(c)}
+                            disabled={busy}
+                            className="disabled:opacity-60 px-3 py-1.5 text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white rounded-lg flex items-center gap-1 shadow-sm"
+                          >
+                            <Wrench className="w-3 h-3" /> {busyId === c.id ? 'Tuzatilmoqda…' : 'Tuzatish'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => showFixes(c)}
+                            disabled={busy}
+                            className="disabled:opacity-60 px-2.5 py-1.5 text-xs font-semibold border border-border/80 bg-white/60 dark:bg-white/5 hover:bg-muted rounded-lg"
+                          >
+                            {busyId === `opt-${c.id}` ? '…' : fix?.id === c.id ? 'Yopish' : 'Variantlar'}
                           </button>
                           {conflictGroups(c).map((gid) => (
                             <button key={gid} type="button" onClick={() => openInEditor(gid, c.day, c.slot)} className="px-2.5 py-1.5 text-xs font-semibold border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 rounded-lg flex items-center gap-1">
@@ -432,22 +582,61 @@ export function ConflictsPage() {
                         </div>
                       </div>
                       {fix?.id === c.id && fix.source === timetable && (
-                        <div className="border-t pt-2 space-y-1.5">
+                        <div className="border-t border-red-200/70 dark:border-red-900/50 pt-2.5 space-y-2">
                           {fix.result.options.map((o: FixOption, i: number) => (
-                            <div key={i} className="flex items-center justify-between gap-3 text-xs">
-                              <div>
+                            <div key={i} className="flex items-center justify-between gap-3 text-xs p-2 rounded-lg bg-white/55 dark:bg-white/5 border border-border/40">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 mb-0.5">
+                                  <span className="px-1.5 py-0.5 rounded bg-brand-500/15 text-brand-700 dark:text-brand-300 text-[10px] font-bold">
+                                    {o.strategyLabel}
+                                  </span>
+                                  <span className="text-muted-foreground">{o.moves.length} ta ko&apos;chirish</span>
+                                </div>
                                 {o.moves.map((m) => <p key={m.entryId} className="font-medium">{moveText(m)}</p>)}
-                                <p className="text-muted-foreground">Keyin: kritik {o.hard}, noqulaylik {o.soft} para, sifat {o.score}%</p>
+                                <p className="text-muted-foreground mt-0.5">Keyin: kritik {o.hard}, noqulaylik {o.soft} para, sifat {o.score}%</p>
                               </div>
-                              <button type="button" onClick={() => apply(o.entries)} className="shrink-0 px-2.5 py-1 font-semibold border rounded-lg hover:bg-muted">
+                              <button type="button" onClick={() => apply(o.entries, o.strategyLabel)} className="shrink-0 px-3 py-1.5 font-semibold bg-brand-600 hover:bg-brand-700 text-white rounded-lg">
                                 Qo&apos;llash
                               </button>
                             </div>
                           ))}
                           {fix.result.options.length === 0 && (
-                            <p className="text-xs">
-                              Bitta ko&apos;chirish yoki almashtirish bilan yechib bo&apos;lmaydi. Yaroqsiz variantlar: o&apos;qituvchi band: {fix.result.blocked.teacher}, guruhda dars bor: {fix.result.blocked.group}, yopiq vaqt: {fix.result.blocked.closed}. &quot;Avtomatik tuzatish&quot; yoki muharrirni sinang.
-                            </p>
+                            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-400/40 text-xs space-y-2">
+                              <p className="font-bold text-amber-800 dark:text-amber-200">
+                                {fix.result.diagnosis?.summary || "Joriy cheklovlar ichida avtomatik yechim topilmadi."}
+                              </p>
+                              {fix.result.diagnosis && fix.result.diagnosis.details.length > 0 && (
+                                <ul className="list-disc pl-4 space-y-0.5 text-slate-700 dark:text-slate-200">
+                                  {fix.result.diagnosis.details.map((d, idx) => (
+                                    <li key={idx}>{d}</li>
+                                  ))}
+                                </ul>
+                              )}
+                              {fix.result.diagnosis && fix.result.diagnosis.hints.length > 0 && (
+                                <div className="space-y-0.5 text-muted-foreground">
+                                  {fix.result.diagnosis.hints.map((h, idx) => (
+                                    <p key={idx}>• {h}</p>
+                                  ))}
+                                </div>
+                              )}
+                              <p className="text-[11px] text-muted-foreground">
+                                Tekshirilgan yaroqsiz urinishlar: o&apos;qituvchi band: {fix.result.blocked.teacher}, guruhda dars bor: {fix.result.blocked.group}, yopiq vaqt: {fix.result.blocked.closed}.
+                              </p>
+                              {fix.result.diagnosis && fix.result.diagnosis.actions.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5 pt-1">
+                                  {fix.result.diagnosis.actions.map((act) => (
+                                    <button
+                                      key={act.route}
+                                      type="button"
+                                      onClick={() => navigate(act.route)}
+                                      className="px-2.5 py-1 rounded-lg bg-white/80 dark:bg-slate-800 border border-amber-400/50 text-[11px] font-semibold hover:bg-white dark:hover:bg-slate-700 inline-flex items-center gap-1"
+                                    >
+                                      {act.label} <ArrowRight className="w-3 h-3" />
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
                           )}
                         </div>
                       )}
@@ -472,15 +661,25 @@ export function ConflictsPage() {
                         <p className="font-semibold text-xs text-amber-700 dark:text-amber-400">{c.type}</p>
                         <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{c.description}</p>
                       </div>
-                      {(c.groupId || c.kind === 'teacher_gap') && (
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => openSoft(c)}
-                          className="shrink-0 px-2.5 py-1 text-[11px] font-medium border border-border rounded-lg hover:bg-muted transition-colors"
+                          onClick={() => autoFixSoft(c)}
+                          disabled={busy}
+                          className="disabled:opacity-60 px-2.5 py-1 text-[11px] font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-lg transition-colors inline-flex items-center gap-1"
                         >
-                          Ko&apos;rish
+                          <Wrench className="w-3 h-3" /> {busyId === c.id ? '…' : 'Tuzatish'}
                         </button>
-                      )}
+                        {(c.groupId || c.kind === 'teacher_gap') && (
+                          <button
+                            type="button"
+                            onClick={() => openSoft(c)}
+                            className="px-2.5 py-1 text-[11px] font-medium border border-border rounded-lg hover:bg-muted transition-colors"
+                          >
+                            Ko&apos;rish
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                   {softConflicts.length > 40 && (
