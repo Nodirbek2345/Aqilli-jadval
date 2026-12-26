@@ -103,6 +103,7 @@ export function TeacherConstraintsPage() {
   const [constraintType, setConstraintType] = useState<'teacher_unavailable' | 'max_hours_per_day'>('teacher_unavailable');
   const [selectedDays, setSelectedDays] = useState<number[]>([]);
   const [selectedSlots, setSelectedSlots] = useState<number[]>([]); // empty = butun kun
+  const [shiftScope, setShiftScope] = useState<'both' | '1' | '2'>('both');
   const [maxPairsValue, setMaxPairsValue] = useState('3');
   const [notice, setNotice] = useState('');
 
@@ -267,6 +268,7 @@ export function TeacherConstraintsPage() {
       if (constraintType === 'teacher_unavailable') {
         const daysLabel = selectedDays.map((d) => SCHEDULE_DAY_LABELS[d]).join(', ');
         const slotsLabel = selectedSlots.length > 0 ? `${selectedSlots.map((s) => `${s + 1}p`).join(', ')}` : 'butun kun';
+        const shiftSuffix = shiftScope === '1' ? ' · 1-smena' : shiftScope === '2' ? ' · 2-smena' : '';
         const params: Record<string, string> = {
           teacherId: tid,
           days: selectedDays.join(','),
@@ -274,16 +276,17 @@ export function TeacherConstraintsPage() {
         };
         if (targetGroups.length > 0) params.groupIds = targetGroups.join(',');
         if (selectedSlots.length > 0) params.slots = selectedSlots.join(',');
+        if (shiftScope === '1' || shiftScope === '2') params.shifts = shiftScope;
 
-        const dupKey = `teacher_unavailable|${tid}|${params.groupIds || ''}|${params.days}|${params.slots || ''}|${params.value}`;
+        const dupKey = `teacher_unavailable|${tid}|${params.groupIds || ''}|${params.shifts || ''}|${params.days}|${params.slots || ''}|${params.value}`;
         if (existingKeys.has(dupKey)) {
           skipped++;
           continue;
         }
         addConstraint({
-          name: `${tName} — ${daysLabel}${selectedSlots.length > 0 ? ` (${slotsLabel})` : ''}${targetGroups.length > 0 ? ` [${targetGroupNames}]` : ''}`,
+          name: `${tName} — ${daysLabel}${selectedSlots.length > 0 ? ` (${slotsLabel})` : ''}${shiftSuffix}${targetGroups.length > 0 ? ` [${targetGroupNames}]` : ''}`,
           type: 'teacher_unavailable',
-          description: `${tName}: ${daysLabel} (${slotsLabel})${scopeSuffix}`,
+          description: `${tName}: ${daysLabel} (${slotsLabel})${shiftSuffix}${scopeSuffix}`,
           isActive: true,
           params,
         });
@@ -598,6 +601,27 @@ export function TeacherConstraintsPage() {
                       </button>
                     );
                   })}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-[11px] font-semibold text-muted-foreground mr-1">Smena:</span>
+                  {([
+                    { id: 'both', label: 'Ikkala smena' },
+                    { id: '1', label: '1-smena' },
+                    { id: '2', label: '2-smena' },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setShiftScope(opt.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                        shiftScope === opt.id
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-card border-border text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
               </div>
             ) : (

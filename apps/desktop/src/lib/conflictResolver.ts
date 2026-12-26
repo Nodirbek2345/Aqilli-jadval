@@ -2,12 +2,22 @@ import type {
   Constraint,
   Group,
   Lesson,
+  PairSlotConfig,
   Room,
   Subject,
   Teacher,
   TimetableEntry,
 } from '../stores/useDataStore';
-import { DEFAULT_PAIRS_PER_DAY, type BlockedEntitySlot, type BlockedTeacherGroupSlot } from './scheduleConfig';
+import {
+  DEFAULT_PAIRS_PER_DAY,
+  getGroupPairSlots,
+  getSlotIntervalMinutes,
+  timeIntervalsOverlap,
+  type BlockedEntitySlot,
+  type BlockedTeacherGroupSlot,
+  type ShiftPairSlots,
+  type TimeIntervalMinutes,
+} from './scheduleConfig';
 
 export const SCHEDULE_DAYS = [
   'Dushanba',
@@ -28,6 +38,96 @@ export interface ScheduleRuleOptions {
   blockedSubjectSlots?: BlockedEntitySlot[];
   blockedGroupSlots?: BlockedEntitySlot[];
   preferEarlyDays?: boolean;
+  shiftPairSlots?: Partial<ShiftPairSlots>;
+  groupPairSlots?: Record<string, PairSlotConfig[]>;
+  groupPairSlotsMap?: Record<string, PairSlotConfig[]>;
+  legacyPairSlots?: PairSlotConfig[];
+}
+
+type GroupSlotsResolver = (groupId: string) => PairSlotConfig[] | null;
+
+function createGroupSlotsResolver(
+  groupMap: Map<string, Group>,
+  options: ScheduleRuleOptions
+): GroupSlotsResolver {
+  const hasTimeConfig = Boolean(
+    options.groupPairSlotsMap || options.shiftPairSlots || options.groupPairSlots || options.legacyPairSlots
+  );
+  if (!hasTimeConfig) return () => null;
+  return (groupId: string) => {
+    if (options.groupPairSlotsMap && Array.isArray(options.groupPairSlotsMap[groupId]) && options.groupPairSlotsMap[groupId].length > 0) {
+      return options.groupPairSlotsMap[groupId];
+    }
+    const g = groupMap.get(groupId);
+    return getGroupPairSlots(
+      g || { id: groupId, shift: 1 },
+      options.shiftPairSlots,
+      options.groupPairSlots,
+      options.legacyPairSlots
+    );
+  };
+}
+
+function getEffectivePairCount(
+  groupId: string,
+  resolver: GroupSlotsResolver,
+  fallbackCount: number
+): number {
+  const slots = resolver(groupId);
+  if (slots && slots.length > 0) return slots.length;
+  return Math.max(1, fallbackCount);
+}
+
+function intervalsOrSlotsOverlap(
+  groupA: string,
+  slotA: number,
+  groupB: string,
+  slotB: number,
+  resolver: GroupSlotsResolver
+): boolean {
+  const slotsA = resolver(groupA);
+  const slotsB = resolver(groupB);
+  const ivA = getSlotIntervalMinutes(slotsA, slotA);
+  const ivB = getSlotIntervalMinutes(slotsB, slotB);
+  if (ivA && ivB) {
+    return timeIntervalsOverlap(ivA, ivB);
+  }
+  return slotA === slotB;
+}
+
+function formatIntervalLabel(
+  groupId: string,
+  slot: number,
+  resolver: GroupSlotsResolver
+): string {
+  const slots = resolver(groupId);
+  const s = slots?.[slot];
+  if (s && s.start && s.end) return `${s.start}–${s.end}`;
+  return `${slot + 1}-para`;
+}
+
+const MAX_BREAK_MINUTES_BEFORE_GAP = 30;
+
+function computeTeacherGapsFromEntries(
+  items: { slot: number; iv: TimeIntervalMinutes | null }[]
+): number {
+  if (items.length < 2) return 0;
+  const allHaveTimes = items.every((x) => x.iv !== null);
+  if (!allHaveTimes) {
+    return computeGaps(items.map((x) => x.slot));
+  }
+  const sorted = [...items].sort((a, b) => a.iv!.start - b.iv!.start);
+  // Merge overlapping/back-to-back intervals, count gaps strictly larger than standard break
+  let gaps = 0;
+  let maxEnd = sorted[0].iv!.end;
+  for (let i = 1; i < sorted.length; i++) {
+    const cur = sorted[i].iv!;
+    if (cur.start - maxEnd > MAX_BREAK_MINUTES_BEFORE_GAP) {
+      gaps++;
+    }
+    if (cur.end > maxEnd) maxEnd = cur.end;
+  }
+  return gaps;
 }
 
 export type HardConflictKind =
@@ -201,24 +301,30 @@ export function analyzeTimetableConflicts(
   const groupMap = new Map(groups.map((g) => [g.id, g]));
   void rooms;
   const subjectNameMap = new Map(subjects.map((s) => [s.id, s.name]));
+  const slotsResolver = createGroupSlotsResolver(groupMap, options);
   const allowedConsecutive = getAllowedConsecutiveSubjectIds(constraints);
   const closedDaySet = new Set(options.closedDays || []);
   const blockedTeacherSet = new Set(
-    (options.blockedTeacherSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+    (options.blockedTeacherSlots || []).map((b) =>
+      b.shift ? `${b.id}|s${b.shift}|${b.day}|${b.slot}` : `${b.id}|${b.day}|${b.slot}`
+    )
   );
   const blockedTeacherGroupSet = new Set(
     (options.blockedTeacherGroupSlots || []).map((b) => `${b.teacherId}|${b.groupId}|${b.day}|${b.slot}`)
   );
   const blockedSubjectSet = new Set(
-    (options.blockedSubjectSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+    (options.blockedSubjectSlots || []).map((b) =>
+      b.shift ? `${b.id}|s${b.shift}|${b.day}|${b.slot}` : `${b.id}|${b.day}|${b.slot}`
+    )
   );
   const blockedGroupSet = new Set(
     (options.blockedGroupSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
   );
 
-  // Index entries by (day, slot) for O(N) hard-conflict checks
+  // Index entries by (day, slot) for group overlaps and by day+teacher for real-time teacher overlaps
   const byDaySlot = new Map<string, TimetableEntry[]>();
-  const teacherDaySlots = new Map<string, number[]>();
+  const teacherDayEntries = new Map<string, { display: string; day: number; items: { entry: TimetableEntry; lesson: Lesson; iv: TimeIntervalMinutes | null }[] }>();
+  const teacherDaySlots = new Map<string, { slot: number; iv: TimeIntervalMinutes | null }[]>();
   const groupDaySlots = new Map<string, number[]>();
   const subjectGroupDay = new Map<string, { count: number; day: number; groupId: string; subjectId: string }>();
   const seenSplitSubjSlot = new Set<string>();
@@ -267,9 +373,13 @@ export function analyzeTimetableConflicts(
       });
     }
 
-    // Blocked teacher check (global or group-specific)
+    // Blocked teacher check (global, shift-scoped, or group-specific)
+    const entryShift = groupMap.get(lesson.groupId)?.shift === 2 ? 2 : 1;
     for (const tid of lesson.teacherIds) {
-      if (blockedTeacherSet.has(`${tid}|${e.day}|${e.slot}`)) {
+      if (
+        blockedTeacherSet.has(`${tid}|${e.day}|${e.slot}`) ||
+        blockedTeacherSet.has(`${tid}|s${entryShift}|${e.day}|${e.slot}`)
+      ) {
         const tName = teacherNameMap.get(tid) || "O'qituvchi";
         const dayName = SCHEDULE_DAYS[e.day] || `Kun ${e.day + 1}`;
         const msg = `${tName} ${dayName}, ${e.slot + 1}-parada yopilgan`;
@@ -303,8 +413,11 @@ export function analyzeTimetableConflicts(
       }
     }
 
-    // Blocked subject check
-    if (blockedSubjectSet.has(`${lesson.subjectId}|${e.day}|${e.slot}`)) {
+    // Blocked subject check (global or shift-scoped)
+    if (
+      blockedSubjectSet.has(`${lesson.subjectId}|${e.day}|${e.slot}`) ||
+      blockedSubjectSet.has(`${lesson.subjectId}|s${entryShift}|${e.day}|${e.slot}`)
+    ) {
       const sName = subjectNameMap.get(lesson.subjectId) || 'Fan';
       const dayName = SCHEDULE_DAYS[e.day] || `Kun ${e.day + 1}`;
       const msg = `"${sName}" fani ${dayName}, ${e.slot + 1}-parada yopilgan`;
@@ -324,11 +437,37 @@ export function analyzeTimetableConflicts(
     // Room capacity & overlap checks intentionally disabled (Xonalar section removed)
 
     // Soft-analysis indexes
+    const entryIv = getSlotIntervalMinutes(slotsResolver(lesson.groupId), e.slot);
+    const seenPersonInLesson = new Set<string>();
     for (const tid of lesson.teacherIds) {
       const tk = `${tid}|${e.day}`;
       const arr = teacherDaySlots.get(tk);
-      if (arr) arr.push(e.slot);
-      else teacherDaySlots.set(tk, [e.slot]);
+      if (arr) arr.push({ slot: e.slot, iv: entryIv });
+      else teacherDaySlots.set(tk, [{ slot: e.slot, iv: entryIv }]);
+
+      const tName = teacherNameMap.get(tid) || '';
+      const parts = splitIndividualTeacherNames(tName);
+      if (parts.length === 0) {
+        if (tName.trim().toLowerCase() === 'vakant') continue;
+        const pk = `id:${tid}`;
+        if (!seenPersonInLesson.has(pk)) {
+          seenPersonInLesson.add(pk);
+          const bucketKey = `${e.day}|${pk}`;
+          const cur = teacherDayEntries.get(bucketKey);
+          if (cur) cur.items.push({ entry: e, lesson, iv: entryIv });
+          else teacherDayEntries.set(bucketKey, { display: tName || "O'qituvchi", day: e.day, items: [{ entry: e, lesson, iv: entryIv }] });
+        }
+      } else {
+        for (const p of parts) {
+          if (!seenPersonInLesson.has(p.key)) {
+            seenPersonInLesson.add(p.key);
+            const bucketKey = `${e.day}|${p.key}`;
+            const cur = teacherDayEntries.get(bucketKey);
+            if (cur) cur.items.push({ entry: e, lesson, iv: entryIv });
+            else teacherDayEntries.set(bucketKey, { display: p.display, day: e.day, items: [{ entry: e, lesson, iv: entryIv }] });
+          }
+        }
+      }
     }
 
     const gk = `${lesson.groupId}|${e.day}`;
@@ -359,79 +498,77 @@ export function analyzeTimetableConflicts(
     }
   }
 
-    // Detect overlaps inside each (day, slot) bucket
-    for (const [key, entries] of byDaySlot) {
+  // Detect TEACHER overlaps by actual time interval (a.start < b.end && b.start < a.end) on the same day
+  for (const [bucketKey, { display, day, items }] of teacherDayEntries) {
+    if (items.length < 2) continue;
+    const dayName = SCHEDULE_DAYS[day] || `Kun ${day + 1}`;
+    const n = items.length;
+    const parent = Array.from({ length: n }, (_, i) => i);
+    const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])));
+    const union = (a: number, b: number) => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent[rb] = ra;
+    };
+
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const A = items[i];
+        const B = items[j];
+        if (A.lesson.id === B.lesson.id && A.lesson.teachingMode === 'SplitTeaching') continue;
+        const overlap =
+          A.iv && B.iv ? timeIntervalsOverlap(A.iv, B.iv) : A.entry.slot === B.entry.slot;
+        if (overlap) {
+          union(i, j);
+        }
+      }
+    }
+
+    const components = new Map<number, typeof items>();
+    for (let i = 0; i < n; i++) {
+      const root = find(i);
+      const list = components.get(root);
+      if (list) list.push(items[i]);
+      else components.set(root, [items[i]]);
+    }
+
+    for (const comp of components.values()) {
+      if (comp.length < 2) continue;
+      const first = comp[0];
+      const groupNames = [
+        ...new Set(comp.map((x) => groupMap.get(x.lesson.groupId)?.name || 'Guruh')),
+      ].join(', ');
+      const timeDetails = [
+        ...new Set(comp.map((x) => formatIntervalLabel(x.lesson.groupId, x.entry.slot, slotsResolver))),
+      ].join(' / ');
+      const msg = `O'qituvchi vaqt to'qnashuvi: ${display} bir vaqtda ${comp.length} ta guruhda (${groupNames}, ${timeDetails})`;
+      for (const x of comp) pushCellConflict(cellConflicts, x.entry.id, msg);
+      criticalConflicts.push({
+        id: `t-${bucketKey}-${first.entry.id}`,
+        kind: 'teacher_overlap',
+        type: "O'qituvchi bandligi to'qnashuvi",
+        description: `${display} bir vaqtda ${comp.length} ta guruhda parallel qo'yilgan (${groupNames})! (${dayName}, ${timeDetails})`,
+        day,
+        slot: first.entry.slot,
+        entryIds: comp.map((x) => x.entry.id),
+        groupId: first.lesson.groupId,
+      });
+    }
+  }
+
+  // Detect GROUP overlaps strictly by (day, slot) para number
+  for (const [key, entries] of byDaySlot) {
     if (entries.length < 2) continue;
     const [day, slot] = key.split('-').map(Number);
     const dayName = SCHEDULE_DAYS[day] || `Kun ${day + 1}`;
-
-    const byTeacherPerson = new Map<string, { display: string; list: TimetableEntry[] }>();
     const byGroup = new Map<string, { entry: TimetableEntry; lesson: Lesson }[]>();
 
     for (const e of entries) {
       const lesson = lessonMap.get(e.lessonId);
-      if (lesson) {
-        const seenInLesson = new Set<string>();
-        for (const tid of lesson.teacherIds) {
-          const tName = teacherNameMap.get(tid) || '';
-          const parts = splitIndividualTeacherNames(tName);
-          if (parts.length === 0) {
-            if (tName.trim().toLowerCase() === 'vakant') continue;
-            if (!seenInLesson.has(`id:${tid}`)) {
-              seenInLesson.add(`id:${tid}`);
-              const cur = byTeacherPerson.get(`id:${tid}`);
-              if (cur) cur.list.push(e);
-              else byTeacherPerson.set(`id:${tid}`, { display: tName || "O'qituvchi", list: [e] });
-            }
-          } else {
-            for (const p of parts) {
-              if (!seenInLesson.has(p.key)) {
-                seenInLesson.add(p.key);
-                const cur = byTeacherPerson.get(p.key);
-                if (cur) cur.list.push(e);
-                else byTeacherPerson.set(p.key, { display: p.display, list: [e] });
-              }
-            }
-          }
-        }
-        const gList = byGroup.get(lesson.groupId);
-        if (gList) gList.push({ entry: e, lesson });
-        else byGroup.set(lesson.groupId, [{ entry: e, lesson }]);
-      }
-    }
-
-    for (const [personKey, { display, list }] of byTeacherPerson) {
-      if (list.length < 2) continue;
-      // Do not flag two halves of the exact same SplitTeaching lesson in the same slot as a parallel conflict
-      let hasRealCollision = false;
-      for (let i = 0; i < list.length; i++) {
-        for (let j = i + 1; j < list.length; j++) {
-          const a = lessonMap.get(list[i].lessonId);
-          const b = lessonMap.get(list[j].lessonId);
-          const sameSplit =
-            a && b && a.id === b.id && a.teachingMode === 'SplitTeaching';
-          if (!sameSplit) {
-            hasRealCollision = true;
-            break;
-          }
-        }
-        if (hasRealCollision) break;
-      }
-      if (!hasRealCollision) continue;
-      const firstLesson = lessonMap.get(list[0].lessonId);
-      const groupNames = [...new Set(list.map((e) => groupMap.get(lessonMap.get(e.lessonId)?.groupId || '')?.name || 'Guruh'))].join(', ');
-      const msg = `O'qituvchi parallel to'qnashuvi: ${display} bir vaqtda ${list.length} ta guruhda (${groupNames})`;
-      for (const e of list) pushCellConflict(cellConflicts, e.id, msg);
-      criticalConflicts.push({
-        id: `t-${key}-${personKey}`,
-        kind: 'teacher_overlap',
-        type: "O'qituvchi bandligi to'qnashuvi",
-        description: `${display} bir vaqtda ${list.length} ta guruhda parallel qo'yilgan (${groupNames})! (${dayName}, ${slot + 1}-para)`,
-        day,
-        slot,
-        entryIds: list.map((e) => e.id),
-        groupId: firstLesson?.groupId,
-      });
+      if (!lesson) continue;
+      const gList = byGroup.get(lesson.groupId);
+      if (gList) gList.push({ entry: e, lesson });
+      else byGroup.set(lesson.groupId, [{ entry: e, lesson }]);
     }
 
     for (const [gid, list] of byGroup) {
@@ -464,10 +601,10 @@ export function analyzeTimetableConflicts(
     }
   }
 
-  // Real soft conflicts: Teacher gaps
+  // Real soft conflicts: Teacher gaps (calculated by actual time intervals when configured)
   let teacherGapCount = 0;
-  for (const [tk, slots] of teacherDaySlots) {
-    const gaps = computeGaps(slots);
+  for (const [tk, items] of teacherDaySlots) {
+    const gaps = computeTeacherGapsFromEntries(items);
     if (gaps <= 0) continue;
     teacherGapCount += gaps;
     const sep = tk.lastIndexOf('|');
@@ -581,15 +718,23 @@ function hasHardConflictAt(
   blockedSubjectSet: Set<string> = new Set(),
   blockedGroupSet: Set<string> = new Set(),
   teacherNameMap?: Map<string, string>,
-  blockedTeacherGroupSet: Set<string> = new Set()
+  blockedTeacherGroupSet: Set<string> = new Set(),
+  slotsResolver: GroupSlotsResolver = () => null
 ): boolean {
   if (blockedGroupSet.has(`${lesson.groupId}|${day}|${slot}`)) return true;
   if (closedDaySet.has(day)) return true;
-  if (blockedSubjectSet.has(`${lesson.subjectId}|${day}|${slot}`)) return true;
+  const gShift = _groupMap.get(lesson.groupId)?.shift === 2 ? 2 : 1;
+  if (
+    blockedSubjectSet.has(`${lesson.subjectId}|${day}|${slot}`) ||
+    blockedSubjectSet.has(`${lesson.subjectId}|s${gShift}|${day}|${slot}`)
+  ) {
+    return true;
+  }
   if (
     lesson.teacherIds.some(
       (tid) =>
         blockedTeacherSet.has(`${tid}|${day}|${slot}`) ||
+        blockedTeacherSet.has(`${tid}|s${gShift}|${day}|${slot}`) ||
         blockedTeacherGroupSet.has(`${tid}|${lesson.groupId}|${day}|${slot}`)
     )
   ) {
@@ -607,11 +752,18 @@ function hasHardConflictAt(
   }
 
   for (const e of timetable) {
-    if (excludeIds.has(e.id) || e.day !== day || e.slot !== slot) continue;
+    if (excludeIds.has(e.id) || e.day !== day) continue;
     const other = lessonMap.get(e.lessonId);
     if (!other) continue;
-    if (other.groupId === lesson.groupId && !canShareGroupSlot(lesson, other)) return true;
+    // Group overlap strictly checks slot number
+    if (other.groupId === lesson.groupId && e.slot === slot && !canShareGroupSlot(lesson, other)) {
+      return true;
+    }
     if (other.id === lesson.id && lesson.teachingMode === 'SplitTeaching') continue;
+    // Teacher overlap checks actual time interval overlap when shift/group times are configured
+    if (!intervalsOrSlotsOverlap(lesson.groupId, slot, other.groupId, e.slot, slotsResolver)) {
+      continue;
+    }
     if (
       lesson.teacherIds.some(
         (tid) => !vacantTeacherIds.has(tid) && other.teacherIds.includes(tid)
@@ -638,9 +790,12 @@ function softPenaltyAt(
   excludeId: string,
   timetable: TimetableEntry[],
   lessonMap: Map<string, Lesson>,
-  allowedConsecutive: Set<string>
+  allowedConsecutive: Set<string>,
+  slotsResolver: GroupSlotsResolver = () => null
 ): { penalty: number; sameDayDuplicate: boolean } {
-  const teacherSlots: number[] = [slot];
+  const teacherSlots: { slot: number; iv: TimeIntervalMinutes | null }[] = [
+    { slot, iv: getSlotIntervalMinutes(slotsResolver(lesson.groupId), slot) },
+  ];
   const groupSlots: number[] = [slot];
   let sameDayCount = 0;
 
@@ -653,14 +808,14 @@ function softPenaltyAt(
       if (other.subjectId === lesson.subjectId) sameDayCount++;
     }
     if (lesson.teacherIds.some((tid) => other.teacherIds.includes(tid))) {
-      teacherSlots.push(e.slot);
+      teacherSlots.push({ slot: e.slot, iv: getSlotIntervalMinutes(slotsResolver(other.groupId), e.slot) });
     }
   }
 
   const sameDayDuplicate = sameDayCount > 0 && !allowedConsecutive.has(lesson.subjectId);
   const penalty =
     (sameDayDuplicate ? sameDayCount * 5 : 0) +
-    computeGaps(teacherSlots) * 2 +
+    computeTeacherGapsFromEntries(teacherSlots) * 2 +
     computeMorningAndInternalGaps(groupSlots).count * 4;
 
   return { penalty, sameDayDuplicate };
@@ -685,22 +840,26 @@ export function findBestPlacement(
   );
   const closedDaySet = new Set(options.closedDays || []);
   const blockedTeacherSet = new Set(
-    (options.blockedTeacherSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+    (options.blockedTeacherSlots || []).map((b) =>
+      b.shift ? `${b.id}|s${b.shift}|${b.day}|${b.slot}` : `${b.id}|${b.day}|${b.slot}`
+    )
   );
   const blockedTeacherGroupSet = new Set(
     (options.blockedTeacherGroupSlots || []).map((b) => `${b.teacherId}|${b.groupId}|${b.day}|${b.slot}`)
   );
   const blockedSubjectSet = new Set(
-    (options.blockedSubjectSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+    (options.blockedSubjectSlots || []).map((b) =>
+      b.shift ? `${b.id}|s${b.shift}|${b.day}|${b.slot}` : `${b.id}|${b.day}|${b.slot}`
+    )
   );
   const blockedGroupSet = new Set(
     (options.blockedGroupSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
   );
-  const pairCount = Math.max(1, options.pairCount || SLOTS_PER_DAY);
-  const preferEarlyDays = options.preferEarlyDays !== false;
-
+  const slotsResolver = createGroupSlotsResolver(groupMap, options);
   const lesson = lessonMap.get(entry.lessonId);
   if (!lesson) return null;
+  const pairCount = getEffectivePairCount(lesson.groupId, slotsResolver, options.pairCount || SLOTS_PER_DAY);
+  const preferEarlyDays = options.preferEarlyDays !== false;
 
   const allowedConsecutive = getAllowedConsecutiveSubjectIds(constraints);
   const excludeIds = new Set([entry.id]);
@@ -749,10 +908,11 @@ export function findBestPlacement(
               blockedSubjectSet,
               blockedGroupSet,
               teacherNameMap,
-              blockedTeacherGroupSet
+              blockedTeacherGroupSet,
+              slotsResolver
             )
           ) {
-            const soft = softPenaltyAt(lesson, day, slot, entry.id, timetable, lessonMap, allowedConsecutive);
+            const soft = softPenaltyAt(lesson, day, slot, entry.id, timetable, lessonMap, allowedConsecutive, slotsResolver);
             const score = soft.penalty + threeParaPenalty + (slot >= 3 && anyOpenDayUnder3 ? 4 : 0);
             if (score < bestScore) {
               bestScore = score;
@@ -784,7 +944,8 @@ export function findBestPlacement(
             blockedSubjectSet,
             blockedGroupSet,
             teacherNameMap,
-            blockedTeacherGroupSet
+            blockedTeacherGroupSet,
+            slotsResolver
           )
         ) {
           pickedRoom = roomId;
@@ -793,7 +954,7 @@ export function findBestPlacement(
       }
       if (!pickedRoom) continue;
 
-      const soft = softPenaltyAt(lesson, day, slot, entry.id, timetable, lessonMap, allowedConsecutive);
+      const soft = softPenaltyAt(lesson, day, slot, entry.id, timetable, lessonMap, allowedConsecutive, slotsResolver);
       // Prioritize filling all open days to 3 paras first (slots 0..2), then balanced overflow to 4th para.
       const score = soft.penalty + threeParaPenalty + (slot >= 3 && anyOpenDayUnder3 ? 4 : 0) + slot * 0.05;
       if (score < bestScore) {
@@ -857,17 +1018,22 @@ export function autoResolveConflicts(
   );
   const closedDaySet = new Set(options.closedDays || []);
   const blockedTeacherSet = new Set(
-    (options.blockedTeacherSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+    (options.blockedTeacherSlots || []).map((b) =>
+      b.shift ? `${b.id}|s${b.shift}|${b.day}|${b.slot}` : `${b.id}|${b.day}|${b.slot}`
+    )
   );
   const blockedTeacherGroupSet = new Set(
     (options.blockedTeacherGroupSlots || []).map((b) => `${b.teacherId}|${b.groupId}|${b.day}|${b.slot}`)
   );
   const blockedSubjectSet = new Set(
-    (options.blockedSubjectSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
+    (options.blockedSubjectSlots || []).map((b) =>
+      b.shift ? `${b.id}|s${b.shift}|${b.day}|${b.slot}` : `${b.id}|${b.day}|${b.slot}`
+    )
   );
   const blockedGroupSet = new Set(
     (options.blockedGroupSlots || []).map((b) => `${b.id}|${b.day}|${b.slot}`)
   );
+  const slotsResolver = createGroupSlotsResolver(groupMap, options);
   const allowedConsecutive = getAllowedConsecutiveSubjectIds(constraints);
   const movedIds = new Set<string>();
 
@@ -993,7 +1159,8 @@ export function autoResolveConflicts(
             blockedSubjectSet,
             blockedGroupSet,
             teacherNameMap,
-            blockedTeacherGroupSet
+            blockedTeacherGroupSet,
+            slotsResolver
           );
           if (conflictA) continue;
 
@@ -1013,7 +1180,8 @@ export function autoResolveConflicts(
             blockedSubjectSet,
             blockedGroupSet,
             teacherNameMap,
-            blockedTeacherGroupSet
+            blockedTeacherGroupSet,
+            slotsResolver
           );
           if (conflictB) continue;
 
@@ -1065,7 +1233,7 @@ export function autoResolveConflicts(
 
         // 1c. Safe 2-step chain relocation: find a non-split entry B in the same group
         //     where A fits in B's slot AND B can relocate to a conflict-free empty slot!
-        const pairCount = Math.max(1, options.pairCount || SLOTS_PER_DAY);
+        const pairCount = getEffectivePairCount(lessonA.groupId, slotsResolver, options.pairCount || SLOTS_PER_DAY);
         let chained = false;
         for (let j = 0; j < working.length; j++) {
           if (j === idx) continue;
@@ -1091,7 +1259,8 @@ export function autoResolveConflicts(
             blockedSubjectSet,
             blockedGroupSet,
             teacherNameMap,
-            blockedTeacherGroupSet
+            blockedTeacherGroupSet,
+            slotsResolver
           );
           if (!aFitsInB) continue;
 
@@ -1127,7 +1296,8 @@ export function autoResolveConflicts(
                   blockedSubjectSet,
                   blockedGroupSet,
                   teacherNameMap,
-                  blockedTeacherGroupSet
+                  blockedTeacherGroupSet,
+                  slotsResolver
                 )
               ) {
                 bTargetDay = d;
@@ -1174,29 +1344,37 @@ export function autoResolveConflicts(
           for (let s = 0; s < pairCount && !crossChained; s++) {
             if (d === entry.day && s === entry.slot) continue;
             if (blockedGroupSet.has(`${lessonA.groupId}|${d}|${s}`)) continue;
-            if (blockedSubjectSet.has(`${lessonA.subjectId}|${d}|${s}`)) continue;
+            const shiftA = groupMap.get(lessonA.groupId)?.shift === 2 ? 2 : 1;
+            if (
+              blockedSubjectSet.has(`${lessonA.subjectId}|${d}|${s}`) ||
+              blockedSubjectSet.has(`${lessonA.subjectId}|s${shiftA}|${d}|${s}`)
+            ) continue;
             if (
               lessonA.teacherIds.some(
                 (tid) =>
                   blockedTeacherSet.has(`${tid}|${d}|${s}`) ||
+                  blockedTeacherSet.has(`${tid}|s${shiftA}|${d}|${s}`) ||
                   blockedTeacherGroupSet.has(`${tid}|${lessonA.groupId}|${d}|${s}`)
               )
             ) {
               continue;
             }
 
-            // Gather ALL blockers at (d, s) for A (group or teacher overlap)
+            // Gather ALL blockers at (d, s) for A (group by slot, teacher by actual time overlap)
             const blockerIndices: number[] = [];
             let groupBlockedHere = false;
             for (let j = 0; j < working.length; j++) {
               if (j === idx) continue;
               const other = working[j];
-              if (other.day !== d || other.slot !== s) continue;
+              if (other.day !== d) continue;
               const lessonB = lessonMap.get(other.lessonId);
               if (!lessonB) continue;
-              if (lessonB.groupId === lessonA.groupId && !canShareGroupSlot(lessonA, lessonB)) {
+              if (lessonB.groupId === lessonA.groupId && other.slot === s && !canShareGroupSlot(lessonA, lessonB)) {
                 groupBlockedHere = true;
                 break;
+              }
+              if (!intervalsOrSlotsOverlap(lessonA.groupId, s, lessonB.groupId, other.slot, slotsResolver)) {
+                continue;
               }
               let sharesTeacher = lessonA.teacherIds.some(
                 (tid) => !vacantTeacherIds.has(tid) && lessonB.teacherIds.includes(tid)
@@ -1223,6 +1401,7 @@ export function autoResolveConflicts(
             const aSlot = entry.slot;
             const bDay = blocker.day;
             const bSlot = blocker.slot;
+            const bPairCount = getEffectivePairCount(lessonB.groupId, slotsResolver, options.pairCount || SLOTS_PER_DAY);
 
             // Temporarily move A to (d, s) and search for a conflict-free empty slot for B
             working[idx].day = d;
@@ -1232,8 +1411,8 @@ export function autoResolveConflicts(
             let bTargetSlot = -1;
             for (let d2 = 0; d2 < SCHEDULE_DAYS.length && bTargetDay === -1; d2++) {
               if (closedDaySet.has(d2)) continue;
-              for (let s2 = 0; s2 < pairCount; s2++) {
-                if (d2 === d && s2 === s) continue;
+              for (let s2 = 0; s2 < bPairCount; s2++) {
+                if (d2 === d && s2 === s && lessonB.groupId === lessonA.groupId) continue;
                 if (
                   !hasHardConflictAt(
                     lessonB,
@@ -1251,7 +1430,8 @@ export function autoResolveConflicts(
                     blockedSubjectSet,
                     blockedGroupSet,
                     teacherNameMap,
-                    blockedTeacherGroupSet
+                    blockedTeacherGroupSet,
+                    slotsResolver
                   )
                 ) {
                   bTargetDay = d2;
@@ -1308,7 +1488,7 @@ export function autoResolveConflicts(
     const entry = working[i];
     const lesson = lessonMap.get(entry.lessonId);
     if (!lesson || lesson.teachingMode === 'SplitTeaching') continue;
-    const curSoft = softPenaltyAt(lesson, entry.day, entry.slot, entry.id, working, lessonMap, allowedConsecutive);
+    const curSoft = softPenaltyAt(lesson, entry.day, entry.slot, entry.id, working, lessonMap, allowedConsecutive, slotsResolver);
     if (curSoft.penalty <= 0) continue;
 
     const suggestion = findBestPlacement(
@@ -1347,7 +1527,7 @@ export function autoResolveConflicts(
       const a = working[i];
       const lessonA = lessonMap.get(a.lessonId);
       if (!lessonA || lessonA.teachingMode === 'SplitTeaching') continue;
-      const softA = softPenaltyAt(lessonA, a.day, a.slot, a.id, working, lessonMap, allowedConsecutive);
+      const softA = softPenaltyAt(lessonA, a.day, a.slot, a.id, working, lessonMap, allowedConsecutive, slotsResolver);
       if (softA.penalty <= 0) continue;
 
       for (let j = 0; j < working.length; j++) {
@@ -1362,14 +1542,14 @@ export function autoResolveConflicts(
           hasHardConflictAt(
             lessonA, b.day, b.slot, a.roomId, excl, working, lessonMap, groupMap, roomMap,
             vacantTeacherIds, closedDaySet, blockedTeacherSet, blockedSubjectSet, blockedGroupSet,
-            teacherNameMap, blockedTeacherGroupSet
+            teacherNameMap, blockedTeacherGroupSet, slotsResolver
           )
         ) continue;
         if (
           hasHardConflictAt(
             lessonB, a.day, a.slot, b.roomId, excl, working, lessonMap, groupMap, roomMap,
             vacantTeacherIds, closedDaySet, blockedTeacherSet, blockedSubjectSet, blockedGroupSet,
-            teacherNameMap, blockedTeacherGroupSet
+            teacherNameMap, blockedTeacherGroupSet, slotsResolver
           )
         ) continue;
 

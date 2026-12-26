@@ -195,6 +195,7 @@ fn build_para_context(
         Box::new(TeacherOverlapRule {
             lessons: lesson_map.clone(),
             time_slots: slot_map.clone(),
+            group_slot_times: HashMap::new(),
         }),
         Box::new(GroupOverlapRule {
             lessons: lesson_map.clone(),
@@ -243,11 +244,13 @@ fn build_para_context(
             time_slots: slot_map.clone(),
             max_consecutive: 4,
             weight: 1.5,
+            group_slot_times: HashMap::new(),
         }),
         Box::new(TeacherGapRule {
             lessons: lesson_map.clone(),
             time_slots: slot_map.clone(),
             weight: 2.0,
+            group_slot_times: HashMap::new(),
         }),
         Box::new(GroupGapRule {
             lessons: lesson_map.clone(),
@@ -306,6 +309,7 @@ fn test_four_80min_para_with_closed_saturday() {
                 closed_days: closed.clone(),
                 prefer_early_days: true,
                 max_auto_pairs_per_day: None,
+                ..Default::default()
             },
         )
         .expect("8 groups × 18 para must fit into 5 open days × 4 para (20 para max)");
@@ -345,6 +349,7 @@ fn test_blocked_teacher_and_subject_days() {
                 closed_days: closed,
                 prefer_early_days: true,
                 max_auto_pairs_per_day: None,
+                ..Default::default()
             },
         )
         .expect("Schedule with blocked teacher Friday & blocked subject Monday must succeed");
@@ -382,6 +387,7 @@ fn test_fills_three_paras_per_day_first_across_all_open_days() {
                 closed_days: vec![],
                 prefer_early_days: true,
                 max_auto_pairs_per_day: None,
+                ..Default::default()
             },
         )
         .expect("8 groups × 18 para must succeed across 6 open days");
@@ -448,6 +454,7 @@ fn test_optimizer_respects_closed_days() {
                 closed_days: closed,
                 prefer_early_days: true,
                 max_auto_pairs_per_day: None,
+                ..Default::default()
             },
         )
         .expect("Initial candidate must succeed");
@@ -481,6 +488,7 @@ fn test_overflow_to_fourth_para_when_load_exceeds_three_per_day() {
                 closed_days: vec![],
                 prefer_early_days: true,
                 max_auto_pairs_per_day: None,
+                ..Default::default()
             },
         )
         .expect("20 para/group must succeed with 4th-para overflow");
@@ -526,6 +534,7 @@ fn test_best_effort_handles_25_paras_without_weekly_limit_error() {
                 closed_days: vec![],
                 prefer_early_days: true,
                 max_auto_pairs_per_day: None,
+                ..Default::default()
             },
         )
         .expect("25 paras on 6×4 grid must return best-effort 24-para schedule instead of error");
@@ -580,6 +589,7 @@ fn test_blocked_shared_teachers_placed_cleanly_with_priority_and_swap_repair() {
                 closed_days: vec![],
                 prefer_early_days: true,
                 max_auto_pairs_per_day: None,
+                ..Default::default()
             },
         )
         .expect("Tight schedule with blocked shared teachers must succeed");
@@ -630,6 +640,7 @@ fn test_max_auto_pairs_3_keeps_4th_para_empty_and_no_morning_gaps() {
                 closed_days: vec![],
                 prefer_early_days: true,
                 max_auto_pairs_per_day: Some(3),
+                ..Default::default()
             },
         )
         .expect("Best-effort 1..3-para generation must succeed");
@@ -747,6 +758,7 @@ fn test_all_assigned_subjects_represented_by_reducing_multi_para_subjects() {
                 closed_days: vec![],
                 prefer_early_days: true,
                 max_auto_pairs_per_day: Some(3),
+                ..Default::default()
             },
         )
         .expect("Best-effort 3-para schedule with 22 paras across 10 subjects must succeed");
@@ -773,5 +785,278 @@ fn test_all_assigned_subjects_represented_by_reducing_multi_para_subjects() {
         let cnt = by_subj.get(&l.subject_id).copied().unwrap_or(0);
         assert!(cnt >= 1, "Subject {} has 0 placed paras!", l.subject_id);
         assert!(cnt <= l.hours_per_week as usize, "Subject {} exceeded assigned hours!", l.subject_id);
+    }
+}
+
+#[test]
+fn test_shift_times_no_conflict_same_para_different_shifts() {
+    // Criterion 2: Same teacher in Shift 1 para 1 (08:00-09:20) and Shift 2 para 1 (14:00-15:20) -> NO conflict
+    let inst_id = det_uuid(1);
+    let now = Utc::now();
+    let t1 = det_uuid(9001);
+    let g1 = det_uuid(9101);
+    let g2 = det_uuid(9102);
+    let time_slots = build_four_80min_slots(inst_id);
+
+    let l1 = Lesson {
+        id: det_uuid(9201),
+        institution_id: inst_id,
+        subject_id: det_uuid(9301),
+        teacher_ids: vec![t1],
+        primary_teacher_id: Some(t1),
+        group_id: g1,
+        preferred_room_id: None,
+        hours_per_week: 1,
+        duration_slots: 1,
+        lesson_type: SubjectType::Lecture,
+        workload_mode: WorkloadMode::EachTeacherFull,
+        teaching_mode: TeachingMode::TeamTeaching,
+        notes: None,
+        created_at: now,
+        updated_at: now,
+        is_deleted: false,
+    };
+    let l2 = Lesson {
+        id: det_uuid(9202),
+        group_id: g2,
+        ..l1.clone()
+    };
+
+    let mut lessons = HashMap::new();
+    lessons.insert(l1.id, l1.clone());
+    lessons.insert(l2.id, l2.clone());
+    let slot_map: HashMap<Uuid, TimeSlot> = time_slots.iter().map(|ts| (ts.id, ts.clone())).collect();
+
+    let mut group_slot_times: HashMap<Uuid, Vec<(i32, i32)>> = HashMap::new();
+    group_slot_times.insert(g1, vec![(480, 560), (565, 645), (650, 730), (735, 815)]); // 08:00..13:35
+    group_slot_times.insert(g2, vec![(840, 920), (925, 1005), (1010, 1090), (1095, 1175)]); // 14:00..19:35
+
+    let rule = TeacherOverlapRule {
+        lessons: lessons.clone(),
+        time_slots: slot_map.clone(),
+        group_slot_times: group_slot_times.clone(),
+    };
+
+    let e1 = eduflow_domain::entities::timetable::TimetableEntry {
+        id: det_uuid(9401),
+        timetable_id: Uuid::nil(),
+        lesson_id: l1.id,
+        room_id: Uuid::nil(),
+        day_of_week: DayOfWeek::Monday,
+        slot_id: time_slots[0].id, // 08:00-09:20
+        is_locked: false,
+        created_at: now,
+        updated_at: now,
+    };
+    let e2 = eduflow_domain::entities::timetable::TimetableEntry {
+        id: det_uuid(9402),
+        timetable_id: Uuid::nil(),
+        lesson_id: l2.id,
+        room_id: Uuid::nil(),
+        day_of_week: DayOfWeek::Monday,
+        slot_id: time_slots[0].id, // 14:00-15:20
+        is_locked: false,
+        created_at: now,
+        updated_at: now,
+    };
+
+    assert!(
+        matches!(rule.evaluate(&e2, &[e1], &serde_json::Value::Null), eduflow_constraints::EvaluationResult::Valid),
+        "Shift 1 para 1 (08:00-09:20) and Shift 2 para 1 (14:00-15:20) MUST NOT conflict!"
+    );
+
+    // Criterion 3: Overlapping real times on DIFFERENT para numbers -> HardViolation!
+    // g1 4-para = 12:15-13:35 (735..815), g2 custom 1-para = 13:00-14:20 (780..860)
+    group_slot_times.insert(g2, vec![(780, 860), (865, 945), (950, 1030), (1035, 1115)]);
+    let rule_overlap = TeacherOverlapRule {
+        lessons,
+        time_slots: slot_map,
+        group_slot_times,
+    };
+    let e1_p4 = eduflow_domain::entities::timetable::TimetableEntry {
+        id: det_uuid(9403),
+        timetable_id: Uuid::nil(),
+        lesson_id: l1.id,
+        room_id: Uuid::nil(),
+        day_of_week: DayOfWeek::Monday,
+        slot_id: time_slots[3].id, // 12:15-13:35
+        is_locked: false,
+        created_at: now,
+        updated_at: now,
+    };
+    let e2_p1 = eduflow_domain::entities::timetable::TimetableEntry {
+        id: det_uuid(9404),
+        timetable_id: Uuid::nil(),
+        lesson_id: l2.id,
+        room_id: Uuid::nil(),
+        day_of_week: DayOfWeek::Monday,
+        slot_id: time_slots[0].id, // 13:00-14:20
+        is_locked: false,
+        created_at: now,
+        updated_at: now,
+    };
+
+    assert!(
+        matches!(
+            rule_overlap.evaluate(&e2_p1, &[e1_p4], &serde_json::Value::Null),
+            eduflow_constraints::EvaluationResult::HardViolation(_)
+        ),
+        "Overlapping clock intervals on DIFFERENT para numbers MUST conflict!"
+    );
+}
+
+#[test]
+fn test_generator_mixed_shifts_zero_teacher_time_overlaps() {
+    // Criterion 4: Scheduler + Optimizer on mixed Shift 1 (08:00), Shift 2 (14:00), and
+    // custom overlapping group (13:00) sharing the same teachers produces ZERO time overlaps!
+    let inst_id = det_uuid(1);
+    let now = Utc::now();
+    let time_slots = build_four_80min_slots(inst_id);
+    let slot_map: HashMap<Uuid, TimeSlot> = time_slots.iter().map(|ts| (ts.id, ts.clone())).collect();
+    let room = Room {
+        id: Uuid::nil(),
+        institution_id: inst_id,
+        name: "Virtual".into(),
+        number: None,
+        building: None,
+        floor: None,
+        capacity: 999,
+        room_type: RoomType::General,
+        features: vec![],
+        is_active: true,
+        notes: None,
+        created_at: now,
+        updated_at: now,
+        is_deleted: false,
+    };
+
+    let groups: Vec<Uuid> = (0..3).map(|i| det_uuid(8100 + i)).collect();
+    let teachers: Vec<Uuid> = (0..2).map(|i| det_uuid(8200 + i)).collect();
+    let mut lessons: Vec<Lesson> = Vec::new();
+    let mut seq = 8300u128;
+    for &gid in &groups {
+        for (si, &tid) in teachers.iter().enumerate() {
+            for _ in 0..4 {
+                lessons.push(Lesson {
+                    id: det_uuid(seq),
+                    institution_id: inst_id,
+                    subject_id: det_uuid(8400 + si as u128),
+                    teacher_ids: vec![tid],
+                    primary_teacher_id: Some(tid),
+                    group_id: gid,
+                    preferred_room_id: None,
+                    hours_per_week: 1,
+                    duration_slots: 1,
+                    lesson_type: SubjectType::Lecture,
+                    workload_mode: WorkloadMode::EachTeacherFull,
+                    teaching_mode: TeachingMode::TeamTeaching,
+                    notes: None,
+                    created_at: now,
+                    updated_at: now,
+                    is_deleted: false,
+                });
+                seq += 1;
+            }
+        }
+    }
+    let lesson_map: HashMap<Uuid, Lesson> = lessons.iter().map(|l| (l.id, l.clone())).collect();
+
+    let mut group_slot_times: HashMap<Uuid, Vec<(i32, i32)>> = HashMap::new();
+    // Group 0: Shift 1 (08:00..13:35)
+    group_slot_times.insert(groups[0], vec![(480, 560), (565, 645), (650, 730), (735, 815)]);
+    // Group 1: Shift 2 (14:00..19:35)
+    group_slot_times.insert(groups[1], vec![(840, 920), (925, 1005), (1010, 1090), (1095, 1175)]);
+    // Group 2: Custom overlapping across Shift 1 para 4 and Shift 2 para 1 (12:45..18:20)
+    group_slot_times.insert(groups[2], vec![(765, 845), (850, 930), (935, 1015), (1020, 1100)]);
+
+    let hard_constraints: Vec<Box<dyn ConstraintRule>> = vec![
+        Box::new(TeacherOverlapRule {
+            lessons: lesson_map.clone(),
+            time_slots: slot_map.clone(),
+            group_slot_times: group_slot_times.clone(),
+        }),
+        Box::new(GroupOverlapRule {
+            lessons: lesson_map.clone(),
+            time_slots: slot_map.clone(),
+        }),
+    ];
+    let soft_constraints: Vec<Box<dyn ConstraintRule>> = vec![
+        Box::new(TeacherGapRule {
+            lessons: lesson_map.clone(),
+            time_slots: slot_map.clone(),
+            weight: 2.0,
+            group_slot_times: group_slot_times.clone(),
+        }),
+        Box::new(MaxConsecutiveLessonsRule {
+            lessons: lesson_map.clone(),
+            time_slots: slot_map.clone(),
+            max_consecutive: 3,
+            weight: 1.5,
+            group_slot_times: group_slot_times.clone(),
+        }),
+    ];
+    let ctx = SchedulerContext {
+        lessons,
+        rooms: vec![room],
+        time_slots: time_slots.clone(),
+        hard_constraints,
+        soft_constraints,
+        soft_configs: vec![],
+    };
+    let active_days = [
+        DayOfWeek::Monday,
+        DayOfWeek::Tuesday,
+        DayOfWeek::Wednesday,
+        DayOfWeek::Thursday,
+        DayOfWeek::Friday,
+        DayOfWeek::Saturday,
+    ];
+
+    let engine = SchedulingEngine::new();
+    let (initial, unplaced) = engine
+        .generate_best_effort_candidate_with_options(
+            &ctx,
+            &ScheduleOptions {
+                closed_days: vec![],
+                prefer_early_days: true,
+                max_auto_pairs_per_day: None,
+                group_slot_times: group_slot_times.clone(),
+            },
+        )
+        .expect("Mixed-shift schedule must succeed");
+    assert!(unplaced.is_empty(), "Expected all mixed-shift lessons placed");
+
+    let optimizer = Optimizer::new(7);
+    let (mut best, _) = optimizer.optimize_with_options(initial, &ctx, 200, &active_days);
+    SchedulingEngine::compact_schedule_gaps(&ctx, &mut best, &active_days, true, None);
+    let score = optimizer.calculate_score(&best, &ctx);
+    assert_eq!(score.hard_conflicts_count, 0, "Generator must have ZERO teacher time overlaps");
+
+    // Independent raw clock-interval verification
+    for i in 0..best.len() {
+        for j in (i + 1)..best.len() {
+            let a = &best[i];
+            let b = &best[j];
+            if a.day_of_week != b.day_of_week {
+                continue;
+            }
+            let la = &lesson_map[&a.lesson_id];
+            let lb = &lesson_map[&b.lesson_id];
+            let shares_t = la.teacher_ids.iter().any(|t| lb.teacher_ids.contains(t));
+            if !shares_t {
+                continue;
+            }
+            let sa = slot_map[&a.slot_id].slot_number as usize;
+            let sb = slot_map[&b.slot_id].slot_number as usize;
+            let iv_a = group_slot_times[&la.group_id][sa];
+            let iv_b = group_slot_times[&lb.group_id][sb];
+            assert!(
+                !(iv_a.0 < iv_b.1 && iv_b.0 < iv_a.1),
+                "Raw clock overlap detected: {:?} vs {:?} on {:?}",
+                iv_a,
+                iv_b,
+                a.day_of_week
+            );
+        }
     }
 }

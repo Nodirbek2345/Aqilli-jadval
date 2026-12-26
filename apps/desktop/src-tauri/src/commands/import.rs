@@ -64,6 +64,7 @@ mod excel_roundtrip_tests {
                         pairs: vec![
                             Pair {
                                 number: 1,
+                                time: None,
                                 entries: vec![Entry {
                                     subject: "Ingliz tili".into(),
                                     teacher: "Artiqov F\nBozorova Z".into(),
@@ -72,6 +73,7 @@ mod excel_roundtrip_tests {
                             },
                             Pair {
                                 number: 2,
+                                time: None,
                                 entries: vec![
                                     Entry {
                                         subject: "Informatika".into(),

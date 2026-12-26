@@ -28,7 +28,7 @@ import {
   collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
   collectBlockedTeacherGroupSlots,
-  getNormalizedPairSlots,
+  getMaxPairCountAcrossGroups,
 } from '../../lib/scheduleConfig';
 
 export function ConflictsPage() {
@@ -41,12 +41,18 @@ export function ConflictsPage() {
     subjects,
     constraints,
     pairSlots,
+    shiftPairSlots,
+    groupPairSlots,
     closedDays,
     preferEarlyDays,
     blockedTeacherDays,
     blockedTeacherPairs,
+    blockedTeacherShiftDays,
+    blockedTeacherShiftPairs,
     blockedSubjectDays,
     blockedSubjectPairs,
+    blockedSubjectShiftDays,
+    blockedSubjectShiftPairs,
     blockedGroupDays,
     blockedGroupPairs,
     setTimetable,
@@ -60,12 +66,18 @@ export function ConflictsPage() {
       subjects: s.subjects,
       constraints: s.constraints,
       pairSlots: s.pairSlots,
+      shiftPairSlots: s.shiftPairSlots,
+      groupPairSlots: s.groupPairSlots,
       closedDays: s.closedDays,
       preferEarlyDays: s.preferEarlyDays,
       blockedTeacherDays: s.blockedTeacherDays,
       blockedTeacherPairs: s.blockedTeacherPairs,
+      blockedTeacherShiftDays: s.blockedTeacherShiftDays,
+      blockedTeacherShiftPairs: s.blockedTeacherShiftPairs,
       blockedSubjectDays: s.blockedSubjectDays,
       blockedSubjectPairs: s.blockedSubjectPairs,
+      blockedSubjectShiftDays: s.blockedSubjectShiftDays,
+      blockedSubjectShiftPairs: s.blockedSubjectShiftPairs,
       blockedGroupDays: s.blockedGroupDays,
       blockedGroupPairs: s.blockedGroupPairs,
       setTimetable: s.setTimetable,
@@ -74,14 +86,19 @@ export function ConflictsPage() {
 
   const navigate = useNavigate();
   const scheduleOpts = useMemo(() => {
-    const pairCount = getNormalizedPairSlots(pairSlots).length;
+    const pairCount = getMaxPairCountAcrossGroups(groups, shiftPairSlots, groupPairSlots, pairSlots);
     return {
       pairCount,
       closedDays,
       preferEarlyDays,
+      shiftPairSlots,
+      groupPairSlots,
+      legacyPairSlots: pairSlots,
       blockedTeacherSlots: collectBlockedTeacherSlots({
         blockedTeacherDays,
         blockedTeacherPairs,
+        blockedTeacherShiftDays,
+        blockedTeacherShiftPairs,
         constraints,
         pairCount,
       }),
@@ -92,6 +109,8 @@ export function ConflictsPage() {
       blockedSubjectSlots: collectBlockedSubjectSlots({
         blockedSubjectDays,
         blockedSubjectPairs,
+        blockedSubjectShiftDays,
+        blockedSubjectShiftPairs,
         pairCount,
       }),
       blockedGroupSlots: collectBlockedGroupSlots({
@@ -100,7 +119,7 @@ export function ConflictsPage() {
         pairCount,
       }),
     };
-  }, [pairSlots, closedDays, preferEarlyDays, blockedTeacherDays, blockedTeacherPairs, blockedSubjectDays, blockedSubjectPairs, blockedGroupDays, blockedGroupPairs, constraints]);
+  }, [groups, pairSlots, shiftPairSlots, groupPairSlots, closedDays, preferEarlyDays, blockedTeacherDays, blockedTeacherPairs, blockedTeacherShiftDays, blockedTeacherShiftPairs, blockedSubjectDays, blockedSubjectPairs, blockedSubjectShiftDays, blockedSubjectShiftPairs, blockedGroupDays, blockedGroupPairs, constraints]);
 
   const analysis = useMemo(
     () =>

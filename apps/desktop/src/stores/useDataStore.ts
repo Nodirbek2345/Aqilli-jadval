@@ -1,6 +1,13 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import {
+  DEFAULT_PARA_SLOTS,
+  normalizeGroupPairSlots,
+  normalizeShiftPairSlots,
+  type ShiftNumber,
+  type ShiftPairSlots,
+} from '../lib/scheduleConfig';
+import {
   createDiskBackupSafe,
   deleteDiskBackupSafe,
   extractPersistableData,
@@ -170,6 +177,8 @@ export interface SavedTimetable {
   groupCount: number;
   entryCount: number;
   pairSlotsSnapshot: PairSlotConfig[];
+  shiftPairSlotsSnapshot?: ShiftPairSlots;
+  groupPairSlotsSnapshot?: Record<string, PairSlotConfig[]>;
   closedDaysSnapshot: number[];
 }
 
@@ -216,12 +225,18 @@ interface DataState {
   geminiApiKey: string;
   exportHeader: ExportHeaderConfig;
   pairSlots: PairSlotConfig[];
+  shiftPairSlots: ShiftPairSlots;
+  groupPairSlots: Record<string, PairSlotConfig[]>;
   closedDays: number[];
   preferEarlyDays: boolean;
   blockedTeacherDays: Record<string, number[]>;
   blockedTeacherPairs: Record<string, string[]>;
+  blockedTeacherShiftDays: Record<string, number[]>;
+  blockedTeacherShiftPairs: Record<string, string[]>;
   blockedSubjectDays: Record<string, number[]>;
   blockedSubjectPairs: Record<string, string[]>;
+  blockedSubjectShiftDays: Record<string, number[]>;
+  blockedSubjectShiftPairs: Record<string, string[]>;
   blockedGroupDays: Record<string, number[]>;
   blockedGroupPairs: Record<string, string[]>;
 
@@ -310,13 +325,16 @@ interface DataState {
   setGeminiApiKey: (key: string) => void;
   setExportHeader: (header: Partial<ExportHeaderConfig>) => void;
   setPairSlots: (slots: PairSlotConfig[]) => void;
+  setShiftPairSlots: (shift: ShiftNumber, slots: PairSlotConfig[]) => void;
+  setGroupPairSlots: (groupId: string, slots: PairSlotConfig[]) => void;
+  clearGroupPairSlots: (groupId: string) => void;
   toggleClosedDay: (day: number) => void;
   setClosedDays: (days: number[]) => void;
   setPreferEarlyDays: (val: boolean) => void;
-  toggleTeacherBlockedDay: (teacherId: string, day: number) => void;
-  toggleTeacherBlockedPair: (teacherId: string, day: number, slot: number) => void;
-  toggleSubjectBlockedDay: (subjectId: string, day: number) => void;
-  toggleSubjectBlockedPair: (subjectId: string, day: number, slot: number) => void;
+  toggleTeacherBlockedDay: (teacherId: string, day: number, shift?: ShiftNumber) => void;
+  toggleTeacherBlockedPair: (teacherId: string, day: number, slot: number, shift?: ShiftNumber) => void;
+  toggleSubjectBlockedDay: (subjectId: string, day: number, shift?: ShiftNumber) => void;
+  toggleSubjectBlockedPair: (subjectId: string, day: number, slot: number, shift?: ShiftNumber) => void;
   toggleGroupBlockedDay: (groupId: string, day: number) => void;
   toggleGroupBlockedPair: (groupId: string, day: number, slot: number) => void;
   clearGroupBlocks: () => void;
@@ -386,12 +404,18 @@ export const useDataStore = create<DataState>()(
         methodistName: 'K. Xurramov',
       },
       pairSlots: DEFAULT_PAIR_SLOTS,
+      shiftPairSlots: { 1: DEFAULT_PARA_SLOTS.map((s) => ({ ...s })), 2: [] },
+      groupPairSlots: {},
       closedDays: [],
       preferEarlyDays: true,
       blockedTeacherDays: {},
       blockedTeacherPairs: {},
+      blockedTeacherShiftDays: {},
+      blockedTeacherShiftPairs: {},
       blockedSubjectDays: {},
       blockedSubjectPairs: {},
+      blockedSubjectShiftDays: {},
+      blockedSubjectShiftPairs: {},
       blockedGroupDays: {},
       blockedGroupPairs: {},
 
@@ -434,14 +458,16 @@ export const useDataStore = create<DataState>()(
       deleteGroup: (id) => set((s) => {
         const { [id]: _d, ...restGDays } = s.blockedGroupDays;
         const { [id]: _p, ...restGPairs } = s.blockedGroupPairs;
+        const { [id]: _s, ...restGSlots } = s.groupPairSlots;
         return {
           groups: s.groups.filter((g) => g.id !== id),
           lessons: s.lessons.filter((l) => l.groupId !== id),
           blockedGroupDays: restGDays,
           blockedGroupPairs: restGPairs,
+          groupPairSlots: restGSlots,
         };
       }),
-      clearGroups: () => set({ groups: [], lessons: [], blockedGroupDays: {}, blockedGroupPairs: {} }),
+      clearGroups: () => set({ groups: [], lessons: [], blockedGroupDays: {}, blockedGroupPairs: {}, groupPairSlots: {} }),
 
       // Subjects
       addSubject: (sub) => set((s) => ({
@@ -674,6 +700,13 @@ export const useDataStore = create<DataState>()(
           groupCount: gSet.size,
           entryCount: state.timetable.length,
           pairSlotsSnapshot: state.pairSlots.map((p) => ({ ...p })),
+          shiftPairSlotsSnapshot: {
+            1: (state.shiftPairSlots?.[1] || state.pairSlots).map((p) => ({ ...p })),
+            2: (state.shiftPairSlots?.[2] || []).map((p) => ({ ...p })),
+          },
+          groupPairSlotsSnapshot: Object.fromEntries(
+            Object.entries(state.groupPairSlots || {}).map(([gid, slots]) => [gid, slots.map((p) => ({ ...p }))])
+          ),
           closedDaysSnapshot: [...state.closedDays],
         };
         set((s) => ({
@@ -705,6 +738,11 @@ export const useDataStore = create<DataState>()(
           get().archiveCurrentTimetable();
         }
         if (mode === 'clone') {
+          const nextShift = target.shiftPairSlotsSnapshot
+            ? normalizeShiftPairSlots(target.shiftPairSlotsSnapshot, target.pairSlotsSnapshot || state.pairSlots)
+            : target.pairSlotsSnapshot?.length > 0
+              ? normalizeShiftPairSlots({ 1: target.pairSlotsSnapshot, 2: state.shiftPairSlots?.[2] || [] }, state.pairSlots)
+              : state.shiftPairSlots;
           set({
             timetable: target.entries.map((e) => ({ ...e, id: uid() })),
             timetableId: null,
@@ -714,12 +752,21 @@ export const useDataStore = create<DataState>()(
               target.pairSlotsSnapshot?.length > 0
                 ? target.pairSlotsSnapshot.map((p) => ({ ...p }))
                 : state.pairSlots,
+            shiftPairSlots: nextShift,
+            groupPairSlots: target.groupPairSlotsSnapshot
+              ? normalizeGroupPairSlots(target.groupPairSlotsSnapshot)
+              : state.groupPairSlots,
             closedDays: Array.isArray(target.closedDaysSnapshot)
               ? [...target.closedDaysSnapshot]
               : state.closedDays,
             conflicts: [],
           });
         } else {
+          const nextShift = target.shiftPairSlotsSnapshot
+            ? normalizeShiftPairSlots(target.shiftPairSlotsSnapshot, target.pairSlotsSnapshot || state.pairSlots)
+            : target.pairSlotsSnapshot?.length > 0
+              ? normalizeShiftPairSlots({ 1: target.pairSlotsSnapshot, 2: state.shiftPairSlots?.[2] || [] }, state.pairSlots)
+              : state.shiftPairSlots;
           set({
             timetable: target.entries.map((e) => ({ ...e })),
             timetableId: target.id,
@@ -729,6 +776,10 @@ export const useDataStore = create<DataState>()(
               target.pairSlotsSnapshot?.length > 0
                 ? target.pairSlotsSnapshot.map((p) => ({ ...p }))
                 : state.pairSlots,
+            shiftPairSlots: nextShift,
+            groupPairSlots: target.groupPairSlotsSnapshot
+              ? normalizeGroupPairSlots(target.groupPairSlotsSnapshot)
+              : state.groupPairSlots,
             closedDays: Array.isArray(target.closedDaysSnapshot)
               ? [...target.closedDaysSnapshot]
               : state.closedDays,
@@ -874,12 +925,18 @@ export const useDataStore = create<DataState>()(
               Array.isArray(data.pairSlots) && data.pairSlots.length > 0
                 ? data.pairSlots
                 : DEFAULT_PAIR_SLOTS,
+            shiftPairSlots: normalizeShiftPairSlots(data.shiftPairSlots, data.pairSlots),
+            groupPairSlots: normalizeGroupPairSlots(data.groupPairSlots),
             closedDays: Array.isArray(data.closedDays) ? data.closedDays : [],
             preferEarlyDays: typeof data.preferEarlyDays === 'boolean' ? data.preferEarlyDays : true,
             blockedTeacherDays: data.blockedTeacherDays || {},
             blockedTeacherPairs: data.blockedTeacherPairs || {},
+            blockedTeacherShiftDays: data.blockedTeacherShiftDays || {},
+            blockedTeacherShiftPairs: data.blockedTeacherShiftPairs || {},
             blockedSubjectDays: data.blockedSubjectDays || {},
             blockedSubjectPairs: data.blockedSubjectPairs || {},
+            blockedSubjectShiftDays: data.blockedSubjectShiftDays || {},
+            blockedSubjectShiftPairs: data.blockedSubjectShiftPairs || {},
             blockedGroupDays: data.blockedGroupDays || {},
             blockedGroupPairs: data.blockedGroupPairs || {},
           });
@@ -993,13 +1050,19 @@ export const useDataStore = create<DataState>()(
               Array.isArray(cleanImported.pairSlots) && cleanImported.pairSlots.length > 0
                 ? cleanImported.pairSlots
                 : DEFAULT_PAIR_SLOTS,
+            shiftPairSlots: normalizeShiftPairSlots(cleanImported.shiftPairSlots, cleanImported.pairSlots),
+            groupPairSlots: normalizeGroupPairSlots(cleanImported.groupPairSlots),
             closedDays: Array.isArray(cleanImported.closedDays) ? cleanImported.closedDays : [],
             preferEarlyDays:
               typeof cleanImported.preferEarlyDays === 'boolean' ? cleanImported.preferEarlyDays : true,
             blockedTeacherDays: cleanImported.blockedTeacherDays || {},
             blockedTeacherPairs: cleanImported.blockedTeacherPairs || {},
+            blockedTeacherShiftDays: cleanImported.blockedTeacherShiftDays || {},
+            blockedTeacherShiftPairs: cleanImported.blockedTeacherShiftPairs || {},
             blockedSubjectDays: cleanImported.blockedSubjectDays || {},
             blockedSubjectPairs: cleanImported.blockedSubjectPairs || {},
+            blockedSubjectShiftDays: cleanImported.blockedSubjectShiftDays || {},
+            blockedSubjectShiftPairs: cleanImported.blockedSubjectShiftPairs || {},
             blockedGroupDays: cleanImported.blockedGroupDays || {},
             blockedGroupPairs: cleanImported.blockedGroupPairs || {},
           });
@@ -1083,12 +1146,18 @@ export const useDataStore = create<DataState>()(
             Array.isArray(data.pairSlots) && data.pairSlots.length > 0
               ? data.pairSlots
               : DEFAULT_PAIR_SLOTS,
+          shiftPairSlots: normalizeShiftPairSlots(data.shiftPairSlots, data.pairSlots),
+          groupPairSlots: normalizeGroupPairSlots(data.groupPairSlots),
           closedDays: Array.isArray(data.closedDays) ? data.closedDays : cur.closedDays,
           preferEarlyDays: typeof data.preferEarlyDays === 'boolean' ? data.preferEarlyDays : cur.preferEarlyDays,
           blockedTeacherDays: data.blockedTeacherDays || {},
           blockedTeacherPairs: data.blockedTeacherPairs || {},
+          blockedTeacherShiftDays: data.blockedTeacherShiftDays || {},
+          blockedTeacherShiftPairs: data.blockedTeacherShiftPairs || {},
           blockedSubjectDays: data.blockedSubjectDays || {},
           blockedSubjectPairs: data.blockedSubjectPairs || {},
+          blockedSubjectShiftDays: data.blockedSubjectShiftDays || {},
+          blockedSubjectShiftPairs: data.blockedSubjectShiftPairs || {},
           blockedGroupDays: data.blockedGroupDays || {},
           blockedGroupPairs: data.blockedGroupPairs || {},
         });
@@ -1102,7 +1171,44 @@ export const useDataStore = create<DataState>()(
       setExportHeader: (header) => set((s) => ({
         exportHeader: { ...s.exportHeader, ...header },
       })),
-      setPairSlots: (slots) => set({ pairSlots: slots.length > 0 ? slots : DEFAULT_PAIR_SLOTS }),
+      setPairSlots: (slots) => set((s) => {
+        const next = slots.length > 0 ? slots.map((p) => ({ ...p })) : DEFAULT_PAIR_SLOTS.map((p) => ({ ...p }));
+        return {
+          pairSlots: next,
+          shiftPairSlots: { ...normalizeShiftPairSlots(s.shiftPairSlots, s.pairSlots), 1: next },
+        };
+      }),
+      setShiftPairSlots: (shift, slots) => set((s) => {
+        const base = normalizeShiftPairSlots(s.shiftPairSlots, s.pairSlots);
+        const clean = slots.length > 0 ? slots.map((p) => ({ ...p })) : [];
+        if (shift === 1) {
+          const safe1 = clean.length > 0 ? clean : DEFAULT_PAIR_SLOTS.map((p) => ({ ...p }));
+          return {
+            pairSlots: safe1,
+            shiftPairSlots: { ...base, 1: safe1 },
+          };
+        }
+        return {
+          shiftPairSlots: { ...base, 2: clean },
+        };
+      }),
+      setGroupPairSlots: (groupId, slots) => set((s) => {
+        if (!Array.isArray(slots) || slots.length === 0) {
+          const { [groupId]: _rm, ...rest } = s.groupPairSlots;
+          return { groupPairSlots: rest };
+        }
+        return {
+          groupPairSlots: {
+            ...s.groupPairSlots,
+            [groupId]: slots.map((p) => ({ ...p })),
+          },
+        };
+      }),
+      clearGroupPairSlots: (groupId) => set((s) => {
+        if (!(groupId in s.groupPairSlots)) return s;
+        const { [groupId]: _rm, ...rest } = s.groupPairSlots;
+        return { groupPairSlots: rest };
+      }),
       toggleClosedDay: (day) => set((s) => {
         const has = s.closedDays.includes(day);
         const next = has ? s.closedDays.filter((d) => d !== day) : [...s.closedDays, day].sort((a, b) => a - b);
@@ -1113,24 +1219,48 @@ export const useDataStore = create<DataState>()(
         closedDays: [...new Set(days)].filter((d) => d >= 0 && d <= 5).slice(0, 5).sort((a, b) => a - b),
       }),
       setPreferEarlyDays: (val) => set({ preferEarlyDays: val }),
-      toggleTeacherBlockedDay: (teacherId, day) => set((s) => {
+      toggleTeacherBlockedDay: (teacherId, day, shift) => set((s) => {
+        if (shift === 1 || shift === 2) {
+          const sk = `${shift}:${teacherId}`;
+          const cur = s.blockedTeacherShiftDays[sk] || [];
+          const next = cur.includes(day) ? cur.filter((d) => d !== day) : [...cur, day].sort((a, b) => a - b);
+          return { blockedTeacherShiftDays: { ...s.blockedTeacherShiftDays, [sk]: next } };
+        }
         const cur = s.blockedTeacherDays[teacherId] || [];
         const next = cur.includes(day) ? cur.filter((d) => d !== day) : [...cur, day].sort((a, b) => a - b);
         return { blockedTeacherDays: { ...s.blockedTeacherDays, [teacherId]: next } };
       }),
-      toggleTeacherBlockedPair: (teacherId, day, slot) => set((s) => {
+      toggleTeacherBlockedPair: (teacherId, day, slot, shift) => set((s) => {
         const key = `${day}-${slot}`;
+        if (shift === 1 || shift === 2) {
+          const sk = `${shift}:${teacherId}`;
+          const cur = s.blockedTeacherShiftPairs[sk] || [];
+          const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
+          return { blockedTeacherShiftPairs: { ...s.blockedTeacherShiftPairs, [sk]: next } };
+        }
         const cur = s.blockedTeacherPairs[teacherId] || [];
         const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
         return { blockedTeacherPairs: { ...s.blockedTeacherPairs, [teacherId]: next } };
       }),
-      toggleSubjectBlockedDay: (subjectId, day) => set((s) => {
+      toggleSubjectBlockedDay: (subjectId, day, shift) => set((s) => {
+        if (shift === 1 || shift === 2) {
+          const sk = `${shift}:${subjectId}`;
+          const cur = s.blockedSubjectShiftDays[sk] || [];
+          const next = cur.includes(day) ? cur.filter((d) => d !== day) : [...cur, day].sort((a, b) => a - b);
+          return { blockedSubjectShiftDays: { ...s.blockedSubjectShiftDays, [sk]: next } };
+        }
         const cur = s.blockedSubjectDays[subjectId] || [];
         const next = cur.includes(day) ? cur.filter((d) => d !== day) : [...cur, day].sort((a, b) => a - b);
         return { blockedSubjectDays: { ...s.blockedSubjectDays, [subjectId]: next } };
       }),
-      toggleSubjectBlockedPair: (subjectId, day, slot) => set((s) => {
+      toggleSubjectBlockedPair: (subjectId, day, slot, shift) => set((s) => {
         const key = `${day}-${slot}`;
+        if (shift === 1 || shift === 2) {
+          const sk = `${shift}:${subjectId}`;
+          const cur = s.blockedSubjectShiftPairs[sk] || [];
+          const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
+          return { blockedSubjectShiftPairs: { ...s.blockedSubjectShiftPairs, [sk]: next } };
+        }
         const cur = s.blockedSubjectPairs[subjectId] || [];
         const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
         return { blockedSubjectPairs: { ...s.blockedSubjectPairs, [subjectId]: next } };
@@ -1148,8 +1278,8 @@ export const useDataStore = create<DataState>()(
         return { blockedGroupPairs: { ...s.blockedGroupPairs, [groupId]: next } };
       }),
       clearGroupBlocks: () => set({ blockedGroupDays: {}, blockedGroupPairs: {} }),
-      clearTeacherBlocks: () => set({ blockedTeacherDays: {}, blockedTeacherPairs: {} }),
-      clearSubjectBlocks: () => set({ blockedSubjectDays: {}, blockedSubjectPairs: {} }),
+      clearTeacherBlocks: () => set({ blockedTeacherDays: {}, blockedTeacherPairs: {}, blockedTeacherShiftDays: {}, blockedTeacherShiftPairs: {} }),
+      clearSubjectBlocks: () => set({ blockedSubjectDays: {}, blockedSubjectPairs: {}, blockedSubjectShiftDays: {}, blockedSubjectShiftPairs: {} }),
       toggleSubjectBlockedAllWeek: (subjectId) => set((s) => {
         const cur = s.blockedSubjectDays[subjectId] || [];
         const allClosed = [0, 1, 2, 3, 4, 5].every((d) => cur.includes(d));
@@ -1344,6 +1474,7 @@ export const useDataStore = create<DataState>()(
           blockedTeacherPairs: strip(state.blockedTeacherPairs, rmT),
           blockedGroupDays: strip(state.blockedGroupDays, rmG),
           blockedGroupPairs: strip(state.blockedGroupPairs, rmG),
+          groupPairSlots: strip(state.groupPairSlots || {}, rmG),
           blockedSubjectDays: strip(state.blockedSubjectDays, rmS),
           blockedSubjectPairs: strip(state.blockedSubjectPairs, rmS),
           conflicts: [],
@@ -1441,6 +1572,7 @@ export const useDataStore = create<DataState>()(
           blockedTeacherPairs: strip(state.blockedTeacherPairs, rmT),
           blockedGroupDays: strip(state.blockedGroupDays, rmG),
           blockedGroupPairs: strip(state.blockedGroupPairs, rmG),
+          groupPairSlots: strip(state.groupPairSlots || {}, rmG),
           blockedSubjectDays: strip(state.blockedSubjectDays, rmS),
           blockedSubjectPairs: strip(state.blockedSubjectPairs, rmS),
           conflicts: [],
@@ -1547,6 +1679,8 @@ export const useDataStore = create<DataState>()(
             Array.isArray(persisted.pairSlots) && persisted.pairSlots.length > 0
               ? persisted.pairSlots
               : DEFAULT_PAIR_SLOTS,
+          shiftPairSlots: normalizeShiftPairSlots(persisted.shiftPairSlots, persisted.pairSlots),
+          groupPairSlots: normalizeGroupPairSlots(persisted.groupPairSlots),
         };
       },
     }

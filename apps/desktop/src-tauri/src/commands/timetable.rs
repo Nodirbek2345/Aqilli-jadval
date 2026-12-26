@@ -175,6 +175,8 @@ pub struct BlockedEntitySlot {
     pub id: String,
     pub day: i32,
     pub slot: i32,
+    #[serde(default)]
+    pub shift: Option<i32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -263,6 +265,8 @@ pub struct FrontendGroup {
     pub id: String,
     pub name: String,
     pub student_count: i32,
+    #[serde(default)]
+    pub shift: Option<i32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -304,6 +308,8 @@ pub struct LiveScheduleSnapshot {
     #[serde(default)]
     pub slot_times: Vec<FrontendSlotTime>,
     #[serde(default)]
+    pub group_slot_times: HashMap<String, Vec<FrontendSlotTime>>,
+    #[serde(default)]
     pub closed_days: Vec<i32>,
     #[serde(default)]
     pub blocked_teacher_slots: Vec<BlockedEntitySlot>,
@@ -325,6 +331,7 @@ pub struct DomainSnapshot {
     pub groups: Vec<eduflow_domain::entities::group::Group>,
     pub rooms: Vec<eduflow_domain::entities::room::Room>,
     pub time_slots: Vec<eduflow_domain::entities::time_slot::TimeSlot>,
+    pub group_slot_times: HashMap<Uuid, Vec<(i32, i32)>>,
     pub allow_consecutive_subjects: HashSet<Uuid>,
     pub closed_days: Vec<DayOfWeek>,
     pub teacher_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>>,
@@ -403,7 +410,11 @@ pub fn build_domain_from_snapshot(snapshot: &LiveScheduleSnapshot) -> DomainSnap
             code: None,
             year: None,
             department: None,
-            shift: None,
+            shift: Some(if fg.shift == Some(2) {
+                eduflow_domain::entities::group::Shift::Afternoon
+            } else {
+                eduflow_domain::entities::group::Shift::Morning
+            }),
             student_count: fg.student_count,
             parent_group_id: None,
             notes: None,
@@ -483,16 +494,37 @@ pub fn build_domain_from_snapshot(snapshot: &LiveScheduleSnapshot) -> DomainSnap
         .map(day_from_i32)
         .collect();
 
+    let group_shift_by_id: HashMap<Uuid, i32> = groups
+        .iter()
+        .map(|g| {
+            (
+                g.id,
+                if matches!(g.shift, Some(eduflow_domain::entities::group::Shift::Afternoon | eduflow_domain::entities::group::Shift::Evening)) {
+                    2
+                } else {
+                    1
+                },
+            )
+        })
+        .collect();
     let mut teacher_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>> = HashMap::new();
+    let mut teacher_group_unavailable: HashMap<(Uuid, Uuid), Vec<(DayOfWeek, Uuid)>> = HashMap::new();
     for bs in &snapshot.blocked_teacher_slots {
         if let (Some(&tid), Some(&sid)) = (id_map.get(&bs.id), slot_id_by_num.get(&bs.slot)) {
             if (0..=5).contains(&bs.day) {
-                teacher_unavailable.entry(tid).or_default().push((day_from_i32(bs.day), sid));
+                if let Some(sh) = bs.shift.filter(|&x| x == 1 || x == 2) {
+                    for (&gid, &gsh) in &group_shift_by_id {
+                        if gsh == sh {
+                            teacher_group_unavailable.entry((tid, gid)).or_default().push((day_from_i32(bs.day), sid));
+                        }
+                    }
+                } else {
+                    teacher_unavailable.entry(tid).or_default().push((day_from_i32(bs.day), sid));
+                }
             }
         }
     }
 
-    let mut teacher_group_unavailable: HashMap<(Uuid, Uuid), Vec<(DayOfWeek, Uuid)>> = HashMap::new();
     for bs in &snapshot.blocked_teacher_group_slots {
         if let (Some(&tid), Some(&gid), Some(&sid)) = (
             id_map.get(&bs.teacher_id),
@@ -565,6 +597,23 @@ pub fn build_domain_from_snapshot(snapshot: &LiveScheduleSnapshot) -> DomainSnap
         .filter_map(|sid| id_map.get(sid).copied())
         .collect();
 
+    let mut group_slot_times: HashMap<Uuid, Vec<(i32, i32)>> = HashMap::new();
+    for (raw_gid, raw_slots) in &snapshot.group_slot_times {
+        if let Some(&gid) = id_map.get(raw_gid) {
+            let parsed: Vec<(i32, i32)> = raw_slots
+                .iter()
+                .filter_map(|st| {
+                    let s = eduflow_constraints::rules::time_utils::parse_hhmm_minutes(&st.start)?;
+                    let e = eduflow_constraints::rules::time_utils::parse_hhmm_minutes(&st.end)?;
+                    if e > s { Some((s, e)) } else { None }
+                })
+                .collect();
+            if !parsed.is_empty() {
+                group_slot_times.insert(gid, parsed);
+            }
+        }
+    }
+
     DomainSnapshot {
         entries,
         lessons,
@@ -573,6 +622,7 @@ pub fn build_domain_from_snapshot(snapshot: &LiveScheduleSnapshot) -> DomainSnap
         groups,
         rooms,
         time_slots,
+        group_slot_times,
         allow_consecutive_subjects,
         closed_days,
         teacher_unavailable,
@@ -621,6 +671,8 @@ pub struct GenerateTimetableRequest {
     pub consecutive_subject_ids: Vec<String>,
     #[serde(default)]
     pub slot_times: Vec<FrontendSlotTime>,
+    #[serde(default)]
+    pub group_slot_times: HashMap<String, Vec<FrontendSlotTime>>,
     #[serde(default)]
     pub closed_days: Vec<i32>,
     #[serde(default)]
@@ -856,7 +908,11 @@ pub async fn generate_timetable(
                 code: None,
                 year: None,
                 department: None,
-                shift: None,
+                shift: Some(if fg.shift == Some(2) {
+                    eduflow_domain::entities::group::Shift::Afternoon
+                } else {
+                    eduflow_domain::entities::group::Shift::Morning
+                }),
                 student_count: fg.student_count,
                 parent_group_id: None,
                 notes: None,
@@ -934,22 +990,48 @@ pub async fn generate_timetable(
             .collect();
         let prefer_early_days = request.prefer_early_days.unwrap_or(true);
 
+        let group_shift_by_id: HashMap<Uuid, i32> = groups
+            .iter()
+            .map(|g| {
+                (
+                    g.id,
+                    if matches!(g.shift, Some(eduflow_domain::entities::group::Shift::Afternoon | eduflow_domain::entities::group::Shift::Evening)) {
+                        2
+                    } else {
+                        1
+                    },
+                )
+            })
+            .collect();
         let mut teacher_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>> = HashMap::new();
+        let mut teacher_group_unavailable: HashMap<(Uuid, Uuid), Vec<(DayOfWeek, Uuid)>> = HashMap::new();
         for bs in &request.blocked_teacher_slots {
             if let Some(&sid) = slot_id_by_num.get(&bs.slot) {
                 if (0..=5).contains(&bs.day) {
-                    if let Some(mapped) = teacher_row_to_uuids.get(&bs.id) {
-                        for &tid in mapped {
+                    let tids: Vec<Uuid> = if let Some(mapped) = teacher_row_to_uuids.get(&bs.id) {
+                        mapped.clone()
+                    } else if let Some(&tid) = id_map.get(&bs.id) {
+                        vec![tid]
+                    } else {
+                        vec![]
+                    };
+                    if let Some(sh) = bs.shift.filter(|&x| x == 1 || x == 2) {
+                        for tid in tids {
+                            for (&gid, &gsh) in &group_shift_by_id {
+                                if gsh == sh {
+                                    teacher_group_unavailable.entry((tid, gid)).or_default().push((day_from_i32(bs.day), sid));
+                                }
+                            }
+                        }
+                    } else {
+                        for tid in tids {
                             teacher_unavailable.entry(tid).or_default().push((day_from_i32(bs.day), sid));
                         }
-                    } else if let Some(&tid) = id_map.get(&bs.id) {
-                        teacher_unavailable.entry(tid).or_default().push((day_from_i32(bs.day), sid));
                     }
                 }
             }
         }
 
-        let mut teacher_group_unavailable: HashMap<(Uuid, Uuid), Vec<(DayOfWeek, Uuid)>> = HashMap::new();
         for bs in &request.blocked_teacher_group_slots {
             if let (Some(&gid), Some(&sid)) = (id_map.get(&bs.group_id), slot_id_by_num.get(&bs.slot)) {
                 if (0..=5).contains(&bs.day) {
@@ -965,10 +1047,15 @@ pub async fn generate_timetable(
         }
 
         let mut subject_unavailable: HashMap<Uuid, Vec<(DayOfWeek, Uuid)>> = HashMap::new();
+        let mut subject_shift_unavailable: HashMap<(Uuid, i32), Vec<(DayOfWeek, Uuid)>> = HashMap::new();
         for bs in &request.blocked_subject_slots {
             if let (Some(&sub_id), Some(&sid)) = (id_map.get(&bs.id), slot_id_by_num.get(&bs.slot)) {
                 if (0..=5).contains(&bs.day) {
-                    subject_unavailable.entry(sub_id).or_default().push((day_from_i32(bs.day), sid));
+                    if let Some(sh) = bs.shift.filter(|&x| x == 1 || x == 2) {
+                        subject_shift_unavailable.entry((sub_id, sh)).or_default().push((day_from_i32(bs.day), sid));
+                    } else {
+                        subject_unavailable.entry(sub_id).or_default().push((day_from_i32(bs.day), sid));
+                    }
                 }
             }
         }
@@ -993,15 +1080,100 @@ pub async fn generate_timetable(
             }
         }
 
+        let mut group_slot_times: HashMap<Uuid, Vec<(i32, i32)>> = HashMap::new();
+        for (raw_gid, raw_slots) in &request.group_slot_times {
+            if let Some(&gid) = id_map.get(raw_gid) {
+                let parsed: Vec<(i32, i32)> = raw_slots
+                    .iter()
+                    .filter_map(|st| {
+                        let s = eduflow_constraints::rules::time_utils::parse_hhmm_minutes(&st.start)?;
+                        let e = eduflow_constraints::rules::time_utils::parse_hhmm_minutes(&st.end)?;
+                        if e > s { Some((s, e)) } else { None }
+                    })
+                    .collect();
+                if !parsed.is_empty() {
+                    group_slot_times.insert(gid, parsed);
+                }
+            }
+        }
+
+        // Prevent placing lessons past a group's own configured pair count (e.g. custom 2-para group).
+        for g in &groups {
+            if let Some(gs) = group_slot_times.get(&g.id) {
+                if gs.len() < time_slots.len() {
+                    let list = group_unavailable.entry(g.id).or_default();
+                    for &d in &active_days {
+                        for ts in &time_slots {
+                            if (ts.slot_number as usize) >= gs.len() {
+                                list.push((d, ts.id));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        struct SubjectShiftAvailabilityRule {
+            lessons: HashMap<Uuid, eduflow_domain::entities::lesson::Lesson>,
+            group_shifts: HashMap<Uuid, i32>,
+            unavailable: HashMap<(Uuid, i32), Vec<(DayOfWeek, Uuid)>>,
+        }
+        impl ConstraintRule for SubjectShiftAvailabilityRule {
+            fn evaluate(
+                &self,
+                entry: &TimetableEntry,
+                _timetable: &[TimetableEntry],
+                _args: &serde_json::Value,
+            ) -> eduflow_constraints::evaluator::EvaluationResult {
+                if let Some(l) = self.lessons.get(&entry.lesson_id) {
+                    let sh = self.group_shifts.get(&l.group_id).copied().unwrap_or(1);
+                    if let Some(list) = self.unavailable.get(&(l.subject_id, sh)) {
+                        if list.iter().any(|(d, sid)| *d == entry.day_of_week && *sid == entry.slot_id) {
+                            return eduflow_constraints::evaluator::EvaluationResult::HardViolation(
+                                eduflow_domain::entities::conflict::ConflictContext {
+                                    rule_id: "subject_availability".into(),
+                                    description: format!("Subject {} blocked for shift {}", l.subject_id, sh),
+                                    lesson_ids: vec![entry.lesson_id],
+                                    teacher_ids: vec![],
+                                    group_id: Some(l.group_id),
+                                    room_id: None,
+                                    day: Some(entry.day_of_week),
+                                    time_interval: None,
+                                    candidate_slot_id: Some(entry.slot_id),
+                                    conflicting_lesson_ids: vec![],
+                                    conflicting_teacher_ids: vec![],
+                                    conflicting_group_id: None,
+                                    conflicting_room_id: None,
+                                    severity: eduflow_domain::entities::conflict::Severity::Critical,
+                                    penalty: None,
+                                    rejection_reason: Some("Subject unavailable for shift".into()),
+                                    affected_resource: Some(eduflow_domain::entities::conflict::ResourceType::Subject),
+                                    suggested_action: Some("Choose an open slot for this shift.".into()),
+                                },
+                            );
+                        }
+                    }
+                }
+                eduflow_constraints::evaluator::EvaluationResult::Valid
+            }
+        }
+
         // Room-free scheduling: no room overlap, capacity, or room distribution bottlenecks.
-        let hard_constraints: Vec<Box<dyn ConstraintRule>> = vec![
-            Box::new(TeacherOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
+        let mut hard_constraints: Vec<Box<dyn ConstraintRule>> = vec![
+            Box::new(TeacherOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), group_slot_times: group_slot_times.clone() }),
             Box::new(GroupOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
             Box::new(TeacherAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: teacher_unavailable }),
             Box::new(TeacherGroupAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: teacher_group_unavailable }),
             Box::new(GroupAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: group_unavailable }),
             Box::new(SubjectAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: subject_unavailable }),
         ];
+        if !subject_shift_unavailable.is_empty() {
+            hard_constraints.push(Box::new(SubjectShiftAvailabilityRule {
+                lessons: lesson_map.clone(),
+                group_shifts: group_shift_by_id,
+                unavailable: subject_shift_unavailable,
+            }));
+        }
 
         let allow_consecutive_subjects: HashSet<Uuid> = request
             .consecutive_subject_ids
@@ -1010,8 +1182,8 @@ pub async fn generate_timetable(
             .collect();
 
         let soft_constraints: Vec<Box<dyn ConstraintRule>> = vec![
-            Box::new(MaxConsecutiveLessonsRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), max_consecutive: 3, weight: 1.5 }),
-            Box::new(TeacherGapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), weight: 2.0 }),
+            Box::new(MaxConsecutiveLessonsRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), max_consecutive: 3, weight: 1.5, group_slot_times: group_slot_times.clone() }),
+            Box::new(TeacherGapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), weight: 2.0, group_slot_times: group_slot_times.clone() }),
             Box::new(GroupGapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), weight: 3.5 }),
             Box::new(SubjectSpreadRule { lessons: lesson_map.clone(), allow_consecutive_subjects, weight: 3.5 }),
             Box::new(BalancedThreePairDaysRule {
@@ -1036,6 +1208,7 @@ pub async fn generate_timetable(
             closed_days,
             prefer_early_days,
             max_auto_pairs_per_day,
+            group_slot_times,
         };
         
         let _ = window_clone.emit("generate-progress", "GENERATING_CANDIDATE");
@@ -1232,7 +1405,7 @@ pub async fn publish_timetable(
 
     // Room rules excluded: Xonalar section removed.
     let hard_constraints: Vec<Box<dyn ConstraintRule>> = vec![
-        Box::new(TeacherOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
+        Box::new(TeacherOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), group_slot_times: HashMap::new() }),
         Box::new(GroupOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
         Box::new(TeacherAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail.clone() }),
         Box::new(GroupAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail.clone() }),
@@ -1287,7 +1460,7 @@ pub async fn validate_for_export(
 
     // Room rules excluded: Xonalar section removed.
     let hard_constraints: Vec<Box<dyn ConstraintRule>> = vec![
-        Box::new(TeacherOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
+        Box::new(TeacherOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), group_slot_times: HashMap::new() }),
         Box::new(GroupOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
         Box::new(TeacherAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail.clone() }),
         Box::new(GroupAvailabilityRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), unavailable_slots: empty_unavail.clone() }),
@@ -1319,8 +1492,13 @@ pub async fn export_excel(
 
     if let Some(snap) = snapshot {
         let dom = build_domain_from_snapshot(&snap);
+        let group_times_by_str: HashMap<String, Vec<(i32, i32)>> = dom
+            .group_slot_times
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect();
         engine
-            .generate_excel_timetable(
+            .generate_excel_timetable_with_group_times(
                 &path,
                 &dom.entries,
                 &dom.lessons,
@@ -1329,6 +1507,7 @@ pub async fn export_excel(
                 &dom.groups,
                 &dom.rooms,
                 &dom.time_slots,
+                &group_times_by_str,
             )
             .map_err(|e| AppError::ExportError(e.to_string()))?;
         return Ok(());

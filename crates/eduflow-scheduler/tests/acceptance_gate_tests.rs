@@ -127,10 +127,10 @@ fn test_soft_weight_changes_score() {
 
     let timetable = vec![e1, e2];
     
-    let rule_w10: Box<dyn ConstraintRule> = Box::new(TeacherGapRule { lessons: lessons.clone(), time_slots: slot_map.clone(), weight: 10.0 });
+    let rule_w10: Box<dyn ConstraintRule> = Box::new(TeacherGapRule { lessons: lessons.clone(), time_slots: slot_map.clone(), weight: 10.0, group_slot_times: HashMap::new() });
     let score_w10 = ScoringEngine::calculate_score(&timetable, &vec![], &vec![rule_w10]);
     
-    let rule_w20: Box<dyn ConstraintRule> = Box::new(TeacherGapRule { lessons: lessons.clone(), time_slots: slot_map.clone(), weight: 20.0 });
+    let rule_w20: Box<dyn ConstraintRule> = Box::new(TeacherGapRule { lessons: lessons.clone(), time_slots: slot_map.clone(), weight: 20.0, group_slot_times: HashMap::new() });
     let score_w20 = ScoringEngine::calculate_score(&timetable, &vec![], &vec![rule_w20]);
     
     // Higher weight means more penalty, which means LOWER overall quality
@@ -156,8 +156,8 @@ fn test_soft_weight_changes_candidate_ranking() {
     
     // Config 1: Gap weight is huge, Consecutive is 0
     let c1_rules: Vec<Box<dyn ConstraintRule>> = vec![
-        Box::new(TeacherGapRule { lessons: lessons.clone(), time_slots: slot_map.clone(), weight: 100.0 }), 
-        Box::new(MaxConsecutiveLessonsRule { lessons: lessons.clone(), time_slots: slot_map.clone(), max_consecutive: 1, weight: 0.0 })
+        Box::new(TeacherGapRule { lessons: lessons.clone(), time_slots: slot_map.clone(), weight: 100.0, group_slot_times: HashMap::new() }), 
+        Box::new(MaxConsecutiveLessonsRule { lessons: lessons.clone(), time_slots: slot_map.clone(), max_consecutive: 1, weight: 0.0, group_slot_times: HashMap::new() })
     ];
     let score1_tt1 = ScoringEngine::calculate_score(&tt1, &vec![], &c1_rules);
     let score1_tt2 = ScoringEngine::calculate_score(&tt2, &vec![], &c1_rules);
@@ -166,8 +166,8 @@ fn test_soft_weight_changes_candidate_ranking() {
 
     // Config 2: Gap weight is 0, Consecutive is huge
     let c2_rules: Vec<Box<dyn ConstraintRule>> = vec![
-        Box::new(TeacherGapRule { lessons: lessons.clone(), time_slots: slot_map.clone(), weight: 0.0 }), 
-        Box::new(MaxConsecutiveLessonsRule { lessons: lessons.clone(), time_slots: slot_map.clone(), max_consecutive: 1, weight: 100.0 })
+        Box::new(TeacherGapRule { lessons: lessons.clone(), time_slots: slot_map.clone(), weight: 0.0, group_slot_times: HashMap::new() }), 
+        Box::new(MaxConsecutiveLessonsRule { lessons: lessons.clone(), time_slots: slot_map.clone(), max_consecutive: 1, weight: 100.0, group_slot_times: HashMap::new() })
     ];
     let score2_tt1 = ScoringEngine::calculate_score(&tt1, &vec![], &c2_rules);
     let score2_tt2 = ScoringEngine::calculate_score(&tt2, &vec![], &c2_rules);
@@ -238,7 +238,7 @@ fn test_realistic_integration_pipeline() {
     let empty_unavail = HashMap::new();
 
     let hard_rules: Vec<Box<dyn ConstraintRule>> = vec![
-        Box::new(TeacherOverlapRule { lessons: lessons.clone(), time_slots: slot_map.clone() }),
+        Box::new(TeacherOverlapRule { lessons: lessons.clone(), time_slots: slot_map.clone(), group_slot_times: HashMap::new() }),
         Box::new(GroupOverlapRule { lessons: lessons.clone(), time_slots: slot_map.clone() }),
         Box::new(RoomOverlapRule { lessons: lessons.clone(), time_slots: slot_map.clone() }),
         Box::new(RoomCapacityRule { lessons: lessons.clone(), rooms: rooms.clone(), groups: groups.clone() }),
@@ -246,8 +246,8 @@ fn test_realistic_integration_pipeline() {
     ];
     
     let soft_rules: Vec<Box<dyn ConstraintRule>> = vec![
-        Box::new(TeacherGapRule { lessons: lessons.clone(), time_slots: slot_map.clone(), weight: 10.0 }),
-        Box::new(MaxConsecutiveLessonsRule { lessons: lessons.clone(), time_slots: slot_map.clone(), max_consecutive: 2, weight: 10.0 }),
+        Box::new(TeacherGapRule { lessons: lessons.clone(), time_slots: slot_map.clone(), weight: 10.0, group_slot_times: HashMap::new() }),
+        Box::new(MaxConsecutiveLessonsRule { lessons: lessons.clone(), time_slots: slot_map.clone(), max_consecutive: 2, weight: 10.0, group_slot_times: HashMap::new() }),
         Box::new(RoomDistributionBalanceRule { rooms: rooms.clone(), weight: 5.0 }),
     ];
 

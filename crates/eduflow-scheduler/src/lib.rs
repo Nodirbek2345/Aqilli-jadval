@@ -7,6 +7,10 @@ use rand_chacha::ChaCha8Rng;
 use uuid::Uuid;
 
 use eduflow_constraints::evaluator::{ConstraintRule, EvaluationResult};
+use eduflow_constraints::rules::time_utils::{
+    count_time_gaps, intervals_overlap, resolve_group_interval_minutes,
+    MAX_BREAK_MINUTES_BEFORE_GAP,
+};
 use eduflow_domain::entities::conflict::ConflictContext;
 use eduflow_domain::entities::lesson::{Lesson, TeachingMode};
 use eduflow_domain::entities::optimization::SoftConstraintConfig;
@@ -73,6 +77,9 @@ pub struct ScheduleOptions {
     /// When set (e.g. Some(3)), automatic placement strictly uses only the first N chronological
     /// pairs per day, keeping later pairs (like 4-para) empty for manual placement.
     pub max_auto_pairs_per_day: Option<usize>,
+    /// Optional per-group `(start_min, end_min)` schedules indexed by `slot_number`.
+    /// When populated, teacher busy checks and swap repair use real clock intervals.
+    pub group_slot_times: HashMap<Uuid, Vec<(i32, i32)>>,
 }
 
 pub struct SchedulerContext {
@@ -370,6 +377,7 @@ impl SchedulingEngine {
                 all_three_full && attempt >= 4,
                 total_units,
                 allow_partial,
+                &opts.group_slot_times,
             ) {
                 Ok((entries, unplaced)) => {
                     if unplaced.is_empty() {
@@ -437,14 +445,17 @@ impl SchedulingEngine {
         stagger_slots: bool,
         total_units: usize,
         allow_partial: bool,
+        group_slot_times: &HashMap<Uuid, Vec<(i32, i32)>>,
     ) -> Result<(Vec<TimetableEntry>, Vec<Uuid>), (usize, DomainError)> {
         let mut timetable: Vec<TimetableEntry> = Vec::with_capacity(total_units);
         let mut unplaced_lesson_ids: Vec<Uuid> = Vec::new();
+        let use_time_intervals = !group_slot_times.is_empty();
 
         // Lightweight occupancy & balance trackers (used for soft-cost ranking and hint ordering).
         let mut group_day_mask: HashMap<Uuid, [u64; 6]> = HashMap::new();
         let mut group_day_count: HashMap<Uuid, [usize; 6]> = HashMap::new();
         let mut teacher_day_mask: HashMap<Uuid, [u64; 6]> = HashMap::new();
+        let mut teacher_day_intervals: HashMap<Uuid, [Vec<(i32, i32)>; 6]> = HashMap::new();
         let mut teacher_day_count: HashMap<Uuid, [usize; 6]> = HashMap::new();
         let mut group_subject_day_count: HashMap<(Uuid, Uuid), [usize; 6]> = HashMap::new();
         let mut split_subject_slot_count: HashMap<(Uuid, Uuid), HashMap<(usize, i32), usize>> = HashMap::new();
@@ -491,8 +502,25 @@ impl SchedulingEngine {
                     let s_bit = slot_bit(rel_slot);
 
                     // Compute occupancy hint (NEVER skips a slot permanently — only pushes behind free slots).
+                    let cand_iv = if use_time_intervals {
+                        resolve_group_interval_minutes(
+                            lesson.group_id,
+                            slot.slot_number,
+                            lesson.duration_slots,
+                            group_slot_times,
+                        )
+                    } else {
+                        None
+                    };
                     let teacher_busy = lesson.teacher_ids.iter().any(|tid| {
-                        teacher_day_mask.get(tid).map(|m| (m[d_idx] & s_bit) != 0).unwrap_or(false)
+                        if let Some(iv) = cand_iv {
+                            teacher_day_intervals
+                                .get(tid)
+                                .map(|days| days[d_idx].iter().any(|&ex| intervals_overlap(iv, ex)))
+                                .unwrap_or(false)
+                        } else {
+                            teacher_day_mask.get(tid).map(|m| (m[d_idx] & s_bit) != 0).unwrap_or(false)
+                        }
                     });
 
                     let is_split_partner_slot = split_slots
@@ -550,11 +578,23 @@ impl SchedulingEngine {
                     let mut t_gap_inc = 0usize;
                     let mut t_day_load = 0usize;
                     for tid in &lesson.teacher_ids {
-                        let t_mask = teacher_day_mask.get(tid).map(|m| m[d_idx]).unwrap_or(0);
-                        let new_t_gaps = mask_gaps(t_mask | s_bit);
-                        let cur_t_gaps = mask_gaps(t_mask);
-                        if new_t_gaps > cur_t_gaps {
-                            t_gap_inc += new_t_gaps - cur_t_gaps;
+                        if let Some(iv) = cand_iv {
+                            if let Some(days) = teacher_day_intervals.get(tid) {
+                                let mut cur_vec = days[d_idx].clone();
+                                let cur_t_gaps = count_time_gaps(&mut cur_vec, MAX_BREAK_MINUTES_BEFORE_GAP);
+                                cur_vec.push(iv);
+                                let new_t_gaps = count_time_gaps(&mut cur_vec, MAX_BREAK_MINUTES_BEFORE_GAP);
+                                if new_t_gaps > cur_t_gaps {
+                                    t_gap_inc += new_t_gaps - cur_t_gaps;
+                                }
+                            }
+                        } else {
+                            let t_mask = teacher_day_mask.get(tid).map(|m| m[d_idx]).unwrap_or(0);
+                            let new_t_gaps = mask_gaps(t_mask | s_bit);
+                            let cur_t_gaps = mask_gaps(t_mask);
+                            if new_t_gaps > cur_t_gaps {
+                                t_gap_inc += new_t_gaps - cur_t_gaps;
+                            }
                         }
                         t_day_load += teacher_day_count.get(tid).map(|c| c[d_idx]).unwrap_or(0);
                     }
@@ -675,8 +715,29 @@ impl SchedulingEngine {
                     *map.entry((d_idx, slot_num)).or_insert(0) += 1;
                 }
 
+                let placed_iv = if use_time_intervals {
+                    sorted_slots
+                        .iter()
+                        .find(|s| s.id == entry.slot_id)
+                        .and_then(|s| {
+                            resolve_group_interval_minutes(
+                                lesson.group_id,
+                                s.slot_number,
+                                lesson.duration_slots,
+                                group_slot_times,
+                            )
+                        })
+                } else {
+                    None
+                };
                 for tid in &lesson.teacher_ids {
                     teacher_day_mask.entry(*tid).or_insert([0u64; 6])[d_idx] |= s_bit;
+                    if let Some(iv) = placed_iv {
+                        teacher_day_intervals
+                            .entry(*tid)
+                            .or_insert_with(|| [vec![], vec![], vec![], vec![], vec![], vec![]])[d_idx]
+                            .push(iv);
+                    }
                     teacher_day_count.entry(*tid).or_insert([0usize; 6])[d_idx] += 1;
                 }
 
@@ -724,7 +785,7 @@ impl SchedulingEngine {
         // 3) Rebalance any 4th+ lesson from overloaded days onto open days with < 3 lessons.
         // 4) Eliminate internal group gaps (e.g. [0, 1, 3] -> [0, 1, 2]) and same-day duplicates strictly preserving hard constraints.
         if !unplaced_lesson_ids.is_empty() {
-            Self::repair_unplaced_via_swap(ctx, &mut timetable, &mut unplaced_lesson_ids, sorted_slots, active_days);
+            Self::repair_unplaced_via_swap(ctx, &mut timetable, &mut unplaced_lesson_ids, sorted_slots, active_days, group_slot_times);
             if !unplaced_lesson_ids.is_empty() {
                 Self::ensure_all_subjects_represented(ctx, &mut timetable, &mut unplaced_lesson_ids, sorted_slots);
             }
@@ -1017,11 +1078,13 @@ impl SchedulingEngine {
         unplaced_lesson_ids: &mut Vec<Uuid>,
         sorted_slots: &[&TimeSlot],
         active_days: &[usize],
+        group_slot_times: &HashMap<Uuid, Vec<(i32, i32)>>,
     ) {
         if unplaced_lesson_ids.is_empty() || sorted_slots.is_empty() || ctx.rooms.is_empty() {
             return;
         }
         let lesson_map: HashMap<Uuid, &Lesson> = ctx.lessons.iter().map(|l| (l.id, l)).collect();
+        let slot_by_id: HashMap<Uuid, &TimeSlot> = sorted_slots.iter().map(|&s| (s.id, s)).collect();
         let now = Utc::now();
 
         for _pass in 0..3 {
@@ -1109,15 +1172,27 @@ impl SchedulingEngine {
                         for slot in sorted_slots {
                             let mut blockers: Vec<usize> = Vec::new();
                             for (idx, e) in timetable.iter().enumerate() {
-                                if e.day_of_week != day || e.slot_id != slot.id {
+                                if e.day_of_week != day {
                                     continue;
                                 }
                                 let Some(&bl) = lesson_map.get(&e.lesson_id) else {
                                     continue;
                                 };
-                                let same_group = bl.group_id == lesson.group_id;
-                                let shared_teacher = bl.teacher_ids.iter().any(|t| lesson.teacher_ids.contains(t));
-                                if same_group || shared_teacher {
+                                let same_group_slot = bl.group_id == lesson.group_id && e.slot_id == slot.id;
+                                let teacher_overlap = bl.teacher_ids.iter().any(|t| lesson.teacher_ids.contains(t))
+                                    && slot_by_id
+                                        .get(&e.slot_id)
+                                        .map(|bs| {
+                                            eduflow_constraints::rules::time_utils::entries_overlap_for_teacher(
+                                                lesson,
+                                                slot,
+                                                bl,
+                                                bs,
+                                                group_slot_times,
+                                            )
+                                        })
+                                        .unwrap_or(e.slot_id == slot.id);
+                                if same_group_slot || teacher_overlap {
                                     blockers.push(idx);
                                 }
                             }

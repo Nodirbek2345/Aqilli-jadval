@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo, useEffect, useCallback } from 'react';
+import { useState, useRef, useMemo, useEffect, useCallback, Fragment } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useDataStore, type TimetableEntry } from '../../stores/useDataStore';
 import { Calendar, Clock, Loader2, Trash2, Printer, FileText, FileSpreadsheet, Image as ImageIcon, ChevronDown, Sparkles, Filter, Users, UserCog, DoorOpen, AlertTriangle, CheckCircle2, Archive, Plus, Lock, Copy, X } from 'lucide-react';
@@ -18,8 +18,12 @@ import {
   collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
   collectBlockedTeacherGroupSlots,
+  getGroupPairSlots,
+  getMaxPairCountAcrossGroups,
   getNormalizedPairSlots,
   getSlotLabels,
+  normalizeShift,
+  parseTimeToMinutes,
 } from '../../lib/scheduleConfig';
 
 const DAYS = ['Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba'];
@@ -37,12 +41,18 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
     exportHeader,
     institutionType,
     pairSlots,
+    shiftPairSlots,
+    groupPairSlots,
     closedDays,
     preferEarlyDays,
     blockedTeacherDays,
     blockedTeacherPairs,
+    blockedTeacherShiftDays,
+    blockedTeacherShiftPairs,
     blockedSubjectDays,
     blockedSubjectPairs,
+    blockedSubjectShiftDays,
+    blockedSubjectShiftPairs,
     blockedGroupDays,
     blockedGroupPairs,
     clearTimetableForGroups,
@@ -65,12 +75,18 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
       exportHeader: s.exportHeader,
       institutionType: s.institutionType,
       pairSlots: s.pairSlots,
+      shiftPairSlots: s.shiftPairSlots,
+      groupPairSlots: s.groupPairSlots,
       closedDays: s.closedDays,
       preferEarlyDays: s.preferEarlyDays,
       blockedTeacherDays: s.blockedTeacherDays,
       blockedTeacherPairs: s.blockedTeacherPairs,
+      blockedTeacherShiftDays: s.blockedTeacherShiftDays,
+      blockedTeacherShiftPairs: s.blockedTeacherShiftPairs,
       blockedSubjectDays: s.blockedSubjectDays,
       blockedSubjectPairs: s.blockedSubjectPairs,
+      blockedSubjectShiftDays: s.blockedSubjectShiftDays,
+      blockedSubjectShiftPairs: s.blockedSubjectShiftPairs,
       blockedGroupDays: s.blockedGroupDays,
       blockedGroupPairs: s.blockedGroupPairs,
       clearTimetableForGroups: s.clearTimetableForGroups,
@@ -82,17 +98,21 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
       openSavedTimetable: s.openSavedTimetable,
     }))
   );
-  const SLOTS = useMemo(() => getSlotLabels(pairSlots), [pairSlots]);
   const closedDaySet = useMemo(() => new Set(closedDays), [closedDays]);
   const scheduleOpts = useMemo(() => {
-    const pairCount = getNormalizedPairSlots(pairSlots).length;
+    const pairCount = getMaxPairCountAcrossGroups(groups, shiftPairSlots, groupPairSlots, pairSlots);
     return {
       pairCount,
       closedDays,
       preferEarlyDays,
+      shiftPairSlots,
+      groupPairSlots,
+      legacyPairSlots: pairSlots,
       blockedTeacherSlots: collectBlockedTeacherSlots({
         blockedTeacherDays,
         blockedTeacherPairs,
+        blockedTeacherShiftDays,
+        blockedTeacherShiftPairs,
         constraints,
         pairCount,
       }),
@@ -103,6 +123,8 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
       blockedSubjectSlots: collectBlockedSubjectSlots({
         blockedSubjectDays,
         blockedSubjectPairs,
+        blockedSubjectShiftDays,
+        blockedSubjectShiftPairs,
         pairCount,
       }),
       blockedGroupSlots: collectBlockedGroupSlots({
@@ -111,7 +133,7 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
         pairCount,
       }),
     };
-  }, [pairSlots, closedDays, preferEarlyDays, blockedTeacherDays, blockedTeacherPairs, blockedSubjectDays, blockedSubjectPairs, blockedGroupDays, blockedGroupPairs, constraints]);
+  }, [groups, pairSlots, shiftPairSlots, groupPairSlots, closedDays, preferEarlyDays, blockedTeacherDays, blockedTeacherPairs, blockedTeacherShiftDays, blockedTeacherShiftPairs, blockedSubjectDays, blockedSubjectPairs, blockedSubjectShiftDays, blockedSubjectShiftPairs, blockedGroupDays, blockedGroupPairs, constraints]);
   const groupClosedSet = useMemo(
     () => new Set(scheduleOpts.blockedGroupSlots.map((b) => `${b.id}|${b.day}|${b.slot}`)),
     [scheduleOpts.blockedGroupSlots]
@@ -126,15 +148,58 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
   const [clearGroupSearch, setClearGroupSearch] = useState('');
   const [clearNotice, setClearNotice] = useState('');
 
-  const hiddenSlotEntriesCount = useMemo(
-    () => timetable.filter((e) => e.slot >= SLOTS.length).length,
-    [timetable, SLOTS.length]
-  );
-  
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>('');
   const [selectedRoomId, setSelectedRoomId] = useState<string>('');
   const [selectedDay, setSelectedDay] = useState<number>(0);
+
+  const selectedGroupObj = useMemo(
+    () => groups.find((g) => g.id === selectedGroupId) || null,
+    [groups, selectedGroupId]
+  );
+  const SLOTS = useMemo(
+    () =>
+      viewMode === 'group' && selectedGroupObj
+        ? getSlotLabels(getGroupPairSlots(selectedGroupObj, shiftPairSlots, groupPairSlots, pairSlots))
+        : getSlotLabels(getNormalizedPairSlots(shiftPairSlots?.[1] ?? pairSlots)),
+    [viewMode, selectedGroupObj, shiftPairSlots, groupPairSlots, pairSlots]
+  );
+  const maxGridPairs = scheduleOpts.pairCount || SLOTS.length;
+
+  const hiddenSlotEntriesCount = useMemo(
+    () => timetable.filter((e) => e.slot >= maxGridPairs).length,
+    [timetable, maxGridPairs]
+  );
+
+  // Separate groups by shift for weekly & daily views
+  const shiftSections = useMemo(() => {
+    const s1 = groups.filter((g) => normalizeShift(g.shift) === 1);
+    const s2 = groups.filter((g) => normalizeShift(g.shift) === 2);
+    const sections: { shift: 1 | 2; label: string; timeHint: string; items: typeof groups }[] = [];
+    if (s1.length > 0) {
+      const slots1 = getNormalizedPairSlots(shiftPairSlots?.[1] ?? pairSlots);
+      sections.push({
+        shift: 1,
+        label: '1-smena',
+        timeHint: slots1.length ? `${slots1[0].start}–${slots1[slots1.length - 1].end}` : '',
+        items: s1,
+      });
+    }
+    if (s2.length > 0) {
+      const slots2 = shiftPairSlots?.[2]?.length
+        ? shiftPairSlots[2]
+        : getNormalizedPairSlots(shiftPairSlots?.[1] ?? pairSlots);
+      sections.push({
+        shift: 2,
+        label: '2-smena',
+        timeHint: shiftPairSlots?.[2]?.length
+          ? `${slots2[0].start}–${slots2[slots2.length - 1].end}`
+          : '2-smena vaqti kiritilmagan',
+        items: s2,
+      });
+    }
+    return sections;
+  }, [groups, shiftPairSlots, pairSlots]);
   
   const timetableRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
@@ -336,12 +401,18 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
             subjects,
             constraints,
             pairSlots,
+            shiftPairSlots,
+            groupPairSlots,
             closedDays,
             preferEarlyDays,
             blockedTeacherDays,
             blockedTeacherPairs,
+            blockedTeacherShiftDays,
+            blockedTeacherShiftPairs,
             blockedSubjectDays,
             blockedSubjectPairs,
+            blockedSubjectShiftDays,
+            blockedSubjectShiftPairs,
             blockedGroupDays,
             blockedGroupPairs,
           });
@@ -471,11 +542,21 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                     {lesson.teacherIds.map((id) => getTeacherName(id)).join(', ')}
                   </span>
                 )}
-                {viewMode !== 'group' && (
+                  {viewMode !== 'group' && (
                   <span className="text-[10px] px-1.5 py-0.5 bg-brand-100/50 dark:bg-brand-900/30 rounded font-medium text-brand-700 dark:text-brand-300">
                     {getGroupName(lesson.groupId)}
                   </span>
                 )}
+                {viewMode === 'teacher' && (() => {
+                  const gObj = groupMap.get(lesson.groupId) || null;
+                  const gSlots = getGroupPairSlots(gObj, shiftPairSlots, groupPairSlots, pairSlots);
+                  const st = gSlots[entry.slot];
+                  return st ? (
+                    <span className="text-[10px] px-1.5 py-0.5 bg-indigo-100/60 dark:bg-indigo-900/35 rounded font-semibold text-indigo-700 dark:text-indigo-200">
+                      {st.start}–{st.end}
+                    </span>
+                  ) : null;
+                })()}
                 {viewMode !== 'room' && getRoomName(entry.roomId) && getRoomName(entry.roomId) !== 'Biriktirilmagan' && (
                   <span className="text-[10px] px-1.5 py-0.5 bg-amber-100/50 dark:bg-amber-900/30 rounded font-medium text-amber-700 dark:text-amber-300">
                     {getRoomName(entry.roomId)}
@@ -843,7 +924,19 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                       </tr>
                     </thead>
                     <tbody>
-                      {groups.map(group => (
+                      {shiftSections.map((sec) => (
+                        <Fragment key={`weekly-shift-${sec.shift}`}>
+                          {shiftSections.length > 1 && (
+                            <tr>
+                              <td
+                                colSpan={1 + DAYS.length * maxGridPairs}
+                                className="border px-3 py-1.5 bg-indigo-50/80 dark:bg-indigo-950/40 text-xs font-extrabold text-indigo-800 dark:text-indigo-200 sticky left-0 z-10"
+                              >
+                                {sec.label} ({sec.items.length} guruh{sec.timeHint ? ` · ${sec.timeHint}` : ''})
+                              </td>
+                            </tr>
+                          )}
+                          {sec.items.map(group => (
                         <tr key={group.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
                           <td
                             onClick={() => navigate(`/groups/${group.id}`)}
@@ -915,6 +1008,8 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                           ))}
                         </tr>
                       ))}
+                        </Fragment>
+                      ))}
                     </tbody>
                   </table>
                 </div>
@@ -942,21 +1037,35 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                       </tr>
                     </thead>
                     <tbody>
-                      {groups.map(group => (
-                        <tr key={group.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
-                          <td className="border p-4 font-bold text-slate-800 dark:text-slate-100 sticky left-0 glass-sticky z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.12)]">
-                            {group.name}
-                            <div className="text-xs font-normal text-muted-foreground mt-0.5">{group.studentCount} o'quvchi</div>
-                          </td>
-                          {SLOTS.map((_slot, sIndex) => {
-                            const cellEntries = entriesByGroupDaySlot.get(`${group.id}|${selectedDay}|${sIndex}`) || [];
-                            return (
-                              <td key={sIndex} className="border p-2 align-top h-24">
-                                {renderCellContent(cellEntries)}
+                      {shiftSections.map((sec) => (
+                        <Fragment key={`daily-shift-${sec.shift}`}>
+                          {shiftSections.length > 1 && (
+                            <tr>
+                              <td
+                                colSpan={1 + SLOTS.length}
+                                className="border px-3 py-1.5 bg-indigo-50/80 dark:bg-indigo-950/40 text-xs font-extrabold text-indigo-800 dark:text-indigo-200 sticky left-0 z-10"
+                              >
+                                {sec.label} ({sec.items.length} guruh{sec.timeHint ? ` · ${sec.timeHint}` : ''})
                               </td>
-                            );
-                          })}
-                        </tr>
+                            </tr>
+                          )}
+                          {sec.items.map(group => (
+                            <tr key={group.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
+                              <td className="border p-4 font-bold text-slate-800 dark:text-slate-100 sticky left-0 glass-sticky z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.12)]">
+                                {group.name}
+                                <div className="text-xs font-normal text-muted-foreground mt-0.5">{group.studentCount} o'quvchi</div>
+                              </td>
+                              {SLOTS.map((_slot, sIndex) => {
+                                const cellEntries = entriesByGroupDaySlot.get(`${group.id}|${selectedDay}|${sIndex}`) || [];
+                                return (
+                                  <td key={sIndex} className="border p-2 align-top h-24">
+                                    {renderCellContent(cellEntries)}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </Fragment>
                       ))}
                     </tbody>
                   </table>
@@ -992,40 +1101,79 @@ export function TimetablePage({ viewMode = 'weekly' }: { viewMode?: 'weekly' | '
                       ))}
                     </tr>
                   </thead>
-                  <tbody>
-                    {SLOTS.map((slotTime, slotIndex) => (
-                      <tr key={slotIndex} className="hover:bg-slate-50/30 dark:hover:bg-slate-800/20 transition-colors">
-                        <td
-                          onClick={() => setShowPairTimes(true)}
-                          title="Dars vaqtlarini o'zgartirish uchun bosing"
-                          className="border p-3 bg-slate-50 dark:bg-slate-800/50 text-xs text-center whitespace-pre-line font-semibold text-slate-500 dark:text-slate-400 cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-900/25 hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors"
-                        >
-                          <span className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1">{slotTime.split('\n')[0]}</span>
-                          {slotTime.split('\n')[1]}
-                        </td>
-                        {DAYS.map((_, dayIndex) => {
-                          const cellEntries = getEntries(dayIndex, slotIndex);
-                          
-                          return (
+                    <tbody>
+                      {viewMode === 'teacher' ? (
+                        <tr>
+                          <td className="border p-3 bg-slate-50 dark:bg-slate-800/50 text-xs text-center font-semibold text-slate-500 dark:text-slate-400">
+                            <span className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1">Vaqt tartibi</span>
+                            Haqiqiy soat bo&apos;yicha
+                          </td>
+                          {DAYS.map((_, dayIndex) => {
+                            const dayItems = timetable
+                              .filter((e) => {
+                                if (e.day !== dayIndex) return false;
+                                const l = lessonMap.get(e.lessonId);
+                                return Boolean(l && l.teacherIds.includes(selectedTeacherId));
+                              })
+                              .map((e) => {
+                                const l = lessonMap.get(e.lessonId)!;
+                                const gObj = groupMap.get(l.groupId) || null;
+                                const gSlots = getGroupPairSlots(gObj, shiftPairSlots, groupPairSlots, pairSlots);
+                                const startMin = parseTimeToMinutes(gSlots[e.slot]?.start || '') ?? e.slot * 90;
+                                return { entry: e, startMin };
+                              })
+                              .sort((a, b) => a.startMin - b.startMin || a.entry.slot - b.entry.slot)
+                              .map((x) => x.entry);
+                            return (
+                              <td
+                                key={`teacher-day-${dayIndex}`}
+                                className={`border p-2 align-top min-h-[140px] ${
+                                  closedDaySet.has(dayIndex) ? 'bg-slate-100/80 dark:bg-slate-800/60' : ''
+                                }`}
+                              >
+                                {dayItems.length > 0 ? (
+                                  renderCellContent(dayItems)
+                                ) : (
+                                  <div className="text-[11px] text-center text-slate-400 py-6">—</div>
+                                )}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ) : (
+                        SLOTS.map((slotTime, slotIndex) => (
+                          <tr key={slotIndex} className="hover:bg-slate-50/30 dark:hover:bg-slate-800/20 transition-colors">
                             <td
-                              key={`${dayIndex}-${slotIndex}`}
-                              className={`border p-2 h-[100px] align-top ${
-                                closedDaySet.has(dayIndex) || isSelectedGroupClosed(dayIndex, slotIndex) ? 'bg-slate-100/80 dark:bg-slate-800/60' : ''
-                              }`}
+                              onClick={() => setShowPairTimes(true)}
+                              title="Dars vaqtlarini o'zgartirish uchun bosing"
+                              className="border p-3 bg-slate-50 dark:bg-slate-800/50 text-xs text-center whitespace-pre-line font-semibold text-slate-500 dark:text-slate-400 cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-900/25 hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors"
                             >
-                              {cellEntries.length === 0 && (closedDaySet.has(dayIndex) || isSelectedGroupClosed(dayIndex, slotIndex)) ? (
-                                <div className="w-full h-full flex items-center justify-center text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-                                  Yopiq
-                                </div>
-                              ) : (
-                                renderCellContent(cellEntries)
-                              )}
+                              <span className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1">{slotTime.split('\n')[0]}</span>
+                              {slotTime.split('\n')[1]}
                             </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
+                            {DAYS.map((_, dayIndex) => {
+                              const cellEntries = getEntries(dayIndex, slotIndex);
+                              return (
+                                <td
+                                  key={`${dayIndex}-${slotIndex}`}
+                                  className={`border p-2 h-[100px] align-top ${
+                                    closedDaySet.has(dayIndex) || isSelectedGroupClosed(dayIndex, slotIndex) ? 'bg-slate-100/80 dark:bg-slate-800/60' : ''
+                                  }`}
+                                >
+                                  {cellEntries.length === 0 && (closedDaySet.has(dayIndex) || isSelectedGroupClosed(dayIndex, slotIndex)) ? (
+                                    <div className="w-full h-full flex items-center justify-center text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                                      Yopiq
+                                    </div>
+                                  ) : (
+                                    renderCellContent(cellEntries)
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
                 </table>
               )}
 

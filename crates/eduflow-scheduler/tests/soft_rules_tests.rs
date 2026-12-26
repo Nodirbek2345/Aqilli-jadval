@@ -65,7 +65,7 @@ fn test_teacher_consecutive_penalty() {
     let e3 = TimetableEntry { id: Uuid::new_v4(), timetable_id: Uuid::nil(), lesson_id: l1.id, room_id: Uuid::new_v4(), day_of_week: DayOfWeek::Monday, slot_id: slots[2].id, is_locked: false, created_at: Utc::now(), updated_at: Utc::now() };
     let e4 = TimetableEntry { id: Uuid::new_v4(), timetable_id: Uuid::nil(), lesson_id: l1.id, room_id: Uuid::new_v4(), day_of_week: DayOfWeek::Monday, slot_id: slots[3].id, is_locked: false, created_at: Utc::now(), updated_at: Utc::now() };
 
-    let rule = MaxConsecutiveLessonsRule { lessons, time_slots: slot_map, max_consecutive: 3, weight: 10.0 };
+    let rule = MaxConsecutiveLessonsRule { lessons, time_slots: slot_map, max_consecutive: 3, weight: 10.0, group_slot_times: HashMap::new() };
     
     // Evaluate e4 given e1, e2, e3 are already there
     let res = rule.evaluate(&e4, &vec![e1, e2, e3], &serde_json::Value::Null);
@@ -93,7 +93,7 @@ fn test_multi_teacher_gap() {
     let e1 = TimetableEntry { id: Uuid::new_v4(), timetable_id: Uuid::nil(), lesson_id: l1.id, room_id: Uuid::new_v4(), day_of_week: DayOfWeek::Monday, slot_id: slots[0].id, is_locked: false, created_at: Utc::now(), updated_at: Utc::now() };
     let e2 = TimetableEntry { id: Uuid::new_v4(), timetable_id: Uuid::nil(), lesson_id: l1.id, room_id: Uuid::new_v4(), day_of_week: DayOfWeek::Monday, slot_id: slots[2].id, is_locked: false, created_at: Utc::now(), updated_at: Utc::now() };
 
-    let rule = TeacherGapRule { lessons, time_slots: slot_map, weight: 5.0 };
+    let rule = TeacherGapRule { lessons, time_slots: slot_map, weight: 5.0, group_slot_times: HashMap::new() };
     
     let res = rule.evaluate(&e2, &vec![e1], &serde_json::Value::Null);
     

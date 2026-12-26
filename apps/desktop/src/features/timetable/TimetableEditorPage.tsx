@@ -30,8 +30,12 @@ import {
   collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
   collectBlockedTeacherGroupSlots,
-  getNormalizedPairSlots,
+  getGroupPairSlots,
+  getMaxPairCountAcrossGroups,
+  getSlotIntervalMinutes,
   getSlotLabels,
+  normalizeShift,
+  timeIntervalsOverlap,
 } from '../../lib/scheduleConfig';
 
 /* ───────── Smart Empty-Slot Recommendation Types ───────── */
@@ -414,12 +418,18 @@ export function TimetableEditorPage() {
     groups,
     constraints,
     pairSlots,
+    shiftPairSlots,
+    groupPairSlots,
     closedDays,
     preferEarlyDays,
     blockedTeacherDays,
     blockedTeacherPairs,
+    blockedTeacherShiftDays,
+    blockedTeacherShiftPairs,
     blockedSubjectDays,
     blockedSubjectPairs,
+    blockedSubjectShiftDays,
+    blockedSubjectShiftPairs,
     blockedGroupDays,
     blockedGroupPairs,
     setTimetable,
@@ -437,12 +447,18 @@ export function TimetableEditorPage() {
       groups: s.groups,
       constraints: s.constraints,
       pairSlots: s.pairSlots,
+      shiftPairSlots: s.shiftPairSlots,
+      groupPairSlots: s.groupPairSlots,
       closedDays: s.closedDays,
       preferEarlyDays: s.preferEarlyDays,
       blockedTeacherDays: s.blockedTeacherDays,
       blockedTeacherPairs: s.blockedTeacherPairs,
+      blockedTeacherShiftDays: s.blockedTeacherShiftDays,
+      blockedTeacherShiftPairs: s.blockedTeacherShiftPairs,
       blockedSubjectDays: s.blockedSubjectDays,
       blockedSubjectPairs: s.blockedSubjectPairs,
+      blockedSubjectShiftDays: s.blockedSubjectShiftDays,
+      blockedSubjectShiftPairs: s.blockedSubjectShiftPairs,
       blockedGroupDays: s.blockedGroupDays,
       blockedGroupPairs: s.blockedGroupPairs,
       setTimetable: s.setTimetable,
@@ -452,17 +468,21 @@ export function TimetableEditorPage() {
       moveTimetableEntry: s.moveTimetableEntry,
     }))
   );
-  const SLOTS = useMemo(() => getSlotLabels(pairSlots), [pairSlots]);
   const closedDaySet = useMemo(() => new Set(closedDays), [closedDays]);
   const scheduleOpts = useMemo(() => {
-    const pairCount = getNormalizedPairSlots(pairSlots).length;
+    const pairCount = getMaxPairCountAcrossGroups(groups, shiftPairSlots, groupPairSlots, pairSlots);
     return {
       pairCount,
       closedDays,
       preferEarlyDays,
+      shiftPairSlots,
+      groupPairSlots,
+      legacyPairSlots: pairSlots,
       blockedTeacherSlots: collectBlockedTeacherSlots({
         blockedTeacherDays,
         blockedTeacherPairs,
+        blockedTeacherShiftDays,
+        blockedTeacherShiftPairs,
         constraints,
         pairCount,
       }),
@@ -473,6 +493,8 @@ export function TimetableEditorPage() {
       blockedSubjectSlots: collectBlockedSubjectSlots({
         blockedSubjectDays,
         blockedSubjectPairs,
+        blockedSubjectShiftDays,
+        blockedSubjectShiftPairs,
         pairCount,
       }),
       blockedGroupSlots: collectBlockedGroupSlots({
@@ -481,9 +503,14 @@ export function TimetableEditorPage() {
         pairCount,
       }),
     };
-  }, [pairSlots, closedDays, preferEarlyDays, blockedTeacherDays, blockedTeacherPairs, blockedSubjectDays, blockedSubjectPairs, blockedGroupDays, blockedGroupPairs, constraints]);
+  }, [groups, pairSlots, shiftPairSlots, groupPairSlots, closedDays, preferEarlyDays, blockedTeacherDays, blockedTeacherPairs, blockedTeacherShiftDays, blockedTeacherShiftPairs, blockedSubjectDays, blockedSubjectPairs, blockedSubjectShiftDays, blockedSubjectShiftPairs, blockedGroupDays, blockedGroupPairs, constraints]);
   const blockedTeacherSet = useMemo(
-    () => new Set(scheduleOpts.blockedTeacherSlots.map((b) => `${b.id}|${b.day}|${b.slot}`)),
+    () =>
+      new Set(
+        scheduleOpts.blockedTeacherSlots.map((b) =>
+          b.shift ? `${b.id}|s${b.shift}|${b.day}|${b.slot}` : `${b.id}|${b.day}|${b.slot}`
+        )
+      ),
     [scheduleOpts.blockedTeacherSlots]
   );
   const blockedTeacherGroupSet = useMemo(
@@ -495,7 +522,12 @@ export function TimetableEditorPage() {
     [scheduleOpts.blockedGroupSlots]
   );
   const blockedSubjectSet = useMemo(
-    () => new Set(scheduleOpts.blockedSubjectSlots.map((b) => `${b.id}|${b.day}|${b.slot}`)),
+    () =>
+      new Set(
+        scheduleOpts.blockedSubjectSlots.map((b) =>
+          b.shift ? `${b.id}|s${b.shift}|${b.day}|${b.slot}` : `${b.id}|${b.day}|${b.slot}`
+        )
+      ),
     [scheduleOpts.blockedSubjectSlots]
   );
 
@@ -523,9 +555,21 @@ export function TimetableEditorPage() {
   const [showPairTimes, setShowPairTimes] = useState(false);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const selectedGroupObj = useMemo(
+    () => groups.find((g) => g.id === selectedGroupId) || null,
+    [groups, selectedGroupId]
+  );
+  const SLOTS = useMemo(
+    () =>
+      getSlotLabels(
+        getGroupPairSlots(selectedGroupObj, shiftPairSlots, groupPairSlots, pairSlots)
+      ),
+    [selectedGroupObj, shiftPairSlots, groupPairSlots, pairSlots]
+  );
+
   const hiddenSlotEntriesCount = useMemo(
-    () => timetable.filter((e) => e.slot >= SLOTS.length).length,
-    [timetable, SLOTS.length]
+    () => timetable.filter((e) => e.slot >= (scheduleOpts.pairCount || SLOTS.length)).length,
+    [timetable, scheduleOpts.pairCount, SLOTS.length]
   );
 
   // Sync deep-link query params from ConflictsPage
@@ -582,17 +626,6 @@ export function TimetableEditorPage() {
     [timetable, lessons, teachers, groups, rooms, subjects, constraints, scheduleOpts]
   );
 
-  const slotEntriesMap = useMemo(() => {
-    const map = new Map<string, typeof timetable>();
-    for (const e of timetable) {
-      const k = `${e.day}-${e.slot}`;
-      const list = map.get(k);
-      if (list) list.push(e);
-      else map.set(k, [e]);
-    }
-    return map;
-  }, [timetable]);
-
   const lessonPlacedCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const e of timetable) {
@@ -621,17 +654,24 @@ export function TimetableEditorPage() {
       const excluded = new Set(excludeIds);
       const w: string[] = [];
 
+      const gShift = normalizeShift(groups.find((g) => g.id === lesson.groupId)?.shift);
       if (closedDaySet.has(day)) {
         w.push(`${SCHEDULE_DAYS[day]} kuni yopiq qilib belgilangan`);
       }
-      if (blockedSubjectSet.has(`${lesson.subjectId}|${day}|${slot}`)) {
+      if (
+        blockedSubjectSet.has(`${lesson.subjectId}|${day}|${slot}`) ||
+        blockedSubjectSet.has(`${lesson.subjectId}|s${gShift}|${day}|${slot}`)
+      ) {
         w.push(`"${subjectMap.get(lesson.subjectId)?.name || 'Fan'}" fani ${SCHEDULE_DAYS[day]}, ${slot + 1}-parada yopilgan`);
       }
       if (groupClosedSet.has(`${lesson.groupId}|${day}|${slot}`)) {
         w.push(`Bu guruh uchun ${SCHEDULE_DAYS[day]}, ${slot + 1}-para yopilgan`);
       }
       for (const tid of lesson.teacherIds || []) {
-        if (blockedTeacherSet.has(`${tid}|${day}|${slot}`)) {
+        if (
+          blockedTeacherSet.has(`${tid}|${day}|${slot}`) ||
+          blockedTeacherSet.has(`${tid}|s${gShift}|${day}|${slot}`)
+        ) {
           w.push(`${teacherMap.get(tid)?.name || "O'qituvchi"} ${SCHEDULE_DAYS[day]}, ${slot + 1}-parada yopilgan`);
         } else if (blockedTeacherGroupSet.has(`${tid}|${lesson.groupId}|${day}|${slot}`)) {
           w.push(`${teacherMap.get(tid)?.name || "O'qituvchi"} bu guruh uchun ${SCHEDULE_DAYS[day]}, ${slot + 1}-parada yopilgan`);
@@ -648,11 +688,35 @@ export function TimetableEditorPage() {
         for (const p of splitNames(teacherMap.get(tid)?.name || '')) myPersons.add(p);
       }
 
-      const candidates = slotEntriesMap.get(`${day}-${slot}`) || [];
-      for (const e of candidates) {
-        if (excluded.has(e.id)) continue;
+      const myGroupObj = groups.find((g) => g.id === lesson.groupId) || null;
+      const myIv = getSlotIntervalMinutes(
+        getGroupPairSlots(myGroupObj, shiftPairSlots, groupPairSlots, pairSlots),
+        slot
+      );
+
+      // Check all entries on the same day so teacher overlaps across DIFFERENT para numbers are caught!
+      for (const e of timetable) {
+        if (e.day !== day || excluded.has(e.id)) continue;
         const other = lessonMap.get(e.lessonId);
         if (!other) continue;
+        const sameSplitSelf =
+          other.id === lesson.id && lesson.teachingMode === 'SplitTeaching';
+        const bothSplit =
+          lesson.teachingMode === 'SplitTeaching' &&
+          other.teachingMode === 'SplitTeaching' &&
+          lesson.subjectId === other.subjectId;
+        if (e.slot === slot && other.groupId === lesson.groupId && !bothSplit) {
+          w.push('Sinf/guruh konflikti: shu vaqtda boshqa dars bor');
+        }
+        if (sameSplitSelf) continue;
+        const otherGroupObj = groups.find((g) => g.id === other.groupId) || null;
+        const otherIv = getSlotIntervalMinutes(
+          getGroupPairSlots(otherGroupObj, shiftPairSlots, groupPairSlots, pairSlots),
+          e.slot
+        );
+        const overlapsTime = myIv && otherIv ? timeIntervalsOverlap(myIv, otherIv) : e.slot === slot;
+        if (!overlapsTime) continue;
+
         const sharedId = lesson.teacherIds?.some(
           (t) =>
             (teacherMap.get(t)?.name || '').trim().toLowerCase() !== 'vakant' &&
@@ -661,22 +725,16 @@ export function TimetableEditorPage() {
         const sharedPerson = other.teacherIds?.some((t) =>
           splitNames(teacherMap.get(t)?.name || '').some((p) => myPersons.has(p))
         );
-        const sameSplitSelf =
-          other.id === lesson.id && lesson.teachingMode === 'SplitTeaching';
-        if (!sameSplitSelf && (sharedId || sharedPerson)) {
-          w.push(`O'qituvchi parallel to'qnashuvi: shu vaqtda "${subjectMap.get(other.subjectId)?.name}" darsida band`);
-        }
-        const bothSplit =
-          lesson.teachingMode === 'SplitTeaching' &&
-          other.teachingMode === 'SplitTeaching' &&
-          lesson.subjectId === other.subjectId;
-        if (other.groupId === lesson.groupId && !bothSplit) {
-          w.push('Sinf/guruh konflikti: shu vaqtda boshqa dars bor');
+        if (sharedId || sharedPerson) {
+          const otherTime = otherIv
+            ? `${String(Math.floor(otherIv.start / 60)).padStart(2, '0')}:${String(otherIv.start % 60).padStart(2, '0')}–${String(Math.floor(otherIv.end / 60)).padStart(2, '0')}:${String(otherIv.end % 60).padStart(2, '0')}`
+            : `${e.slot + 1}-para`;
+          w.push(`O'qituvchi vaqt to'qnashuvi: shu vaqtda "${subjectMap.get(other.subjectId)?.name}" (${otherTime}) darsida band`);
         }
       }
       return w;
     },
-    [lessonMap, subjectMap, teacherMap, slotEntriesMap, closedDaySet, groupClosedSet, blockedSubjectSet, blockedTeacherSet, blockedTeacherGroupSet]
+    [timetable, groups, shiftPairSlots, groupPairSlots, pairSlots, lessonMap, subjectMap, teacherMap, closedDaySet, groupClosedSet, blockedSubjectSet, blockedTeacherSet, blockedTeacherGroupSet]
   );
 
   // Drag & Drop
@@ -1182,7 +1240,10 @@ export function TimetableEditorPage() {
                   ).map((g) => (
                     <tr key={g.id}>
                       <td className="border p-2 font-bold sticky left-0 glass-sticky z-10 whitespace-nowrap shadow-[2px_0_5px_-2px_rgba(0,0,0,0.12)]">
-                        {g.name}
+                        <div>{g.name}</div>
+                        <div className="text-[9px] font-medium text-muted-foreground">
+                          {normalizeShift(g.shift)}-smena
+                        </div>
                       </td>
                       {SCHEDULE_DAYS.map((_d, di) =>
                         SLOTS.map((_s, si) => {

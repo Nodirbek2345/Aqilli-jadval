@@ -73,6 +73,7 @@ pub async fn run_ai_audit(
         groups,
         subjects,
         time_slots,
+        group_slot_times,
         allow_consecutive_subjects,
         closed_days,
         teacher_unavail,
@@ -88,6 +89,7 @@ pub async fn run_ai_audit(
             dom.groups,
             dom.subjects,
             dom.time_slots,
+            dom.group_slot_times,
             dom.allow_consecutive_subjects,
             dom.closed_days,
             dom.teacher_unavailable,
@@ -124,6 +126,7 @@ pub async fn run_ai_audit(
             groups,
             subjects,
             time_slots,
+            HashMap::new(),
             HashSet::new(),
             vec![],
             HashMap::new(),
@@ -154,10 +157,11 @@ pub async fn run_ai_audit(
     let mut key_issues: Vec<String> = Vec::new();
     let mut recommendations: Vec<String> = Vec::new();
 
-    // Group entries by (day, slot_num) for serious physical parallel verification.
+    // Group entries by (day, slot_num) for group overlaps, and by (day, person) for real-time teacher overlaps.
     let mut by_day_slot: HashMap<(DayOfWeek, i32), Vec<(&eduflow_domain::entities::timetable::TimetableEntry, &eduflow_domain::entities::lesson::Lesson)>> = HashMap::new();
+    let mut teacher_day_entries: HashMap<(String, DayOfWeek), (String, Vec<(&eduflow_domain::entities::timetable::TimetableEntry, &eduflow_domain::entities::lesson::Lesson, i32, Option<(i32, i32)>)>)> = HashMap::new();
     let mut group_day_slots: HashMap<(Uuid, DayOfWeek), Vec<i32>> = HashMap::new();
-    let mut teacher_day_slots: HashMap<(String, DayOfWeek), (String, Vec<i32>)> = HashMap::new();
+    let mut teacher_day_slots: HashMap<(String, DayOfWeek), (String, Vec<(i32, Option<(i32, i32)>)>)> = HashMap::new();
     let mut group_subject_day: HashMap<(Uuid, Uuid, DayOfWeek), usize> = HashMap::new();
     let mut seen_split_subj_slot: HashSet<(Uuid, Uuid, DayOfWeek, i32)> = HashSet::new();
 
@@ -230,14 +234,28 @@ pub async fn run_ai_audit(
         by_day_slot.entry((entry.day_of_week, slot_num)).or_default().push((entry, lesson));
         group_day_slots.entry((lesson.group_id, entry.day_of_week)).or_default().push(slot_num);
 
+        let entry_iv = eduflow_constraints::rules::time_utils::resolve_group_interval_minutes(
+            lesson.group_id,
+            slot_num,
+            lesson.duration_slots,
+            &group_slot_times,
+        );
         // Track individual teacher names (handles "Yusupova S, Xalikova M" vs "Yusupova S")
+        let mut seen_person_in_lesson: HashSet<String> = HashSet::new();
         for &tid in &lesson.teacher_ids {
             if let Some(&raw) = teacher_raw_map.get(&tid) {
                 for (norm, display) in split_individual_teacher_names(raw) {
-                    let entry_vec = teacher_day_slots
-                        .entry((norm, entry.day_of_week))
-                        .or_insert_with(|| (display, Vec::new()));
-                    entry_vec.1.push(slot_num);
+                    if seen_person_in_lesson.insert(norm.clone()) {
+                        let entry_vec = teacher_day_slots
+                            .entry((norm.clone(), entry.day_of_week))
+                            .or_insert_with(|| (display.clone(), Vec::new()));
+                        entry_vec.1.push((slot_num, entry_iv));
+                        teacher_day_entries
+                            .entry((norm, entry.day_of_week))
+                            .or_insert_with(|| (display, Vec::new()))
+                            .1
+                            .push((entry, lesson, slot_num, entry_iv));
+                    }
                 }
             }
         }
@@ -258,91 +276,63 @@ pub async fn run_ai_audit(
         }
     }
 
-    // 4. Serious physical parallel check inside every (day, para)
+    // 4a. Check teacher overlaps by actual clock time interval (falling back to slot_num)
+    for ((_norm, day), (display, list)) in &teacher_day_entries {
+        if list.len() < 2 {
+            continue;
+        }
+        let d_name = day_name_uz(*day);
+        for i in 0..list.len() {
+            for j in (i + 1)..list.len() {
+                let a = list[i];
+                let b = list[j];
+                let same_split_lesson = a.1.id == b.1.id
+                    && matches!(a.1.teaching_mode, eduflow_domain::entities::lesson::TeachingMode::SplitTeaching);
+                if same_split_lesson {
+                    continue;
+                }
+                let overlap = match (a.3, b.3) {
+                    (Some(iv_a), Some(iv_b)) => eduflow_constraints::rules::time_utils::intervals_overlap(iv_a, iv_b),
+                    _ => a.2 == b.2,
+                };
+                if !overlap {
+                    continue;
+                }
+                teacher_overlap_count += 1;
+                hard_conflicts += 1;
+                let ga = group_name_map.get(&a.1.group_id).copied().unwrap_or("Guruh");
+                let gb = group_name_map.get(&b.1.group_id).copied().unwrap_or("Guruh");
+                let sa = subject_name_map.get(&a.1.subject_id).copied().unwrap_or("Fan");
+                let sb = subject_name_map.get(&b.1.subject_id).copied().unwrap_or("Fan");
+                let time_label = match (a.3, b.3) {
+                    (Some(iv_a), Some(iv_b)) => format!(
+                        "{:02}:{:02}–{:02}:{:02} / {:02}:{:02}–{:02}:{:02}",
+                        iv_a.0 / 60, iv_a.0 % 60, iv_a.1 / 60, iv_a.1 % 60,
+                        iv_b.0 / 60, iv_b.0 % 60, iv_b.1 / 60, iv_b.1 % 60
+                    ),
+                    _ => format!("{}-para", a.2 + 1),
+                };
+                let msg = format!(
+                    "{d_name}, {time_label}: {display} bir vaqtda parallel qo‘yilgan ({ga} — {sa} va {gb} — {sb})."
+                );
+                conflicts.push(msg.clone());
+                key_issues.push(format!("O‘qituvchi parallel to‘qnashuvi: {msg}"));
+            }
+        }
+    }
+
+    // 4b. Group overlaps strictly by (day, slot_num)
     for ((day, slot_num), bucket) in &by_day_slot {
         let d_name = day_name_uz(*day);
         if bucket.len() < 2 {
             continue;
         }
-
-        // 4a. Check individual teacher names (catches composite rows like "Yusupova S, Xalikova M" vs "Yusupova S")
-        let mut by_teacher_person: HashMap<String, (String, Vec<(&eduflow_domain::entities::timetable::TimetableEntry, &eduflow_domain::entities::lesson::Lesson)>)> = HashMap::new();
         let mut by_group: HashMap<Uuid, Vec<(&eduflow_domain::entities::timetable::TimetableEntry, &eduflow_domain::entities::lesson::Lesson)>> = HashMap::new();
-
         for &(e, l) in bucket {
             by_group.entry(l.group_id).or_default().push((e, l));
-
-            let mut seen_person_in_lesson: HashSet<String> = HashSet::new();
-            for &tid in &l.teacher_ids {
-                if let Some(&raw) = teacher_raw_map.get(&tid) {
-                    for (norm, display) in split_individual_teacher_names(raw) {
-                        if seen_person_in_lesson.insert(norm.clone()) {
-                            by_teacher_person
-                                .entry(norm)
-                                .or_insert_with(|| (display, Vec::new()))
-                                .1
-                                .push((e, l));
-                        }
-                    }
-                } else {
-                    let fallback_key = format!("id:{tid}");
-                    if seen_person_in_lesson.insert(fallback_key.clone()) {
-                        by_teacher_person
-                            .entry(fallback_key)
-                            .or_insert_with(|| ("O‘qituvchi".to_string(), Vec::new()))
-                            .1
-                            .push((e, l));
-                    }
-                }
-            }
         }
 
-        for (_norm, (display, list)) in by_teacher_person {
-            if list.len() < 2 {
-                continue;
-            }
-            // Do NOT flag two halves of the exact same SplitTeaching lesson in the same slot as a parallel conflict.
-            let mut has_real_collision = false;
-            for i in 0..list.len() {
-                for j in (i + 1)..list.len() {
-                    let a = list[i].1;
-                    let b = list[j].1;
-                    let same_split_lesson = a.id == b.id
-                        && matches!(a.teaching_mode, eduflow_domain::entities::lesson::TeachingMode::SplitTeaching);
-                    if !same_split_lesson {
-                        has_real_collision = true;
-                        break;
-                    }
-                }
-                if has_real_collision {
-                    break;
-                }
-            }
-            if !has_real_collision {
-                continue;
-            }
-            teacher_overlap_count += 1;
-            hard_conflicts += 1;
-            let groups_str: BTreeSet<&str> = list
-                .iter()
-                .map(|(_, l)| group_name_map.get(&l.group_id).copied().unwrap_or("Guruh"))
-                .collect();
-            let subjects_str: BTreeSet<&str> = list
-                .iter()
-                .map(|(_, l)| subject_name_map.get(&l.subject_id).copied().unwrap_or("Fan"))
-                .collect();
-            let msg = format!(
-                "{d_name}, {}-para: {display} bir vaqtda {} ta guruhga parallel qo‘yilgan ({} — {}).",
-                slot_num + 1,
-                list.len(),
-                groups_str.into_iter().collect::<Vec<_>>().join(", "),
-                subjects_str.into_iter().collect::<Vec<_>>().join(", ")
-            );
-            conflicts.push(msg.clone());
-            key_issues.push(format!("O‘qituvchi parallel to‘qnashuvi: {msg}"));
-        }
-
-        // 4b. Group overlaps (allow SplitTeaching of the exact same subject)
+        // Group overlaps (allow SplitTeaching of the exact same subject)
         for (gid, list) in by_group {
             if list.len() < 2 {
                 continue;
@@ -415,9 +405,18 @@ pub async fn run_ai_audit(
         }
     }
 
-    // 6. Teacher internal gap (oyna) check in pure Uzbek
-    for ((_norm, day), (display, slots)) in &teacher_day_slots {
-        let gaps = count_internal_gaps(slots);
+    // 6. Teacher internal gap (oyna) check in pure Uzbek (uses actual clock intervals when configured)
+    for ((_norm, day), (display, items)) in &teacher_day_slots {
+        let gaps = if items.iter().all(|(_, iv)| iv.is_some()) {
+            let mut ivs: Vec<(i32, i32)> = items.iter().filter_map(|(_, iv)| *iv).collect();
+            eduflow_constraints::rules::time_utils::count_time_gaps(
+                &mut ivs,
+                eduflow_constraints::rules::time_utils::MAX_BREAK_MINUTES_BEFORE_GAP,
+            )
+        } else {
+            let slots: Vec<i32> = items.iter().map(|(s, _)| *s).collect();
+            count_internal_gaps(&slots)
+        };
         if gaps > 0 {
             teacher_gap_count += gaps as i32;
             soft_violations += gaps as i32;

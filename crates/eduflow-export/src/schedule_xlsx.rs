@@ -39,6 +39,8 @@ pub struct Day {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Pair {
     pub number: u32,
+    #[serde(default)]
+    pub time: Option<String>,
     pub entries: Vec<Entry>, // 0 = bo'sh, 1 = oddiy, 2 = bo'lingan para
 }
 
@@ -208,12 +210,24 @@ fn write_group(ws: &mut Worksheet, mut r: u32, g: &Group, h: &Header) -> Result<
             for row in r..=last {
                 ws.set_row_height(row, H_ROW)?;
             }
-            // tartib raqami butun para bo'yicha birlashadi
+            // tartib raqami (va agar mavjud bo'lsa guruhning o'z vaqti) butun para bo'yicha birlashadi
+            let num_label = match pair.time.as_deref().filter(|s| !s.trim().is_empty()) {
+                Some(t) => format!("{}\n{}", pair.number, t),
+                None => pair.number.to_string(),
+            };
             if r == last {
-                ws.write_number_with_format(r, 1, pair.number, &cell())?;
+                if pair.time.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false) {
+                    ws.write_string_with_format(r, 1, &num_label, &cell())?;
+                } else {
+                    ws.write_number_with_format(r, 1, pair.number, &cell())?;
+                }
             } else {
                 ws.merge_range(r, 1, last, 1, "", &cell())?;
-                ws.write_number_with_format(r, 1, pair.number, &cell())?;
+                if pair.time.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false) {
+                    ws.write_string_with_format(r, 1, &num_label, &cell())?;
+                } else {
+                    ws.write_number_with_format(r, 1, pair.number, &cell())?;
+                }
             }
             // fan / o'qituvchi / xona: bir xil bo'lsa birlashadi
             let columns: [(u16, fn(&Entry) -> &str); 3] = [

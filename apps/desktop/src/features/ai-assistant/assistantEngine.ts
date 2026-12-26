@@ -18,8 +18,10 @@ import {
   collectBlockedSubjectSlots,
   collectBlockedTeacherSlots,
   collectBlockedTeacherGroupSlots,
+  getMaxPairCountAcrossGroups,
   getNormalizedPairSlots,
   getOpenDayIndices,
+  type ShiftPairSlots,
 } from '../../lib/scheduleConfig';
 
 export interface AssistantAction {
@@ -44,12 +46,18 @@ export interface AssistantDataContext {
   timetable: TimetableEntry[];
   constraints: Constraint[];
   pairSlots?: PairSlotConfig[];
+  shiftPairSlots?: Partial<ShiftPairSlots>;
+  groupPairSlots?: Record<string, PairSlotConfig[]>;
   closedDays: number[];
   preferEarlyDays: boolean;
   blockedTeacherDays: Record<string, number[]>;
   blockedTeacherPairs: Record<string, string[]>;
+  blockedTeacherShiftDays?: Record<string, number[]>;
+  blockedTeacherShiftPairs?: Record<string, string[]>;
   blockedSubjectDays: Record<string, number[]>;
   blockedSubjectPairs: Record<string, string[]>;
+  blockedSubjectShiftDays?: Record<string, number[]>;
+  blockedSubjectShiftPairs?: Record<string, string[]>;
   blockedGroupDays: Record<string, number[]>;
   blockedGroupPairs: Record<string, string[]>;
   savedTimetablesCount: number;
@@ -83,8 +91,8 @@ function splitTeacherParts(raw: string): string[] {
 }
 
 function buildIndexes(ctx: AssistantDataContext) {
-  const slotConfigs = getNormalizedPairSlots(ctx.pairSlots);
-  const pairCount = slotConfigs.length;
+  const slotConfigs = getNormalizedPairSlots(ctx.shiftPairSlots?.[1] ?? ctx.pairSlots);
+  const pairCount = getMaxPairCountAcrossGroups(ctx.groups, ctx.shiftPairSlots, ctx.groupPairSlots, ctx.pairSlots);
   const openDays = getOpenDayIndices(ctx.closedDays);
   const closedDaySet = new Set(ctx.closedDays);
 
@@ -97,6 +105,8 @@ function buildIndexes(ctx: AssistantDataContext) {
   const blockedTeacherSlots = collectBlockedTeacherSlots({
     blockedTeacherDays: ctx.blockedTeacherDays,
     blockedTeacherPairs: ctx.blockedTeacherPairs,
+    blockedTeacherShiftDays: ctx.blockedTeacherShiftDays,
+    blockedTeacherShiftPairs: ctx.blockedTeacherShiftPairs,
     constraints: ctx.constraints,
     pairCount,
   });
@@ -107,6 +117,8 @@ function buildIndexes(ctx: AssistantDataContext) {
   const blockedSubjectSlots = collectBlockedSubjectSlots({
     blockedSubjectDays: ctx.blockedSubjectDays,
     blockedSubjectPairs: ctx.blockedSubjectPairs,
+    blockedSubjectShiftDays: ctx.blockedSubjectShiftDays,
+    blockedSubjectShiftPairs: ctx.blockedSubjectShiftPairs,
     pairCount,
   });
   const blockedGroupSlots = collectBlockedGroupSlots({
@@ -169,6 +181,9 @@ function buildIndexes(ctx: AssistantDataContext) {
     scheduleOpts: {
       pairCount,
       closedDays: ctx.closedDays,
+      shiftPairSlots: ctx.shiftPairSlots,
+      groupPairSlots: ctx.groupPairSlots,
+      legacyPairSlots: ctx.pairSlots,
       blockedTeacherSlots,
       blockedTeacherGroupSlots,
       blockedSubjectSlots,

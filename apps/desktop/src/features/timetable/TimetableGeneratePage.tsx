@@ -29,6 +29,7 @@ import { PairTimesModal } from '../../components/PairTimesModal';
 import {
   SCHEDULE_DAY_LABELS,
   SCHEDULE_DAY_SHORT,
+  buildGroupPairSlotsMap,
   collectBlockedSubjectSlots,
   collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
@@ -61,12 +62,18 @@ export function TimetableGeneratePage() {
     timetable,
     constraints,
     pairSlots,
+    shiftPairSlots,
+    groupPairSlots,
     closedDays,
     preferEarlyDays,
     blockedTeacherDays,
     blockedTeacherPairs,
+    blockedTeacherShiftDays,
+    blockedTeacherShiftPairs,
     blockedSubjectDays,
     blockedSubjectPairs,
+    blockedSubjectShiftDays,
+    blockedSubjectShiftPairs,
     blockedGroupDays,
     blockedGroupPairs,
     toggleClosedDay,
@@ -95,12 +102,18 @@ export function TimetableGeneratePage() {
       timetable: s.timetable,
       constraints: s.constraints,
       pairSlots: s.pairSlots,
+      shiftPairSlots: s.shiftPairSlots,
+      groupPairSlots: s.groupPairSlots,
       closedDays: s.closedDays,
       preferEarlyDays: s.preferEarlyDays,
       blockedTeacherDays: s.blockedTeacherDays,
       blockedTeacherPairs: s.blockedTeacherPairs,
+      blockedTeacherShiftDays: s.blockedTeacherShiftDays,
+      blockedTeacherShiftPairs: s.blockedTeacherShiftPairs,
       blockedSubjectDays: s.blockedSubjectDays,
       blockedSubjectPairs: s.blockedSubjectPairs,
+      blockedSubjectShiftDays: s.blockedSubjectShiftDays,
+      blockedSubjectShiftPairs: s.blockedSubjectShiftPairs,
       blockedGroupDays: s.blockedGroupDays,
       blockedGroupPairs: s.blockedGroupPairs,
       toggleClosedDay: s.toggleClosedDay,
@@ -151,6 +164,8 @@ export function TimetableGeneratePage() {
   const [activeTab, setActiveTab] = useState<ConfigTab>('groups');
   const [teacherSearch, setTeacherSearch] = useState('');
   const [subjectSearch, setSubjectSearch] = useState('');
+  const [teacherBlockShift, setTeacherBlockShift] = useState<'both' | 1 | 2>('both');
+  const [subjectBlockShift, setSubjectBlockShift] = useState<'both' | 1 | 2>('both');
   const [keepPreviousTimetable, setKeepPreviousTimetable] = useState(true);
   const [oldArchiveName, setOldArchiveName] = useState('');
   // Default FALSE = smart mode (1-3-para FIRST, auto-overflow extra paras to 4-para so nothing gets left unplaced!)
@@ -380,6 +395,7 @@ export function TimetableGeneratePage() {
             id: g.id,
             name: g.name,
             studentCount: g.studentCount,
+            shift: g.shift === 2 ? 2 : 1,
           })),
           subjects: subjects.map((s) => ({
             id: s.id,
@@ -392,10 +408,18 @@ export function TimetableGeneratePage() {
             .filter((c) => c.isActive && c.type === 'consecutive_lessons' && c.params?.subjectId)
             .map((c) => c.params.subjectId),
           slotTimes: activePairSlots,
+          groupSlotTimes: buildGroupPairSlotsMap(
+            targetGroups,
+            shiftPairSlots,
+            groupPairSlots,
+            pairSlots
+          ),
           closedDays,
           blockedTeacherSlots: collectBlockedTeacherSlots({
             blockedTeacherDays,
             blockedTeacherPairs,
+            blockedTeacherShiftDays,
+            blockedTeacherShiftPairs,
             constraints,
             pairCount,
           }),
@@ -406,6 +430,8 @@ export function TimetableGeneratePage() {
           blockedSubjectSlots: collectBlockedSubjectSlots({
             blockedSubjectDays,
             blockedSubjectPairs,
+            blockedSubjectShiftDays,
+            blockedSubjectShiftPairs,
             pairCount,
           }),
           blockedGroupSlots: collectBlockedGroupSlots({
@@ -981,9 +1007,36 @@ export function TimetableGeneratePage() {
               {activeTab === 'teachers' && (
                 <div className="p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs text-slate-600 dark:text-slate-300">
-                      Yopilgan kun yoki parada o&apos;qituvchiga <strong>hech bir guruhda dars qo&apos;yilmaydi.</strong>
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        Yopilgan kun/para:{' '}
+                        <strong>
+                          {teacherBlockShift === 'both'
+                            ? 'ikkala smena (barcha guruhlar)'
+                            : `faqat ${teacherBlockShift}-smena`}
+                        </strong>
+                      </p>
+                      <div className="inline-flex items-center rounded-lg border border-border/70 bg-white/60 dark:bg-slate-900/60 p-0.5 text-[10px] font-bold">
+                        {([
+                          { v: 'both', label: 'Ikkala' },
+                          { v: 1, label: '1-smena' },
+                          { v: 2, label: '2-smena' },
+                        ] as const).map((opt) => (
+                          <button
+                            key={String(opt.v)}
+                            type="button"
+                            onClick={() => setTeacherBlockShift(opt.v)}
+                            className={`px-2 py-0.5 rounded-md transition-colors ${
+                              teacherBlockShift === opt.v
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-600 dark:text-slate-300 hover:bg-muted'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <div className="flex items-center gap-2">
                       {teachers.length > 5 && (
                         <div className="relative">
@@ -1036,8 +1089,17 @@ export function TimetableGeneratePage() {
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                           {filteredTeachers.map((x) => {
-                            const dayBlocks = new Set(blockedTeacherDays[x.id] || []);
-                            const pairBlocks = new Set(blockedTeacherPairs[x.id] || []);
+                            const activeShiftArg = teacherBlockShift === 'both' ? undefined : teacherBlockShift;
+                            const dayBlocks = new Set(
+                              activeShiftArg
+                                ? blockedTeacherShiftDays[`${activeShiftArg}:${x.id}`] || []
+                                : blockedTeacherDays[x.id] || []
+                            );
+                            const pairBlocks = new Set(
+                              activeShiftArg
+                                ? blockedTeacherShiftPairs[`${activeShiftArg}:${x.id}`] || []
+                                : blockedTeacherPairs[x.id] || []
+                            );
 
                             return (
                               <tr key={x.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
@@ -1061,7 +1123,7 @@ export function TimetableGeneratePage() {
                                     <td key={day} className="px-1 py-1 border-r align-middle">
                                       <button
                                         type="button"
-                                        onClick={() => toggleTeacherBlockedDay(x.id, dIdx)}
+                                        onClick={() => toggleTeacherBlockedDay(x.id, dIdx, activeShiftArg)}
                                         className={`w-full mb-1 py-0.5 rounded text-[10px] font-bold flex items-center justify-center gap-0.5 transition-colors ${
                                           whole
                                             ? 'bg-rose-500 text-white hover:bg-rose-600'
@@ -1079,7 +1141,7 @@ export function TimetableGeneratePage() {
                                               key={sIdx}
                                               type="button"
                                               disabled={whole}
-                                              onClick={() => toggleTeacherBlockedPair(x.id, dIdx, sIdx)}
+                                              onClick={() => toggleTeacherBlockedPair(x.id, dIdx, sIdx, activeShiftArg)}
                                               title={`${x.name} — ${day}, ${sIdx + 1}-para`}
                                               className={`py-0.5 rounded text-[9px] font-bold transition-colors ${
                                                 pBlocked
@@ -1109,9 +1171,36 @@ export function TimetableGeneratePage() {
               {activeTab === 'subjects' && (
                 <div className="p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs text-slate-600 dark:text-slate-300">
-                      Yopilgan kun yoki parada tanlangan fan/modul <strong>hech bir guruhga qo&apos;yilmaydi.</strong>
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        Yopilgan fan/modul:{' '}
+                        <strong>
+                          {subjectBlockShift === 'both'
+                            ? 'ikkala smena (barcha guruhlar)'
+                            : `faqat ${subjectBlockShift}-smena`}
+                        </strong>
+                      </p>
+                      <div className="inline-flex items-center rounded-lg border border-border/70 bg-white/60 dark:bg-slate-900/60 p-0.5 text-[10px] font-bold">
+                        {([
+                          { v: 'both', label: 'Ikkala' },
+                          { v: 1, label: '1-smena' },
+                          { v: 2, label: '2-smena' },
+                        ] as const).map((opt) => (
+                          <button
+                            key={String(opt.v)}
+                            type="button"
+                            onClick={() => setSubjectBlockShift(opt.v)}
+                            className={`px-2 py-0.5 rounded-md transition-colors ${
+                              subjectBlockShift === opt.v
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-600 dark:text-slate-300 hover:bg-muted'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <div className="flex items-center gap-2">
                       {subjects.length > 5 && (
                         <div className="relative">
@@ -1164,8 +1253,17 @@ export function TimetableGeneratePage() {
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                           {filteredSubjects.map((sub) => {
-                            const dayBlocks = new Set(blockedSubjectDays[sub.id] || []);
-                            const pairBlocks = new Set(blockedSubjectPairs[sub.id] || []);
+                            const activeSubShiftArg = subjectBlockShift === 'both' ? undefined : subjectBlockShift;
+                            const dayBlocks = new Set(
+                              activeSubShiftArg
+                                ? blockedSubjectShiftDays[`${activeSubShiftArg}:${sub.id}`] || []
+                                : blockedSubjectDays[sub.id] || []
+                            );
+                            const pairBlocks = new Set(
+                              activeSubShiftArg
+                                ? blockedSubjectShiftPairs[`${activeSubShiftArg}:${sub.id}`] || []
+                                : blockedSubjectPairs[sub.id] || []
+                            );
                             return (
                               <tr key={sub.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
                                 <td className="px-3 py-2 border-r font-semibold text-slate-800 dark:text-slate-100">
@@ -1194,7 +1292,7 @@ export function TimetableGeneratePage() {
                                     <td key={day} className="px-1 py-1 border-r align-middle">
                                       <button
                                         type="button"
-                                        onClick={() => toggleSubjectBlockedDay(sub.id, dIdx)}
+                                        onClick={() => toggleSubjectBlockedDay(sub.id, dIdx, activeSubShiftArg)}
                                         className={`w-full mb-1 py-0.5 rounded text-[10px] font-bold flex items-center justify-center gap-0.5 transition-colors ${
                                           whole
                                             ? 'bg-rose-500 text-white hover:bg-rose-600'
@@ -1212,7 +1310,7 @@ export function TimetableGeneratePage() {
                                               key={sIdx}
                                               type="button"
                                               disabled={whole}
-                                              onClick={() => toggleSubjectBlockedPair(sub.id, dIdx, sIdx)}
+                                              onClick={() => toggleSubjectBlockedPair(sub.id, dIdx, sIdx, activeSubShiftArg)}
                                               title={`${sub.name} — ${day}, ${sIdx + 1}-para`}
                                               className={`py-0.5 rounded text-[9px] font-bold transition-colors ${
                                                 pBlocked

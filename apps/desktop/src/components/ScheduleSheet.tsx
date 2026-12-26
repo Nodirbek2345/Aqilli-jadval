@@ -55,7 +55,12 @@ export function ScheduleSheet({
                     <span className="v">{day.name}</span>
                   </td>
                 )}
-                {i === 0 && <td rowSpan={all.length}>{p.number}</td>}
+                {i === 0 && (
+                  <td rowSpan={all.length}>
+                    <div>{p.number}</div>
+                    {p.time && <div style={{ fontSize: '8.5pt', lineHeight: 1.1 }}>{p.time}</div>}
+                  </td>
+                )}
                 {(['subject', 'teacher', 'room'] as const).map((k) => {
                   const same = all.every((x) => x[k] === all[0][k]);
                   if (same && i > 0) return null;

@@ -9,13 +9,16 @@ import type {
   TimetableEntry,
 } from '../stores/useDataStore';
 import {
+  buildGroupPairSlotsMap,
   collectBlockedSubjectSlots,
   collectBlockedGroupSlots,
   collectBlockedTeacherSlots,
   collectBlockedTeacherGroupSlots,
+  getMaxPairCountAcrossGroups,
   getNormalizedPairSlots,
   type BlockedEntitySlot,
   type BlockedTeacherGroupSlot,
+  type ShiftPairSlots,
 } from './scheduleConfig';
 
 export interface LiveScheduleSnapshot {
@@ -58,6 +61,7 @@ export interface LiveScheduleSnapshot {
   }[];
   consecutiveSubjectIds: string[];
   slotTimes: PairSlotConfig[];
+  groupSlotTimes: Record<string, PairSlotConfig[]>;
   closedDays: number[];
   blockedTeacherSlots: BlockedEntitySlot[];
   blockedTeacherGroupSlots: BlockedTeacherGroupSlot[];
@@ -75,17 +79,34 @@ export function buildScheduleSnapshot(data: {
   subjects: Subject[];
   constraints: Constraint[];
   pairSlots?: PairSlotConfig[];
+  shiftPairSlots?: Partial<ShiftPairSlots>;
+  groupPairSlots?: Record<string, PairSlotConfig[]>;
   closedDays?: number[];
   preferEarlyDays?: boolean;
   blockedTeacherDays?: Record<string, number[]>;
   blockedTeacherPairs?: Record<string, string[]>;
+  blockedTeacherShiftDays?: Record<string, number[]>;
+  blockedTeacherShiftPairs?: Record<string, string[]>;
   blockedSubjectDays?: Record<string, number[]>;
   blockedSubjectPairs?: Record<string, string[]>;
+  blockedSubjectShiftDays?: Record<string, number[]>;
+  blockedSubjectShiftPairs?: Record<string, string[]>;
   blockedGroupDays?: Record<string, number[]>;
   blockedGroupPairs?: Record<string, string[]>;
 }): LiveScheduleSnapshot {
-  const slotTimes = getNormalizedPairSlots(data.pairSlots);
-  const pairCount = slotTimes.length;
+  const slotTimes = getNormalizedPairSlots(data.shiftPairSlots?.[1] ?? data.pairSlots);
+  const groupSlotTimes = buildGroupPairSlotsMap(
+    data.groups,
+    data.shiftPairSlots,
+    data.groupPairSlots,
+    data.pairSlots
+  );
+  const pairCount = getMaxPairCountAcrossGroups(
+    data.groups,
+    data.shiftPairSlots,
+    data.groupPairSlots,
+    data.pairSlots
+  );
   return {
     entries: data.timetable.map((e) => ({
       id: e.id,
@@ -110,6 +131,7 @@ export function buildScheduleSnapshot(data: {
       id: g.id,
       name: g.name,
       studentCount: g.studentCount,
+      shift: g.shift === 2 ? 2 : 1,
     })),
     rooms: data.rooms.map((r) => ({
       id: r.id,
@@ -128,10 +150,13 @@ export function buildScheduleSnapshot(data: {
       .filter((c) => c.isActive && c.type === 'consecutive_lessons' && c.params?.subjectId)
       .map((c) => c.params.subjectId),
     slotTimes,
+    groupSlotTimes,
     closedDays: data.closedDays || [],
     blockedTeacherSlots: collectBlockedTeacherSlots({
       blockedTeacherDays: data.blockedTeacherDays,
       blockedTeacherPairs: data.blockedTeacherPairs,
+      blockedTeacherShiftDays: data.blockedTeacherShiftDays,
+      blockedTeacherShiftPairs: data.blockedTeacherShiftPairs,
       constraints: data.constraints,
       pairCount,
     }),
@@ -142,6 +167,8 @@ export function buildScheduleSnapshot(data: {
     blockedSubjectSlots: collectBlockedSubjectSlots({
       blockedSubjectDays: data.blockedSubjectDays,
       blockedSubjectPairs: data.blockedSubjectPairs,
+      blockedSubjectShiftDays: data.blockedSubjectShiftDays,
+      blockedSubjectShiftPairs: data.blockedSubjectShiftPairs,
       pairCount,
     }),
     blockedGroupSlots: collectBlockedGroupSlots({

@@ -39,6 +39,8 @@ export function OfficialExportModal({
       timetable: s.timetable,
       institutionType: s.institutionType,
       pairSlots: s.pairSlots,
+      shiftPairSlots: s.shiftPairSlots,
+      groupPairSlots: s.groupPairSlots,
       exportHeader: s.exportHeader,
       setExportHeader: s.setExportHeader,
     }))
@@ -66,6 +68,9 @@ export function OfficialExportModal({
         institutionType: store.institutionType,
         targetGroupId: scope === 'ALL' ? undefined : scope,
         minPairs: getNormalizedPairSlots(store.pairSlots).length,
+        pairSlots: store.pairSlots,
+        shiftPairSlots: store.shiftPairSlots,
+        groupPairSlots: store.groupPairSlots,
       }),
     [
       store.groups,
@@ -77,6 +82,8 @@ export function OfficialExportModal({
       effectiveHeader,
       store.institutionType,
       store.pairSlots,
+      store.shiftPairSlots,
+      store.groupPairSlots,
       scope,
     ]
   );

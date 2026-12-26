@@ -188,6 +188,7 @@ fn build_8_group_context(
         Box::new(TeacherOverlapRule {
             lessons: lesson_map.clone(),
             time_slots: slot_map.clone(),
+            group_slot_times: HashMap::new(),
         }),
         Box::new(GroupOverlapRule {
             lessons: lesson_map.clone(),
@@ -210,11 +211,13 @@ fn build_8_group_context(
             time_slots: slot_map.clone(),
             max_consecutive: 4,
             weight: 1.5,
+            group_slot_times: HashMap::new(),
         }),
         Box::new(TeacherGapRule {
             lessons: lesson_map.clone(),
             time_slots: slot_map.clone(),
             weight: 2.0,
+            group_slot_times: HashMap::new(),
         }),
         Box::new(GroupGapRule {
             lessons: lesson_map.clone(),

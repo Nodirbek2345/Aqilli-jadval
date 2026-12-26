@@ -124,7 +124,7 @@ fn test_all_requirements() {
     // Context
     let empty_unavail = HashMap::new();
     let hard_constraints: Vec<Box<dyn ConstraintRule>> = vec![
-        Box::new(TeacherOverlapRule { lessons: lessons.clone(), time_slots: slot_map.clone() }),
+        Box::new(TeacherOverlapRule { lessons: lessons.clone(), time_slots: slot_map.clone(), group_slot_times: HashMap::new() }),
         Box::new(GroupOverlapRule { lessons: lessons.clone(), time_slots: slot_map.clone() }),
         Box::new(RoomOverlapRule { lessons: lessons.clone(), time_slots: slot_map.clone() }),
         Box::new(RoomCapacityRule { lessons: lessons.clone(), rooms: rooms.clone(), groups: groups.clone() }),
@@ -221,6 +221,7 @@ fn test_soft_constraints_and_scoring() {
         lessons: lessons.clone(),
         time_slots: slot_map.clone(),
         weight: 10.0,
+        group_slot_times: HashMap::new(),
     };
 
     let result = gap_rule.evaluate(&t1_entry2, &vec![t1_entry1.clone()], &serde_json::Value::Null);
@@ -246,6 +247,7 @@ fn test_soft_constraints_and_scoring() {
         lessons: lessons.clone(),
         time_slots: slot_map.clone(),
         weight: 10.0,
+        group_slot_times: HashMap::new(),
     };
     let soft_rules2: Vec<Box<dyn ConstraintRule>> = vec![Box::new(gap_rule2)];
     

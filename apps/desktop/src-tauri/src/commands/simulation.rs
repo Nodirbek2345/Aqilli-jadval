@@ -59,7 +59,7 @@ pub async fn simulate_entry_move(
     let empty_unavail = HashMap::new();
 
     let hard_constraints: Vec<Box<dyn ConstraintRule>> = vec![
-        Box::new(TeacherOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
+        Box::new(TeacherOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone(), group_slot_times: HashMap::new() }),
         Box::new(GroupOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
         Box::new(RoomOverlapRule { lessons: lesson_map.clone(), time_slots: slot_map.clone() }),
         Box::new(RoomCapacityRule { lessons: lesson_map.clone(), rooms: room_map.clone(), groups: group_map.clone() }),

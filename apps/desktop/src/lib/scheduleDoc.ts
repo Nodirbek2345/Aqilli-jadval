@@ -2,11 +2,13 @@ import type {
   ExportHeaderConfig,
   Group as StoreGroup,
   Lesson,
+  PairSlotConfig,
   Room,
   Subject,
   Teacher,
   TimetableEntry,
 } from '../stores/useDataStore';
+import { getGroupPairSlots, type ShiftPairSlots } from './scheduleConfig';
 
 export type Header = ExportHeaderConfig;
 
@@ -37,7 +39,7 @@ export function resolveExportHeader(header?: Partial<Header> | null): Header {
   };
 }
 export type Entry = { subject: string; teacher: string; room: string };
-export type Pair = { number: number; entries: Entry[] };
+export type Pair = { number: number; time?: string; entries: Entry[] };
 export type Day = { name: string; pairs: Pair[] };
 export type Group = { title: string; days: Day[] };
 export type Sheet = { name: string; groups: Group[] }; // name: <=31 belgi, takrorlanmas, []:*?/\ siz
@@ -88,7 +90,8 @@ export function buildGroup(
   title: string,
   lessons: FlatLesson[],
   dayCount = 6,
-  minPairs = 4
+  minPairs = 4,
+  slotTimes?: PairSlotConfig[]
 ): Group {
   return {
     title,
@@ -105,7 +108,9 @@ export function buildGroup(
             : here.length
               ? [toEntry(here)]
               : [];
-          return { number: i + 1, entries };
+          const st = slotTimes?.[i];
+          const time = st && st.start && st.end ? `${st.start}–${st.end}` : undefined;
+          return { number: i + 1, time, entries };
         }),
       };
     }),
@@ -137,6 +142,9 @@ export function buildScheduleDoc(params: {
   institutionType: 'school' | 'college' | 'university';
   targetGroupId?: string;
   minPairs?: number;
+  pairSlots?: PairSlotConfig[];
+  shiftPairSlots?: Partial<ShiftPairSlots>;
+  groupPairSlots?: Record<string, PairSlotConfig[]>;
 }): ScheduleDoc {
   const {
     groups,
@@ -149,6 +157,9 @@ export function buildScheduleDoc(params: {
     institutionType,
     targetGroupId,
     minPairs = 4,
+    pairSlots,
+    shiftPairSlots,
+    groupPairSlots,
   } = params;
 
   const lessonMap = new Map(lessons.map((l) => [l.id, l]));
@@ -224,8 +235,9 @@ export function buildScheduleDoc(params: {
           });
         }
 
+        const gSlots = getGroupPairSlots(g, shiftPairSlots, groupPairSlots, pairSlots);
         const title = `${g.name} guruh dars jadvali`;
-        return buildGroup(title, flatLessons, 6, minPairs);
+        return buildGroup(title, flatLessons, 6, Math.max(minPairs, gSlots.length), gSlots);
       }),
     };
   });

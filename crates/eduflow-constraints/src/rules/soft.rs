@@ -1,4 +1,8 @@
 use crate::evaluator::{ConstraintRule, EvaluationResult};
+use crate::rules::time_utils::{
+    count_time_gaps, max_consecutive_by_time, resolve_group_interval_minutes,
+    MAX_BREAK_MINUTES_BEFORE_GAP,
+};
 use eduflow_domain::entities::timetable::TimetableEntry;
 use eduflow_domain::entities::lesson::Lesson;
 use eduflow_domain::entities::time_slot::TimeSlot;
@@ -11,6 +15,7 @@ pub struct MaxConsecutiveLessonsRule {
     pub time_slots: HashMap<Uuid, TimeSlot>,
     pub max_consecutive: i32,
     pub weight: f64,
+    pub group_slot_times: HashMap<Uuid, Vec<(i32, i32)>>,
 }
 
 impl ConstraintRule for MaxConsecutiveLessonsRule {
@@ -20,65 +25,56 @@ impl ConstraintRule for MaxConsecutiveLessonsRule {
             None => return EvaluationResult::Valid,
         };
 
+        let use_times = !self.group_slot_times.is_empty();
         let mut max_penalty = 0.0;
         let mut max_excess_teacher = None;
         let mut max_found_global = 0;
 
         for teacher_id in &entry_lesson.teacher_ids {
-            let mut mask = 0u64;
-            let mut overflow_slots: Option<Vec<i32>> = None;
-
-            for existing in timetable {
-                if existing.day_of_week == entry.day_of_week {
-                    if let Some(l) = self.lessons.get(&existing.lesson_id) {
-                        if l.teacher_ids.contains(teacher_id) {
-                            if let Some(slot) = self.time_slots.get(&existing.slot_id) {
-                                for i in 0..l.duration_slots {
-                                    let s = slot.slot_number + i;
-                                    if (0..64).contains(&s) && overflow_slots.is_none() {
-                                        mask |= 1u64 << s;
+            let max_found = if use_times {
+                let mut intervals: Vec<(i32, i32)> = Vec::new();
+                let mut all_resolved = true;
+                for existing in timetable {
+                    if existing.day_of_week == entry.day_of_week {
+                        if let Some(l) = self.lessons.get(&existing.lesson_id) {
+                            if l.teacher_ids.contains(teacher_id) {
+                                if let Some(slot) = self.time_slots.get(&existing.slot_id) {
+                                    if let Some(iv) = resolve_group_interval_minutes(
+                                        l.group_id,
+                                        slot.slot_number,
+                                        l.duration_slots,
+                                        &self.group_slot_times,
+                                    ) {
+                                        intervals.push(iv);
                                     } else {
-                                        overflow_slots.get_or_insert_with(|| bitmask_to_vec(mask)).push(s);
+                                        all_resolved = false;
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
-
-            if let Some(slot) = self.time_slots.get(&entry.slot_id) {
-                for i in 0..entry_lesson.duration_slots {
-                    let s = slot.slot_number + i;
-                    if (0..64).contains(&s) && overflow_slots.is_none() {
-                        mask |= 1u64 << s;
+                if let Some(slot) = self.time_slots.get(&entry.slot_id) {
+                    if let Some(iv) = resolve_group_interval_minutes(
+                        entry_lesson.group_id,
+                        slot.slot_number,
+                        entry_lesson.duration_slots,
+                        &self.group_slot_times,
+                    ) {
+                        if !intervals.contains(&iv) {
+                            intervals.push(iv);
+                        }
                     } else {
-                        overflow_slots.get_or_insert_with(|| bitmask_to_vec(mask)).push(s);
+                        all_resolved = false;
                     }
                 }
-            }
-
-            let max_found = match overflow_slots {
-                None => max_consecutive_from_mask(mask),
-                Some(mut teacher_slots) => {
-                    teacher_slots.sort_unstable();
-                    teacher_slots.dedup();
-                    let mut current_consecutive = 0;
-                    let mut best = 0;
-                    let mut last_slot = -2;
-                    for s in teacher_slots {
-                        if s == last_slot + 1 {
-                            current_consecutive += 1;
-                        } else {
-                            current_consecutive = 1;
-                        }
-                        if current_consecutive > best {
-                            best = current_consecutive;
-                        }
-                        last_slot = s;
-                    }
-                    best
+                if all_resolved {
+                    max_consecutive_by_time(&mut intervals, MAX_BREAK_MINUTES_BEFORE_GAP)
+                } else {
+                    self.max_consecutive_by_slot(entry, entry_lesson, timetable, teacher_id)
                 }
+            } else {
+                self.max_consecutive_by_slot(entry, entry_lesson, timetable, teacher_id)
             };
 
             if max_found > self.max_consecutive {
@@ -119,10 +115,77 @@ impl ConstraintRule for MaxConsecutiveLessonsRule {
     }
 }
 
+impl MaxConsecutiveLessonsRule {
+    fn max_consecutive_by_slot(
+        &self,
+        entry: &TimetableEntry,
+        entry_lesson: &Lesson,
+        timetable: &[TimetableEntry],
+        teacher_id: &Uuid,
+    ) -> i32 {
+        let mut mask = 0u64;
+        let mut overflow_slots: Option<Vec<i32>> = None;
+
+        for existing in timetable {
+            if existing.day_of_week == entry.day_of_week {
+                if let Some(l) = self.lessons.get(&existing.lesson_id) {
+                    if l.teacher_ids.contains(teacher_id) {
+                        if let Some(slot) = self.time_slots.get(&existing.slot_id) {
+                            for i in 0..l.duration_slots {
+                                let s = slot.slot_number + i;
+                                if (0..64).contains(&s) && overflow_slots.is_none() {
+                                    mask |= 1u64 << s;
+                                } else {
+                                    overflow_slots.get_or_insert_with(|| bitmask_to_vec(mask)).push(s);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(slot) = self.time_slots.get(&entry.slot_id) {
+            for i in 0..entry_lesson.duration_slots {
+                let s = slot.slot_number + i;
+                if (0..64).contains(&s) && overflow_slots.is_none() {
+                    mask |= 1u64 << s;
+                } else {
+                    overflow_slots.get_or_insert_with(|| bitmask_to_vec(mask)).push(s);
+                }
+            }
+        }
+
+        match overflow_slots {
+            None => max_consecutive_from_mask(mask),
+            Some(mut teacher_slots) => {
+                teacher_slots.sort_unstable();
+                teacher_slots.dedup();
+                let mut current_consecutive = 0;
+                let mut best = 0;
+                let mut last_slot = -2;
+                for s in teacher_slots {
+                    if s == last_slot + 1 {
+                        current_consecutive += 1;
+                    } else {
+                        current_consecutive = 1;
+                    }
+                    if current_consecutive > best {
+                        best = current_consecutive;
+                    }
+                    last_slot = s;
+                }
+                best
+            }
+        }
+    }
+}
+
 pub struct TeacherGapRule {
     pub lessons: HashMap<Uuid, Lesson>,
     pub time_slots: HashMap<Uuid, TimeSlot>,
     pub weight: f64,
+    pub group_slot_times: HashMap<Uuid, Vec<(i32, i32)>>,
 }
 
 impl ConstraintRule for TeacherGapRule {
@@ -132,57 +195,56 @@ impl ConstraintRule for TeacherGapRule {
             None => return EvaluationResult::Valid,
         };
 
+        let use_times = !self.group_slot_times.is_empty();
         let mut max_penalty = 0.0;
         let mut max_gaps = 0;
         let mut max_gap_teacher = None;
 
         for teacher_id in &entry_lesson.teacher_ids {
-            let mut mask = 0u64;
-            let mut overflow_slots: Option<Vec<i32>> = None;
-
-            for existing in timetable {
-                if existing.day_of_week == entry.day_of_week {
-                    if let Some(l) = self.lessons.get(&existing.lesson_id) {
-                        if l.teacher_ids.contains(teacher_id) {
-                            if let Some(slot) = self.time_slots.get(&existing.slot_id) {
-                                for i in 0..l.duration_slots {
-                                    let s = slot.slot_number + i;
-                                    if (0..64).contains(&s) && overflow_slots.is_none() {
-                                        mask |= 1u64 << s;
+            let gaps = if use_times {
+                let mut intervals: Vec<(i32, i32)> = Vec::new();
+                let mut all_resolved = true;
+                for existing in timetable {
+                    if existing.day_of_week == entry.day_of_week {
+                        if let Some(l) = self.lessons.get(&existing.lesson_id) {
+                            if l.teacher_ids.contains(teacher_id) {
+                                if let Some(slot) = self.time_slots.get(&existing.slot_id) {
+                                    if let Some(iv) = resolve_group_interval_minutes(
+                                        l.group_id,
+                                        slot.slot_number,
+                                        l.duration_slots,
+                                        &self.group_slot_times,
+                                    ) {
+                                        intervals.push(iv);
                                     } else {
-                                        overflow_slots.get_or_insert_with(|| bitmask_to_vec(mask)).push(s);
+                                        all_resolved = false;
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
-
-            if let Some(slot) = self.time_slots.get(&entry.slot_id) {
-                for i in 0..entry_lesson.duration_slots {
-                    let s = slot.slot_number + i;
-                    if (0..64).contains(&s) && overflow_slots.is_none() {
-                        mask |= 1u64 << s;
+                if let Some(slot) = self.time_slots.get(&entry.slot_id) {
+                    if let Some(iv) = resolve_group_interval_minutes(
+                        entry_lesson.group_id,
+                        slot.slot_number,
+                        entry_lesson.duration_slots,
+                        &self.group_slot_times,
+                    ) {
+                        if !intervals.contains(&iv) {
+                            intervals.push(iv);
+                        }
                     } else {
-                        overflow_slots.get_or_insert_with(|| bitmask_to_vec(mask)).push(s);
+                        all_resolved = false;
                     }
                 }
-            }
-
-            let gaps = match overflow_slots {
-                None => gaps_from_mask(mask),
-                Some(mut teacher_slots) => {
-                    teacher_slots.sort_unstable();
-                    teacher_slots.dedup();
-                    if teacher_slots.len() < 2 {
-                        0
-                    } else {
-                        let first = teacher_slots[0];
-                        let last = teacher_slots[teacher_slots.len() - 1];
-                        ((last - first + 1) as usize) - teacher_slots.len()
-                    }
+                if all_resolved {
+                    count_time_gaps(&mut intervals, MAX_BREAK_MINUTES_BEFORE_GAP)
+                } else {
+                    self.gaps_by_slot(entry, entry_lesson, timetable, teacher_id)
                 }
+            } else {
+                self.gaps_by_slot(entry, entry_lesson, timetable, teacher_id)
             };
 
             if gaps > 0 {
@@ -218,6 +280,64 @@ impl ConstraintRule for TeacherGapRule {
             })
         } else {
             EvaluationResult::Valid
+        }
+    }
+}
+
+impl TeacherGapRule {
+    fn gaps_by_slot(
+        &self,
+        entry: &TimetableEntry,
+        entry_lesson: &Lesson,
+        timetable: &[TimetableEntry],
+        teacher_id: &Uuid,
+    ) -> usize {
+        let mut mask = 0u64;
+        let mut overflow_slots: Option<Vec<i32>> = None;
+
+        for existing in timetable {
+            if existing.day_of_week == entry.day_of_week {
+                if let Some(l) = self.lessons.get(&existing.lesson_id) {
+                    if l.teacher_ids.contains(teacher_id) {
+                        if let Some(slot) = self.time_slots.get(&existing.slot_id) {
+                            for i in 0..l.duration_slots {
+                                let s = slot.slot_number + i;
+                                if (0..64).contains(&s) && overflow_slots.is_none() {
+                                    mask |= 1u64 << s;
+                                } else {
+                                    overflow_slots.get_or_insert_with(|| bitmask_to_vec(mask)).push(s);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(slot) = self.time_slots.get(&entry.slot_id) {
+            for i in 0..entry_lesson.duration_slots {
+                let s = slot.slot_number + i;
+                if (0..64).contains(&s) && overflow_slots.is_none() {
+                    mask |= 1u64 << s;
+                } else {
+                    overflow_slots.get_or_insert_with(|| bitmask_to_vec(mask)).push(s);
+                }
+            }
+        }
+
+        match overflow_slots {
+            None => gaps_from_mask(mask),
+            Some(mut teacher_slots) => {
+                teacher_slots.sort_unstable();
+                teacher_slots.dedup();
+                if teacher_slots.len() < 2 {
+                    0
+                } else {
+                    let first = teacher_slots[0];
+                    let last = teacher_slots[teacher_slots.len() - 1];
+                    ((last - first + 1) as usize) - teacher_slots.len()
+                }
+            }
         }
     }
 }

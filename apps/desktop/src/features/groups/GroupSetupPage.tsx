@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Plus, Trash2, Check, CheckSquare, Square, X } from 'lucide-react';
+import { ArrowLeft, Plus, Trash2, Check, CheckSquare, Square, X, Clock, RotateCcw, AlertTriangle } from 'lucide-react';
 import { useDataStore } from '../../stores/useDataStore';
+import { PairTimesModal } from '../../components/PairTimesModal';
 import {
   SCHEDULE_DAY_LABELS,
   SCHEDULE_DAY_SHORT,
   countOpenSlotsForEntity,
-  getNormalizedPairSlots,
+  getGroupPairSlots,
+  getGroupPairSource,
 } from '../../lib/scheduleConfig';
 
 const card = 'glass-panel rounded-2xl p-4 sm:p-5';
@@ -30,6 +32,8 @@ export function GroupSetupPage() {
     teachers,
     lessons,
     pairSlots,
+    shiftPairSlots,
+    groupPairSlots,
     closedDays,
     blockedGroupDays,
     blockedGroupPairs,
@@ -37,6 +41,7 @@ export function GroupSetupPage() {
     toggleGroupBlockedDay,
     toggleGroupBlockedPair,
     toggleTeacherBlockedDay,
+    clearGroupPairSlots,
     addLessonsBulk,
     updateLesson,
     deleteLesson,
@@ -47,6 +52,8 @@ export function GroupSetupPage() {
       teachers: s.teachers,
       lessons: s.lessons,
       pairSlots: s.pairSlots,
+      shiftPairSlots: s.shiftPairSlots,
+      groupPairSlots: s.groupPairSlots,
       closedDays: s.closedDays,
       blockedGroupDays: s.blockedGroupDays,
       blockedGroupPairs: s.blockedGroupPairs,
@@ -54,6 +61,7 @@ export function GroupSetupPage() {
       toggleGroupBlockedDay: s.toggleGroupBlockedDay,
       toggleGroupBlockedPair: s.toggleGroupBlockedPair,
       toggleTeacherBlockedDay: s.toggleTeacherBlockedDay,
+      clearGroupPairSlots: s.clearGroupPairSlots,
       addLessonsBulk: s.addLessonsBulk,
       updateLesson: s.updateLesson,
       deleteLesson: s.deleteLesson,
@@ -67,6 +75,7 @@ export function GroupSetupPage() {
   const [multiMode, setMultiMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>(() => (id ? [id] : []));
   const [notice, setNotice] = useState<string | null>(null);
+  const [showGroupTimesModal, setShowGroupTimesModal] = useState(false);
 
   // Keep selectedIds synced with route changes when not in multi-select mode
   useEffect(() => {
@@ -96,7 +105,14 @@ export function GroupSetupPage() {
     );
   }
 
-  const pairCount = getNormalizedPairSlots(pairSlots).length;
+  const effectiveSlots = getGroupPairSlots(group, shiftPairSlots, groupPairSlots, pairSlots);
+  const pairSource = getGroupPairSource(group, shiftPairSlots, groupPairSlots);
+  const hasCustomTime = pairSource === 'group';
+  const pairCount = effectiveSlots.length;
+  const timeRangeText =
+    effectiveSlots.length > 0
+      ? `${effectiveSlots[0].start}–${effectiveSlots[effectiveSlots.length - 1].end}`
+      : '';
   const own = lessons.filter((l) => l.groupId === group.id);
   const openSlots = countOpenSlotsForEntity({
     entityId: group.id,
@@ -318,6 +334,71 @@ export function GroupSetupPage() {
         </div>
       )}
 
+      {/* Per-group custom lesson times bar */}
+      <section className={card}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 shrink-0">
+              <Clock className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-bold flex flex-wrap items-center gap-2">
+                <span>Dars vaqtlari ({group.name})</span>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                    pairSource === 'group'
+                      ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 border-indigo-400/40'
+                      : pairSource === 'shift2_fallback'
+                        ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200 border-amber-400/50'
+                        : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-200 border-emerald-400/40'
+                  }`}
+                >
+                  {pairSource === 'group'
+                    ? 'Alohida vaqt'
+                    : pairSource === 'shift2'
+                      ? '2-smena vaqti'
+                      : pairSource === 'shift2_fallback'
+                        ? '2-smena vaqti kiritilmagan!'
+                        : '1-smena vaqti'}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {effectiveSlots.length} para · {timeRangeText}
+                {pairSource === 'shift2_fallback' && (
+                  <span className="ml-2 inline-flex items-center gap-1 text-amber-700 dark:text-amber-300 font-semibold">
+                    <AlertTriangle className="w-3 h-3" /> Hozircha 1-smena vaqti ishlatilmoqda
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowGroupTimesModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
+            >
+              <Clock className="w-3.5 h-3.5" />
+              Alohida vaqt
+            </button>
+            {hasCustomTime && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearGroupPairSlots(group.id);
+                  setNotice(`${group.name} guruhi smena vaqtiga qaytarildi.`);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border border-amber-400/50 bg-amber-500/10 text-amber-800 dark:text-amber-200 hover:bg-amber-500/20 transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Smena vaqtiga qaytarish
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
       <section className={card}>
         <div className="flex flex-wrap justify-between gap-2 mb-3">
           <h3 className="font-bold">
@@ -534,6 +615,12 @@ export function GroupSetupPage() {
           </button>
         </div>
       </section>
+
+      <PairTimesModal
+        isOpen={showGroupTimesModal}
+        onClose={() => setShowGroupTimesModal(false)}
+        targetGroup={group}
+      />
     </div>
   );
 }

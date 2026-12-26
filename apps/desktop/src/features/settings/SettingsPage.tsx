@@ -21,45 +21,64 @@ import { getVersion } from '@tauri-apps/api/app';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { PairSlotsEditor } from '../../components/PairTimesModal';
 import {
+  DEFAULT_SHIFT2_PARA_SLOTS,
   SCHEDULE_DAY_LABELS,
   getNormalizedPairSlots,
   getOpenDayIndices,
   getPairSlotsSummary,
+  isShift2Configured,
+  normalizeShift,
+  normalizeShiftPairSlots,
   validatePairSlots,
+  type ShiftNumber,
 } from '../../lib/scheduleConfig';
 
 export function SettingsPage() {
   const { theme, setTheme } = useThemeStore();
   const {
+    groups,
     institutionName,
     academicYear,
     setInstitutionName,
     setAcademicYear,
     clearAllData,
     pairSlots,
+    shiftPairSlots,
     closedDays,
     preferEarlyDays,
-    setPairSlots,
+    setShiftPairSlots,
     toggleClosedDay,
     setPreferEarlyDays,
   } = useDataStore(
     useShallow((s) => ({
+      groups: s.groups,
       institutionName: s.institutionName,
       academicYear: s.academicYear,
       setInstitutionName: s.setInstitutionName,
       setAcademicYear: s.setAcademicYear,
       clearAllData: s.clearAllData,
       pairSlots: s.pairSlots,
+      shiftPairSlots: s.shiftPairSlots,
       closedDays: s.closedDays,
       preferEarlyDays: s.preferEarlyDays,
-      setPairSlots: s.setPairSlots,
+      setShiftPairSlots: s.setShiftPairSlots,
       toggleClosedDay: s.toggleClosedDay,
       setPreferEarlyDays: s.setPreferEarlyDays,
     }))
   );
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [appVersion, setAppVersion] = useState('');
-  const activePairSlots = getNormalizedPairSlots(pairSlots);
+  const [activeShiftTab, setActiveShiftTab] = useState<ShiftNumber>(1);
+  const normalizedShifts = normalizeShiftPairSlots(shiftPairSlots, pairSlots);
+  const shift2Configured = isShift2Configured(normalizedShifts);
+  const shift2GroupCount = groups.filter((g) => normalizeShift(g.shift) === 2).length;
+  const shift1GroupCount = groups.length - shift2GroupCount;
+  const activePairSlots =
+    activeShiftTab === 2
+      ? normalizedShifts[2].length > 0
+        ? normalizedShifts[2]
+        : DEFAULT_SHIFT2_PARA_SLOTS
+      : getNormalizedPairSlots(normalizedShifts[1]);
   const [pairDraft, setPairDraft] = useState(activePairSlots);
   const openDaysCount = getOpenDayIndices(closedDays).length;
 
@@ -76,13 +95,19 @@ export function SettingsPage() {
   }, []);
 
   useEffect(() => {
-    setPairDraft(getNormalizedPairSlots(pairSlots));
-  }, [pairSlots]);
+    const next =
+      activeShiftTab === 2
+        ? normalizedShifts[2].length > 0
+          ? normalizedShifts[2]
+          : DEFAULT_SHIFT2_PARA_SLOTS
+        : getNormalizedPairSlots(normalizedShifts[1]);
+    setPairDraft(next);
+  }, [activeShiftTab, shiftPairSlots, pairSlots]);
 
   const handlePairDraftChange = (next: typeof activePairSlots) => {
     setPairDraft(next);
     if (validatePairSlots(next).length === 0) {
-      setPairSlots(next);
+      setShiftPairSlots(activeShiftTab, next);
     }
   };
   return (
@@ -187,8 +212,45 @@ export function SettingsPage() {
             </div>
           </div>
 
+          <div className="mb-4 flex flex-wrap items-center gap-2 p-1 rounded-xl bg-slate-100/80 dark:bg-slate-800/70 border border-border/60">
+            <button
+              type="button"
+              onClick={() => setActiveShiftTab(1)}
+              className={`flex-1 px-3 py-2 rounded-lg text-xs font-bold transition-all ${
+                activeShiftTab === 1
+                  ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              1-smena ({shift1GroupCount} guruh · {normalizedShifts[1][0]?.start || '08:00'})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveShiftTab(2)}
+              className={`flex-1 px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                activeShiftTab === 2
+                  ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <span>2-smena ({shift2GroupCount} guruh · {shift2Configured ? normalizedShifts[2][0]?.start : 'sozlanmagan'})</span>
+              {!shift2Configured && shift2GroupCount > 0 && (
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              )}
+            </button>
+          </div>
+
+          {!shift2Configured && shift2GroupCount > 0 && (
+            <div className="mb-4 p-3 rounded-xl border border-amber-300/80 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-900/20 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <span>
+                <strong>2-smena vaqti kiritilmagan:</strong> {shift2GroupCount} ta guruh 2-smenada. Quyidagi &quot;2-smena&quot; tabida vaqtni o&apos;zgartiring yoki &quot;14:00 dan&quot; shablonini bosing.
+              </span>
+            </div>
+          )}
+
           <div className="mb-6">
-            <PairSlotsEditor value={pairDraft} onChange={handlePairDraftChange} />
+            <PairSlotsEditor value={pairDraft} onChange={handlePairDraftChange} shiftHint={activeShiftTab} />
           </div>
 
           {/* Closed Weekdays */}

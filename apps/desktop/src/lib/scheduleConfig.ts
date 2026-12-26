@@ -1,5 +1,12 @@
 import type { Constraint, PairSlotConfig } from '../stores/useDataStore';
 
+export type ShiftNumber = 1 | 2;
+
+export interface ShiftPairSlots {
+  1: PairSlotConfig[];
+  2: PairSlotConfig[];
+}
+
 export const SCHEDULE_DAY_LABELS = [
   'Dushanba',
   'Seshanba',
@@ -27,12 +34,185 @@ export const PRESET_0830_PARA_SLOTS: PairSlotConfig[] = [
   { start: '13:00', end: '14:20' },
 ];
 
+/** Example 2-smena preset: 4 × 80-minute pairs starting at 14:00 (5-minute breaks). */
+export const DEFAULT_SHIFT2_PARA_SLOTS: PairSlotConfig[] = [
+  { start: '14:00', end: '15:20' },
+  { start: '15:25', end: '16:45' },
+  { start: '16:50', end: '18:10' },
+  { start: '18:15', end: '19:35' },
+];
+
 export const DEFAULT_PAIRS_PER_DAY = DEFAULT_PARA_SLOTS.length; // 4
 
 export const MIN_PAIRS_PER_DAY = 1;
 export const MAX_PAIRS_PER_DAY = 8;
 
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+export function normalizeShift(shift?: number | null): ShiftNumber {
+  return shift === 2 ? 2 : 1;
+}
+
+export function isShift2Configured(shiftPairSlots?: Partial<ShiftPairSlots> | null): boolean {
+  return Array.isArray(shiftPairSlots?.[2]) && shiftPairSlots[2].length > 0;
+}
+
+/** Normalize persisted/legacy shiftPairSlots: migrates legacy `pairSlots` into shift 1. */
+export function normalizeShiftPairSlots(
+  rawShiftPairSlots?: Partial<ShiftPairSlots> | Record<string, PairSlotConfig[]> | null,
+  legacyPairSlots?: PairSlotConfig[] | null
+): ShiftPairSlots {
+  const map = rawShiftPairSlots as Record<string | number, PairSlotConfig[] | undefined> | null | undefined;
+  const raw1 = map?.[1] ?? map?.['1'];
+  const raw2 = map?.[2] ?? map?.['2'];
+  const shift1 =
+    Array.isArray(raw1) && raw1.length > 0
+      ? raw1.map((s) => ({ start: s.start, end: s.end }))
+      : Array.isArray(legacyPairSlots) && legacyPairSlots.length > 0
+        ? legacyPairSlots.map((s) => ({ start: s.start, end: s.end }))
+        : DEFAULT_PARA_SLOTS.map((s) => ({ ...s }));
+  const shift2 =
+    Array.isArray(raw2) && raw2.length > 0
+      ? raw2.map((s) => ({ start: s.start, end: s.end }))
+      : [];
+  return { 1: shift1, 2: shift2 };
+}
+
+export function normalizeGroupPairSlots(
+  raw?: Record<string, PairSlotConfig[]> | null
+): Record<string, PairSlotConfig[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, PairSlotConfig[]> = {};
+  for (const [gid, slots] of Object.entries(raw)) {
+    if (Array.isArray(slots) && slots.length > 0) {
+      out[gid] = slots.map((s) => ({ start: s.start, end: s.end }));
+    }
+  }
+  return out;
+}
+
+/** Get effective slots for a shift. Shift 2 falls back to shift 1 when not configured yet. */
+export function getShiftPairSlots(
+  shift: number | undefined | null,
+  shiftPairSlots?: Partial<ShiftPairSlots> | null,
+  legacyPairSlots?: PairSlotConfig[] | null
+): PairSlotConfig[] {
+  const s = normalizeShift(shift);
+  if (s === 2 && Array.isArray(shiftPairSlots?.[2]) && shiftPairSlots[2].length > 0) {
+    return shiftPairSlots[2];
+  }
+  if (Array.isArray(shiftPairSlots?.[1]) && shiftPairSlots[1].length > 0) {
+    return shiftPairSlots[1];
+  }
+  return getNormalizedPairSlots(legacyPairSlots ?? undefined);
+}
+
+/**
+ * Single source of truth for resolving a group's pair times.
+ * Priority: group custom override (`groupPairSlots[group.id]`) -> shift slots (`shiftPairSlots[group.shift]`).
+ */
+export function getGroupPairSlots(
+  group: { id: string; shift?: number } | null | undefined,
+  shiftPairSlots?: Partial<ShiftPairSlots> | null,
+  groupPairSlots?: Record<string, PairSlotConfig[]> | null,
+  legacyPairSlots?: PairSlotConfig[] | null
+): PairSlotConfig[] {
+  if (group && groupPairSlots && Array.isArray(groupPairSlots[group.id]) && groupPairSlots[group.id].length > 0) {
+    return groupPairSlots[group.id];
+  }
+  return getShiftPairSlots(group?.shift, shiftPairSlots, legacyPairSlots);
+}
+
+export function getGroupPairSource(
+  group: { id: string; shift?: number },
+  shiftPairSlots?: Partial<ShiftPairSlots> | null,
+  groupPairSlots?: Record<string, PairSlotConfig[]> | null
+): 'group' | 'shift1' | 'shift2' | 'shift2_fallback' {
+  if (groupPairSlots && Array.isArray(groupPairSlots[group.id]) && groupPairSlots[group.id].length > 0) {
+    return 'group';
+  }
+  if (normalizeShift(group.shift) === 2) {
+    return isShift2Configured(shiftPairSlots) ? 'shift2' : 'shift2_fallback';
+  }
+  return 'shift1';
+}
+
+export function buildGroupPairSlotsMap(
+  groups: { id: string; shift?: number }[],
+  shiftPairSlots?: Partial<ShiftPairSlots> | null,
+  groupPairSlots?: Record<string, PairSlotConfig[]> | null,
+  legacyPairSlots?: PairSlotConfig[] | null
+): Record<string, PairSlotConfig[]> {
+  const map: Record<string, PairSlotConfig[]> = {};
+  for (const g of groups) {
+    map[g.id] = getGroupPairSlots(g, shiftPairSlots, groupPairSlots, legacyPairSlots);
+  }
+  return map;
+}
+
+export function getMaxPairCountAcrossGroups(
+  groups: { id: string; shift?: number }[],
+  shiftPairSlots?: Partial<ShiftPairSlots> | null,
+  groupPairSlots?: Record<string, PairSlotConfig[]> | null,
+  legacyPairSlots?: PairSlotConfig[] | null
+): number {
+  let max = getShiftPairSlots(1, shiftPairSlots, legacyPairSlots).length;
+  if (isShift2Configured(shiftPairSlots)) {
+    max = Math.max(max, shiftPairSlots![2]!.length);
+  }
+  for (const g of groups) {
+    max = Math.max(max, getGroupPairSlots(g, shiftPairSlots, groupPairSlots, legacyPairSlots).length);
+  }
+  return Math.max(1, max);
+}
+
+export interface TimeIntervalMinutes {
+  start: number;
+  end: number;
+}
+
+export function getSlotIntervalMinutes(
+  slots: PairSlotConfig[] | undefined | null,
+  slotIdx: number
+): TimeIntervalMinutes | null {
+  if (!Array.isArray(slots) || slotIdx < 0 || slotIdx >= slots.length) return null;
+  const s = slots[slotIdx];
+  const start = parseTimeToMinutes(s.start);
+  const end = parseTimeToMinutes(s.end);
+  if (start === null || end === null || end <= start) return null;
+  return { start, end };
+}
+
+/** Strict open-interval overlap check: back-to-back lessons (09:20 -> 09:20) do NOT conflict. */
+export function timeIntervalsOverlap(a: TimeIntervalMinutes, b: TimeIntervalMinutes): boolean {
+  return a.start < b.end && b.start < a.end;
+}
+
+/** Derives actual break minutes between consecutive pairs from slot times. */
+export function detectBreakMinutes(slots: PairSlotConfig[]): number {
+  if (!Array.isArray(slots) || slots.length < 2) return 10;
+  const counts = new Map<number, number>();
+  let firstValid: number | null = null;
+  for (let i = 0; i < slots.length - 1; i++) {
+    const endCur = parseTimeToMinutes(slots[i].end);
+    const startNext = parseTimeToMinutes(slots[i + 1].start);
+    if (endCur === null || startNext === null) continue;
+    const diff = startNext - endCur;
+    if (diff < 0 || diff > 180) continue;
+    if (firstValid === null) firstValid = diff;
+    counts.set(diff, (counts.get(diff) || 0) + 1);
+  }
+  if (firstValid === null) return 10;
+  let best = firstValid;
+  let bestCount = -1;
+  for (const [val, cnt] of counts.entries()) {
+    if (cnt > bestCount) {
+      best = val;
+      bestCount = cnt;
+    }
+  }
+  return best;
+}
 
 export function parseTimeToMinutes(value: string): number | null {
   const m = TIME_RE.exec((value || '').trim());
@@ -155,6 +335,8 @@ export interface BlockedEntitySlot {
   id: string;
   day: number;
   slot: number;
+  /** Optional shift restriction: 1 or 2. Omitted/undefined applies to BOTH shifts (legacy default). */
+  shift?: ShiftNumber;
 }
 
 export interface BlockedTeacherGroupSlot {
@@ -180,16 +362,20 @@ export function parseIntCsv(value?: string): number[] {
     .filter((n) => Number.isInteger(n));
 }
 
-/** Merge visual blockedTeacherDays + blockedTeacherPairs + GLOBAL teacher_unavailable constraints (skips per-group rules). */
+/** Merge visual blockedTeacherDays + blockedTeacherPairs + shift-scoped maps + GLOBAL teacher_unavailable constraints (skips per-group rules). */
 export function collectBlockedTeacherSlots(params: {
   blockedTeacherDays?: Record<string, number[]>;
   blockedTeacherPairs?: Record<string, string[]>;
+  blockedTeacherShiftDays?: Record<string, number[]>;
+  blockedTeacherShiftPairs?: Record<string, string[]>;
   constraints?: Constraint[];
   pairCount?: number;
 }): BlockedEntitySlot[] {
   const {
     blockedTeacherDays = {},
     blockedTeacherPairs = {},
+    blockedTeacherShiftDays = {},
+    blockedTeacherShiftPairs = {},
     constraints = [],
     pairCount = DEFAULT_PAIRS_PER_DAY,
   } = params;
@@ -197,12 +383,12 @@ export function collectBlockedTeacherSlots(params: {
   const seen = new Set<string>();
   const result: BlockedEntitySlot[] = [];
 
-  const push = (id: string, day: number, slot: number) => {
+  const push = (id: string, day: number, slot: number, shift?: ShiftNumber) => {
     if (day < 0 || day > 5 || slot < 0 || slot >= pairCount) return;
-    const k = `${id}|${day}|${slot}`;
+    const k = `${id}|${shift ?? 0}|${day}|${slot}`;
     if (!seen.has(k)) {
       seen.add(k);
-      result.push({ id, day, slot });
+      result.push(shift ? { id, day, slot, shift } : { id, day, slot });
     }
   };
 
@@ -221,6 +407,31 @@ export function collectBlockedTeacherSlots(params: {
     }
   }
 
+  for (const [scopedKey, days] of Object.entries(blockedTeacherShiftDays)) {
+    const colon = scopedKey.indexOf(':');
+    if (colon <= 0) continue;
+    const sh = Number(scopedKey.slice(0, colon));
+    const teacherId = scopedKey.slice(colon + 1);
+    if (sh !== 1 && sh !== 2) continue;
+    for (const d of days || []) {
+      for (let s = 0; s < pairCount; s++) push(teacherId, d, s, sh);
+    }
+  }
+
+  for (const [scopedKey, keys] of Object.entries(blockedTeacherShiftPairs)) {
+    const colon = scopedKey.indexOf(':');
+    if (colon <= 0) continue;
+    const sh = Number(scopedKey.slice(0, colon));
+    const teacherId = scopedKey.slice(colon + 1);
+    if (sh !== 1 && sh !== 2) continue;
+    for (const key of keys || []) {
+      const [dStr, sStr] = key.split('-');
+      const d = Number(dStr);
+      const s = Number(sStr);
+      if (Number.isInteger(d) && Number.isInteger(s)) push(teacherId, d, s, sh);
+    }
+  }
+
   for (const c of constraints) {
     if (!c.isActive || c.type !== 'teacher_unavailable' || !c.params?.teacherId) continue;
     // Skip per-group teacher rules so they NEVER leak into other groups!
@@ -229,8 +440,13 @@ export function collectBlockedTeacherSlots(params: {
     const days = explicitDays.length > 0 ? explicitDays : parseDayIndicesFromText(c.params.value || '');
     const explicitSlots = parseIntCsv(c.params.slots);
     const slots = explicitSlots.length > 0 ? explicitSlots : Array.from({ length: pairCount }, (_, i) => i);
-    for (const d of days) {
-      for (const s of slots) push(c.params.teacherId, d, s);
+    const shifts = parseIntCsv(c.params.shifts).filter((sh): sh is ShiftNumber => sh === 1 || sh === 2);
+    const targetShifts: (ShiftNumber | undefined)[] =
+      shifts.length === 1 ? [shifts[0]] : [undefined];
+    for (const sh of targetShifts) {
+      for (const d of days) {
+        for (const s of slots) push(c.params.teacherId, d, s, sh);
+      }
     }
   }
 
@@ -275,23 +491,27 @@ export function collectBlockedTeacherGroupSlots(params: {
 export function collectBlockedSubjectSlots(params: {
   blockedSubjectDays?: Record<string, number[]>;
   blockedSubjectPairs?: Record<string, string[]>;
+  blockedSubjectShiftDays?: Record<string, number[]>;
+  blockedSubjectShiftPairs?: Record<string, string[]>;
   pairCount?: number;
 }): BlockedEntitySlot[] {
   const {
     blockedSubjectDays = {},
     blockedSubjectPairs = {},
+    blockedSubjectShiftDays = {},
+    blockedSubjectShiftPairs = {},
     pairCount = DEFAULT_PAIRS_PER_DAY,
   } = params;
 
   const seen = new Set<string>();
   const result: BlockedEntitySlot[] = [];
 
-  const push = (id: string, day: number, slot: number) => {
+  const push = (id: string, day: number, slot: number, shift?: ShiftNumber) => {
     if (day < 0 || day > 5 || slot < 0 || slot >= pairCount) return;
-    const k = `${id}|${day}|${slot}`;
+    const k = `${id}|${shift ?? 0}|${day}|${slot}`;
     if (!seen.has(k)) {
       seen.add(k);
-      result.push({ id, day, slot });
+      result.push(shift ? { id, day, slot, shift } : { id, day, slot });
     }
   };
 
@@ -307,6 +527,31 @@ export function collectBlockedSubjectSlots(params: {
       const d = Number(dStr);
       const s = Number(sStr);
       if (Number.isInteger(d) && Number.isInteger(s)) push(subjectId, d, s);
+    }
+  }
+
+  for (const [scopedKey, days] of Object.entries(blockedSubjectShiftDays)) {
+    const colon = scopedKey.indexOf(':');
+    if (colon <= 0) continue;
+    const sh = Number(scopedKey.slice(0, colon));
+    const subjectId = scopedKey.slice(colon + 1);
+    if (sh !== 1 && sh !== 2) continue;
+    for (const d of days || []) {
+      for (let s = 0; s < pairCount; s++) push(subjectId, d, s, sh);
+    }
+  }
+
+  for (const [scopedKey, keys] of Object.entries(blockedSubjectShiftPairs)) {
+    const colon = scopedKey.indexOf(':');
+    if (colon <= 0) continue;
+    const sh = Number(scopedKey.slice(0, colon));
+    const subjectId = scopedKey.slice(colon + 1);
+    if (sh !== 1 && sh !== 2) continue;
+    for (const key of keys || []) {
+      const [dStr, sStr] = key.split('-');
+      const d = Number(dStr);
+      const s = Number(sStr);
+      if (Number.isInteger(d) && Number.isInteger(s)) push(subjectId, d, s, sh);
     }
   }
 

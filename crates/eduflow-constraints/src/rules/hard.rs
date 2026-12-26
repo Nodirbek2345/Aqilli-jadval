@@ -1,4 +1,5 @@
 use crate::evaluator::{ConstraintRule, EvaluationResult};
+use crate::rules::time_utils::{entries_overlap_for_teacher, resolve_group_interval_minutes};
 use eduflow_domain::entities::timetable::TimetableEntry;
 use eduflow_domain::entities::lesson::Lesson;
 use eduflow_domain::entities::time_slot::TimeSlot;
@@ -8,6 +9,9 @@ use uuid::Uuid;
 pub struct TeacherOverlapRule {
     pub lessons: HashMap<Uuid, Lesson>,
     pub time_slots: HashMap<Uuid, TimeSlot>,
+    /// Optional per-group `(start_min, end_min)` schedules indexed by `slot_number`.
+    /// When present for both compared groups, overlap is checked by actual clock time.
+    pub group_slot_times: HashMap<Uuid, Vec<(i32, i32)>>,
 }
 
 impl ConstraintRule for TeacherOverlapRule {
@@ -20,10 +24,16 @@ impl ConstraintRule for TeacherOverlapRule {
             Some(s) => s,
             None => return EvaluationResult::Valid,
         };
-        
-        let entry_start = entry_slot.slot_number;
-        let entry_end = entry_start + entry_lesson.duration_slots;
+
         let entry_teacher_ids = &entry_lesson.teacher_ids;
+        let entry_time_str = resolve_group_interval_minutes(
+            entry_lesson.group_id,
+            entry_slot.slot_number,
+            entry_lesson.duration_slots,
+            &self.group_slot_times,
+        )
+        .map(|(s, e)| format!(" ({:02}:{:02}-{:02}:{:02})", s / 60, s % 60, e / 60, e % 60))
+        .unwrap_or_default();
 
         for existing in timetable {
             if existing.id == entry.id || existing.day_of_week != entry.day_of_week {
@@ -31,15 +41,18 @@ impl ConstraintRule for TeacherOverlapRule {
             }
             if let Some(existing_lesson) = self.lessons.get(&existing.lesson_id) {
                 if let Some(existing_slot) = self.time_slots.get(&existing.slot_id) {
-                    let existing_start = existing_slot.slot_number;
-                    let existing_end = existing_start + existing_lesson.duration_slots;
-
-                    if entry_start < existing_end && existing_start < entry_end {
+                    if entries_overlap_for_teacher(
+                        entry_lesson,
+                        entry_slot,
+                        existing_lesson,
+                        existing_slot,
+                        &self.group_slot_times,
+                    ) {
                         for teacher_id in entry_teacher_ids {
                             if existing_lesson.teacher_ids.contains(teacher_id) {
                                 return EvaluationResult::HardViolation(eduflow_domain::entities::conflict::ConflictContext {
                                     rule_id: "teacher_overlap".into(),
-                                    description: format!("Teacher {} is already booked at this time.", teacher_id),
+                                    description: format!("Teacher {} is already booked at this time{}.", teacher_id, entry_time_str),
                                     lesson_ids: vec![entry.lesson_id, existing.lesson_id],
                                     teacher_ids: vec![*teacher_id],
                                     group_id: None,
@@ -633,7 +646,7 @@ mod tests {
         lessons.insert(l1, mock_lesson(l1, vec![t1, t2])); // Lesson A with Teacher 1 and 2
         lessons.insert(l2, mock_lesson(l2, vec![t2, t3])); // Lesson B with Teacher 2 and 3
 
-        let rule = TeacherOverlapRule { lessons, time_slots: mock_time_slots() };
+        let rule = TeacherOverlapRule { lessons, time_slots: mock_time_slots(), group_slot_times: HashMap::new() };
 
         let timetable = vec![
             TimetableEntry {

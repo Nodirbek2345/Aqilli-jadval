@@ -69,6 +69,41 @@ impl ExportEngine {
         rooms: &[Room],
         time_slots: &[TimeSlot],
     ) -> Result<(), Box<dyn std::error::Error>> {
+        self.generate_excel_timetable_with_group_times(
+            path,
+            entries,
+            lessons,
+            subjects,
+            teachers,
+            groups,
+            rooms,
+            time_slots,
+            &HashMap::new(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_excel_timetable_with_group_times(
+        &self,
+        path: &str,
+        entries: &[TimetableEntry],
+        lessons: &[Lesson],
+        subjects: &[Subject],
+        teachers: &[Teacher],
+        groups: &[Group],
+        rooms: &[Room],
+        time_slots: &[TimeSlot],
+        group_slot_times: &HashMap<String, Vec<(i32, i32)>>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let format_hhmm = |mins: i32| -> String { format!("{:02}:{:02}", mins / 60, mins % 60) };
+        let resolve_slot_label = |group_id: &str, s_pos: usize, fallback_start: &str, fallback_end: &str| -> (String, i32) {
+            if let Some(gs) = group_slot_times.get(group_id) {
+                if let Some(&(s_min, e_min)) = gs.get(s_pos) {
+                    return (format!("{}-{}", format_hhmm(s_min), format_hhmm(e_min)), s_min);
+                }
+            }
+            (format!("{}-{}", fallback_start, fallback_end), (s_pos as i32) * 60)
+        };
         let mut workbook = Workbook::new();
 
         let title_format = Format::new()
@@ -260,7 +295,14 @@ impl ExportEngine {
                     let col = (2 + d_idx) as u16;
                     let text = if let Some(list) = by_teacher_day.get(&(teacher.id, d_idx)) {
                         let mut sorted = list.clone();
-                        sorted.sort_by_key(|(s_pos, _, _)| *s_pos);
+                        sorted.sort_by_key(|(s_pos, _, lesson)| {
+                            let (fb_s, fb_e) = sorted_slots
+                                .get(*s_pos)
+                                .map(|ts| (ts.start_time.as_str(), ts.end_time.as_str()))
+                                .unwrap_or(("08:00", "09:20"));
+                            let (_, start_min) = resolve_slot_label(&lesson.group_id.to_string(), *s_pos, fb_s, fb_e);
+                            (start_min, *s_pos)
+                        });
                         total_hours += sorted.len();
                         max_lines = max_lines.max(sorted.len());
                         sorted
@@ -273,10 +315,15 @@ impl ExportEngine {
                                     .unwrap_or("?");
                                 let grp = group_map.get(&lesson.group_id).map(|g| g.name.as_str()).unwrap_or("");
                                 let rm = room_map.get(&e.room_id).map(|r| r.name.as_str()).unwrap_or("");
+                                let (fb_s, fb_e) = sorted_slots
+                                    .get(*s_pos)
+                                    .map(|ts| (ts.start_time.as_str(), ts.end_time.as_str()))
+                                    .unwrap_or(("08:00", "09:20"));
+                                let (time_txt, _) = resolve_slot_label(&lesson.group_id.to_string(), *s_pos, fb_s, fb_e);
                                 if rm.is_empty() {
-                                    format!("{}-p: {} ({})", s_pos + 1, subj, grp)
+                                    format!("{} ({}-p): {} ({})", time_txt, s_pos + 1, subj, grp)
                                 } else {
-                                    format!("{}-p: {} ({}, {})", s_pos + 1, subj, grp, rm)
+                                    format!("{} ({}-p): {} ({}, {})", time_txt, s_pos + 1, subj, grp, rm)
                                 }
                             })
                             .collect::<Vec<_>>()
@@ -311,9 +358,20 @@ impl ExportEngine {
                 ws.set_column_width(col, 24)?;
             }
 
-            for (s_pos, ts) in sorted_slots.iter().enumerate() {
+            let group_id_str = group.id.to_string();
+            let group_slots_count = group_slot_times
+                .get(&group_id_str)
+                .map(|v| v.len())
+                .filter(|&n| n > 0)
+                .unwrap_or(sorted_slots.len());
+            for s_pos in 0..group_slots_count {
                 let row = (3 + s_pos) as u32;
-                let slot_label = format!("{}-para\n{}-{}", s_pos + 1, ts.start_time, ts.end_time);
+                let (fb_s, fb_e) = sorted_slots
+                    .get(s_pos)
+                    .map(|ts| (ts.start_time.as_str(), ts.end_time.as_str()))
+                    .unwrap_or(("08:00", "09:20"));
+                let (time_txt, _) = resolve_slot_label(&group_id_str, s_pos, fb_s, fb_e);
+                let slot_label = format!("{}-para\n{}", s_pos + 1, time_txt);
                 ws.write_with_format(row, 0, &slot_label, &group_col_format)?;
                 let mut max_lines = 2usize;
 
