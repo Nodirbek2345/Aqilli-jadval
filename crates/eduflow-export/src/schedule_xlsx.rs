@@ -210,24 +210,12 @@ fn write_group(ws: &mut Worksheet, mut r: u32, g: &Group, h: &Header) -> Result<
             for row in r..=last {
                 ws.set_row_height(row, H_ROW)?;
             }
-            // tartib raqami (va agar mavjud bo'lsa guruhning o'z vaqti) butun para bo'yicha birlashadi
-            let num_label = match pair.time.as_deref().filter(|s| !s.trim().is_empty()) {
-                Some(t) => format!("{}\n{}", pair.number, t),
-                None => pair.number.to_string(),
-            };
+            // Tartib raqami: faqat para raqami (1, 2, 3, 4) — dars soatlari yozilmaydi
             if r == last {
-                if pair.time.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false) {
-                    ws.write_string_with_format(r, 1, &num_label, &cell())?;
-                } else {
-                    ws.write_number_with_format(r, 1, pair.number, &cell())?;
-                }
+                ws.write_number_with_format(r, 1, pair.number, &cell())?;
             } else {
                 ws.merge_range(r, 1, last, 1, "", &cell())?;
-                if pair.time.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false) {
-                    ws.write_string_with_format(r, 1, &num_label, &cell())?;
-                } else {
-                    ws.write_number_with_format(r, 1, pair.number, &cell())?;
-                }
+                ws.write_number_with_format(r, 1, pair.number, &cell())?;
             }
             // fan / o'qituvchi / xona: bir xil bo'lsa birlashadi
             let columns: [(u16, fn(&Entry) -> &str); 3] = [
@@ -308,6 +296,7 @@ mod tests {
                     pairs: vec![
                         Pair {
                             number: 1,
+                            time: Some("08:00–09:20".into()),
                             entries: vec![Entry {
                                 subject: "Ingliz tili".into(),
                                 teacher: "Artiqov F\nBozorova Z".into(),
@@ -316,6 +305,7 @@ mod tests {
                         },
                         Pair {
                             number: 2,
+                            time: Some("09:30–10:50".into()),
                             entries: vec![
                                 Entry {
                                     subject: "Informatika".into(),
@@ -329,8 +319,8 @@ mod tests {
                                 },
                             ],
                         },
-                        Pair { number: 3, entries: vec![] },
-                        Pair { number: 4, entries: vec![] },
+                        Pair { number: 3, time: None, entries: vec![] },
+                        Pair { number: 4, time: None, entries: vec![] },
                     ],
                 })
                 .collect(),

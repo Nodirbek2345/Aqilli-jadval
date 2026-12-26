@@ -236,7 +236,10 @@ export function buildScheduleDoc(params: {
         }
 
         const gSlots = getGroupPairSlots(g, shiftPairSlots, groupPairSlots, pairSlots);
-        const title = `${g.name} guruh dars jadvali`;
+        const cleanGroupName = g.name.trim();
+        const title = /\bguruh\b/i.test(cleanGroupName)
+          ? `${cleanGroupName} dars jadvali`
+          : `${cleanGroupName} guruh dars jadvali`;
         return buildGroup(title, flatLessons, 6, Math.max(minPairs, gSlots.length), gSlots);
       }),
     };

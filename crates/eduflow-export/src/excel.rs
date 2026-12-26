@@ -315,15 +315,10 @@ impl ExportEngine {
                                     .unwrap_or("?");
                                 let grp = group_map.get(&lesson.group_id).map(|g| g.name.as_str()).unwrap_or("");
                                 let rm = room_map.get(&e.room_id).map(|r| r.name.as_str()).unwrap_or("");
-                                let (fb_s, fb_e) = sorted_slots
-                                    .get(*s_pos)
-                                    .map(|ts| (ts.start_time.as_str(), ts.end_time.as_str()))
-                                    .unwrap_or(("08:00", "09:20"));
-                                let (time_txt, _) = resolve_slot_label(&lesson.group_id.to_string(), *s_pos, fb_s, fb_e);
                                 if rm.is_empty() {
-                                    format!("{} ({}-p): {} ({})", time_txt, s_pos + 1, subj, grp)
+                                    format!("{}-para: {} ({})", s_pos + 1, subj, grp)
                                 } else {
-                                    format!("{} ({}-p): {} ({}, {})", time_txt, s_pos + 1, subj, grp, rm)
+                                    format!("{}-para: {} ({}, {})", s_pos + 1, subj, grp, rm)
                                 }
                             })
                             .collect::<Vec<_>>()
@@ -366,12 +361,7 @@ impl ExportEngine {
                 .unwrap_or(sorted_slots.len());
             for s_pos in 0..group_slots_count {
                 let row = (3 + s_pos) as u32;
-                let (fb_s, fb_e) = sorted_slots
-                    .get(s_pos)
-                    .map(|ts| (ts.start_time.as_str(), ts.end_time.as_str()))
-                    .unwrap_or(("08:00", "09:20"));
-                let (time_txt, _) = resolve_slot_label(&group_id_str, s_pos, fb_s, fb_e);
-                let slot_label = format!("{}-para\n{}", s_pos + 1, time_txt);
+                let slot_label = format!("{}-para", s_pos + 1);
                 ws.write_with_format(row, 0, &slot_label, &group_col_format)?;
                 let mut max_lines = 2usize;
 
