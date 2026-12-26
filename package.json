@@ -1,6 +1,6 @@
 {
   "name": "jadval",
-  "version": "0.1.39",
+  "version": "0.1.40",
   "description": "> **Professional AI-powered education scheduling platform** > *\"Ma'lumotni bering. Jadvalni AI o'zi tuzadi.\"*",
   "main": "release.js",
   "scripts": {
