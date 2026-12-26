@@ -511,6 +511,23 @@
   }
 }
 
+/* Mavzu almashishi: bitta umumiy crossfade, elementlar alohida "sakramaydi" */
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 280ms;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+::view-transition {
+  pointer-events: none;
+}
+
 /* Respect low-motion / older hardware preferences */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
