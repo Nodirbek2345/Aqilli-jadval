@@ -17,18 +17,15 @@ const routeTitles: Record<string, string> = {
   '/timetable/daily': "Kunlik ko'rinish",
   '/timetable/group': "Guruh bo'yicha jadval",
   '/timetable/teacher': "O'qituvchi bo'yicha jadval",
-  '/timetable/room': "Xona bo'yicha jadval",
   '/teachers': "O'qituvchilar",
   '/groups': 'Guruhlar',
   '/subjects': 'Fanlar / Modullar',
-  '/rooms': 'Xonalar',
   '/lessons': 'Barcha darslar',
   '/lessons/special': 'Maxsus darslar',
   '/lessons/workload': 'Dars yuklamasi',
   '/constraints': 'Qoidalar',
   '/constraints/teacher': "O'qituvchi qoidalari",
   '/constraints/group': 'Guruh qoidalari',
-  '/constraints/room': 'Xona qoidalari',
   '/constraints/subject': "Fan bog'liqliklari",
   '/constraints/auto': 'Avtomatik qoidalar',
   '/conflicts': 'Tekshiruv (Audit)',
@@ -51,14 +48,12 @@ const STATIC_PAGES: QuickItem[] = [
   { label: 'Dashboard', sublabel: 'Sahifa', to: '/' },
   { label: 'Modullar / Fanlar', sublabel: "Ma'lumotlar", to: '/subjects' },
   { label: 'Guruhlar / Sinflar', sublabel: "Ma'lumotlar", to: '/groups' },
-  { label: 'Xonalar', sublabel: "Ma'lumotlar", to: '/rooms' },
   { label: "O'qituvchilar", sublabel: "Ma'lumotlar", to: '/teachers' },
   { label: 'Barcha darslar', sublabel: 'Darslar', to: '/lessons' },
   { label: 'Maxsus darslar', sublabel: 'Darslar', to: '/lessons/special' },
   { label: 'Dars yuklamasi', sublabel: 'Darslar', to: '/lessons/workload' },
   { label: "O'qituvchi qoidalari", sublabel: 'Qoidalar', to: '/constraints/teacher' },
   { label: 'Guruh qoidalari', sublabel: 'Qoidalar', to: '/constraints/group' },
-  { label: 'Xona qoidalari', sublabel: 'Qoidalar', to: '/constraints/room' },
   { label: "Fan bog'liqliklari", sublabel: 'Qoidalar', to: '/constraints/subject' },
   { label: 'Avtomatik qoidalar', sublabel: 'Qoidalar', to: '/constraints/auto' },
   { label: 'Haftalik umumiy jadval', sublabel: 'Jadval', to: '/timetable/weekly' },
@@ -67,7 +62,6 @@ const STATIC_PAGES: QuickItem[] = [
   { label: "Kunlik ko'rinish", sublabel: 'Jadval', to: '/timetable/daily' },
   { label: "Guruh bo'yicha", sublabel: 'Jadval', to: '/timetable/group' },
   { label: "O'qituvchi bo'yicha", sublabel: 'Jadval', to: '/timetable/teacher' },
-  { label: "Xona bo'yicha", sublabel: 'Jadval', to: '/timetable/room' },
   { label: 'Tekshiruv (Audit)', sublabel: 'Jadval', to: '/conflicts' },
   { label: 'Hisobotlar', sublabel: 'Tahlil', to: '/reports' },
   { label: 'AI Assistent', sublabel: 'Yordamchi', to: '/ai' },
@@ -257,12 +251,6 @@ export const TopBar = memo(function TopBar() {
     for (const x of state.subjects) {
       if (x.name.toLowerCase().includes(q)) {
         results.push({ label: x.name, sublabel: 'Fan / Modul', to: '/subjects' });
-        if (results.length >= 10) return results;
-      }
-    }
-    for (const x of state.rooms) {
-      if (x.name.toLowerCase().includes(q)) {
-        results.push({ label: x.name, sublabel: 'Xona', to: '/rooms' });
         if (results.length >= 10) return results;
       }
     }
