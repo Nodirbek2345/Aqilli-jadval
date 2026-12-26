@@ -540,10 +540,59 @@
 /* Lightweight GPU-only float for launch splash robot */
 @keyframes splash-float {
   0%, 100% {
-    transform: translateY(0px);
+    transform: translate3d(0, 0, 0);
   }
   50% {
-    transform: translateY(-6px);
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes splash-progress {
+  0% {
+    transform: scaleX(0.06);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.splash-overlay {
+  opacity: 1;
+  contain: strict;
+  will-change: opacity;
+  transform: translate3d(0, 0, 0);
+}
+
+.splash-overlay-exit {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.splash-float-layer {
+  animation: splash-float 2.8s ease-in-out infinite;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+}
+
+.splash-progress-bar {
+  transform-origin: left center;
+  transform: scaleX(0.06);
+  animation-name: splash-progress;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-fill-mode: forwards;
+  will-change: transform;
+}
+
+/* Pause background animations while the opaque splash covers the viewport. */
+.app-under-splash,
+.app-under-splash * {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-float-layer {
+    animation: none;
   }
 }
 

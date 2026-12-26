@@ -85,9 +85,11 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    // Defer silent update check until splash has exited so startup animation never stutters.
+    if (showSplash) return;
     const timer = setTimeout(() => {
       void checkForUpdates(true);
-    }, 2000);
+    }, 1200);
     const interval = setInterval(() => {
       void checkForUpdates(true);
     }, UPDATE_CHECK_INTERVAL_MS);
@@ -95,19 +97,26 @@ export function App() {
       clearTimeout(timer);
       clearInterval(interval);
     };
-  }, [checkForUpdates]);
+  }, [showSplash, checkForUpdates]);
 
   useEffect(() => {
-    preloadAllRoutesIdle();
-  }, []);
+    // Never parse/compile all lazy route chunks during the splash animation!
+    if (showSplash) return;
+    const timer = setTimeout(() => {
+      preloadAllRoutesIdle();
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [showSplash]);
 
   return (
     <ErrorBoundary>
       {showSplash && <SplashScreen onDone={handleSplashDone} />}
-      <BrowserRouter>
-        <RouteSessionTracker />
-        <AppRouter />
-      </BrowserRouter>
+      <div className={showSplash ? 'app-under-splash' : undefined}>
+        <BrowserRouter>
+          <RouteSessionTracker />
+          <AppRouter />
+        </BrowserRouter>
+      </div>
     </ErrorBoundary>
   );
 }

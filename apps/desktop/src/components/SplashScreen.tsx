@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 // @ts-ignore
 import SplashRobot from '../assets/splash-robot.jpg';
 
-const SPLASH_VISIBLE_MS = 2000;
-const SPLASH_FADE_MS = 420;
+const SPLASH_VISIBLE_MS = 1650;
+const SPLASH_FADE_MS = 320;
 
 interface SplashScreenProps {
   onDone: () => void;
@@ -11,25 +11,25 @@ interface SplashScreenProps {
 
 export function SplashScreen({ onDone }: SplashScreenProps) {
   const [phase, setPhase] = useState<'enter' | 'ready' | 'exit'>('enter');
-  const [progress, setProgress] = useState(14);
+  const [imgReady, setImgReady] = useState(false);
   const exitedRef = useRef(false);
-  const skipDoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exitDoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+
+  const startExit = useCallback(() => {
+    if (exitedRef.current) return;
+    exitedRef.current = true;
+    setPhase('exit');
+    exitDoneTimerRef.current = setTimeout(() => {
+      onDoneRef.current();
+    }, SPLASH_FADE_MS);
+  }, []);
 
   useEffect(() => {
-    const startExit = () => {
-      if (exitedRef.current) return;
-      exitedRef.current = true;
-      setPhase('exit');
-      skipDoneTimerRef.current = setTimeout(onDone, SPLASH_FADE_MS);
-    };
-
-    // Smooth GPU-composited progress sweep while app state & routes hydrate underneath
-    const raf = requestAnimationFrame(() => {
-      setProgress(100);
-    });
     const readyTimer = setTimeout(() => {
-      setPhase('ready');
-    }, SPLASH_VISIBLE_MS - 450);
+      setPhase((cur) => (cur === 'exit' ? cur : 'ready'));
+    }, SPLASH_VISIBLE_MS - 350);
     const exitTimer = setTimeout(startExit, SPLASH_VISIBLE_MS);
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -40,36 +40,30 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
-      cancelAnimationFrame(raf);
       clearTimeout(readyTimer);
       clearTimeout(exitTimer);
-      if (skipDoneTimerRef.current) clearTimeout(skipDoneTimerRef.current);
+      if (exitDoneTimerRef.current) clearTimeout(exitDoneTimerRef.current);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [onDone]);
-
-  const handleSkip = () => {
-    if (exitedRef.current) return;
-    exitedRef.current = true;
-    setPhase('exit');
-    skipDoneTimerRef.current = setTimeout(onDone, SPLASH_FADE_MS);
-  };
+  }, [startExit]);
 
   return (
     <div
-      onClick={handleSkip}
+      onClick={startExit}
       role="status"
       aria-label="Aqlli jadval yuklanmoqda"
-      className={`fixed inset-0 z-[9999] flex flex-col items-center justify-center select-none cursor-pointer transition-opacity duration-[420ms] ease-out ${
-        phase === 'exit' ? 'opacity-0 pointer-events-none' : 'opacity-100'
+      className={`fixed inset-0 z-[9999] flex flex-col items-center justify-center select-none cursor-pointer splash-overlay ${
+        phase === 'exit' ? 'splash-overlay-exit' : ''
       }`}
       style={{
         background:
           'radial-gradient(circle at 50% 42%, #0c192c 0%, #060d18 52%, #03060c 100%)',
+        transition: `opacity ${SPLASH_FADE_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
       }}
     >
-      {/* Ambient glow behind the robot */}
+      {/* Static ambient glow (non-animated so GPU caches it once) */}
       <div
+        aria-hidden="true"
         className="absolute w-[380px] h-[380px] sm:w-[460px] sm:h-[460px] rounded-full pointer-events-none"
         style={{
           background:
@@ -77,26 +71,31 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
         }}
       />
 
-      {/* Robot artwork */}
+      {/* Content */}
       <div className="relative flex flex-col items-center px-6">
-        <div
-          className="relative w-[240px] h-[240px] sm:w-[300px] sm:h-[300px] rounded-3xl overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.65)] border border-sky-400/20"
-          style={{ animation: 'splash-float 2.8s ease-in-out infinite' }}
-        >
-          <img
-            src={SplashRobot}
-            alt="Aqlli Jadval AI"
-            className="w-full h-full object-cover"
-            decoding="sync"
-            draggable={false}
-          />
-          <div
-            className="absolute inset-0 pointer-events-none"
-            style={{
-              background:
-                'radial-gradient(circle at 50% 45%, transparent 56%, rgba(5, 10, 18, 0.45) 100%)',
-            }}
-          />
+        {/* Static outer shadow wrapper so the floating inner layer never re-blurs an 80px shadow every frame */}
+        <div className="relative w-[240px] h-[240px] sm:w-[300px] sm:h-[300px] rounded-3xl shadow-[0_24px_64px_rgba(0,0,0,0.6)]">
+          <div className="w-full h-full rounded-3xl overflow-hidden border border-sky-400/20 bg-[#0b1627] splash-float-layer">
+            <img
+              src={SplashRobot}
+              alt="Aqlli Jadval AI"
+              decoding="async"
+              fetchPriority="high"
+              draggable={false}
+              onLoad={() => setImgReady(true)}
+              className={`w-full h-full object-cover transition-opacity duration-200 ${
+                imgReady ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                background:
+                  'radial-gradient(circle at 50% 45%, transparent 56%, rgba(5, 10, 18, 0.45) 100%)',
+              }}
+            />
+          </div>
         </div>
 
         {/* Title */}
@@ -107,14 +106,13 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
           AI Dars Jadvali Boshqaruv Tizimi
         </p>
 
-        {/* Smooth progress bar */}
+        {/* Pure CSS GPU-composited progress sweep (scaleX, zero layout/reflow!) */}
         <div className="mt-6 w-56 sm:w-64 h-1.5 rounded-full bg-white/10 overflow-hidden border border-white/10">
           <div
-            className="h-full rounded-full"
+            className="h-full w-full rounded-full splash-progress-bar"
             style={{
-              width: `${progress}%`,
               background: 'linear-gradient(90deg, #38bdf8 0%, #60a5fa 50%, #a5b4fc 100%)',
-              transition: `width ${SPLASH_VISIBLE_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
+              animationDuration: `${SPLASH_VISIBLE_MS}ms`,
             }}
           />
         </div>
