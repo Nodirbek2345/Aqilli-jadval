@@ -17,8 +17,12 @@ import { useNavigate } from 'react-router-dom';
 import {
   analyzeTimetableConflicts,
   autoResolveConflicts,
-  type AutoResolveResult,
+  SCHEDULE_DAYS,
+  type CriticalConflictItem,
+  type SoftConflictItem,
 } from '../../lib/conflictResolver';
+import { diffMoves, softTotalOf, suggestFixes, type EntryMove, type FixOption, type FixSuggestions } from '../../lib/conflictFixes';
+import type { TimetableEntry } from '../../stores/useDataStore';
 import {
   collectBlockedSubjectSlots,
   collectBlockedGroupSlots,
@@ -69,8 +73,6 @@ export function ConflictsPage() {
   );
 
   const navigate = useNavigate();
-  const [resolveSummary, setResolveSummary] = useState<AutoResolveResult | null>(null);
-
   const scheduleOpts = useMemo(() => {
     const pairCount = getNormalizedPairSlots(pairSlots).length;
     return {
@@ -119,22 +121,81 @@ export function ConflictsPage() {
   const softTotal =
     analysis.teacherGapCount + analysis.groupGapCount + analysis.sameDayDuplicateCount;
 
-  const handleAutoResolve = () => {
-    const result = autoResolveConflicts(
-      timetable,
-      lessons,
-      teachers,
-      groups,
-      rooms,
-      subjects,
-      constraints,
-      scheduleOpts
-    );
-    if (result.movedCount > 0) {
-      setTimetable(result.entries);
-    }
-    setResolveSummary(result);
+  // Qo'llangan o'zgarish: ro'yxati va bekor qilish uchun oldingi holat
+  const [applied, setApplied] = useState<{
+    before: TimetableEntry[]; after: TimetableEntry[]; moves: EntryMove[]; hard: [number, number]; soft: [number, number];
+  } | null>(null);
+  const [fix, setFix] = useState<{ id: string; source: TimetableEntry[]; result: FixSuggestions } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+
+  const analyze = (t: TimetableEntry[]) =>
+    analyzeTimetableConflicts(t, lessons, teachers, groups, rooms, subjects, constraints, scheduleOpts);
+  const lessonOf = (lessonId: string) => lessons.find((l) => l.id === lessonId);
+  const groupName = (id?: string) => groups.find((g) => g.id === id)?.name || 'Guruh';
+  const cellName = (day: number, slot: number) => `${SCHEDULE_DAYS[day]} ${slot + 1}-para`;
+  const moveText = (m: EntryMove) => {
+    const l = lessonOf(m.lessonId);
+    const subject = subjects.find((x) => x.id === l?.subjectId)?.name || 'Fan';
+    return `${groupName(l?.groupId)} · ${subject}: ${cellName(m.fromDay, m.fromSlot)} → ${cellName(m.toDay, m.toSlot)}`;
   };
+
+  const apply = (next: TimetableEntry[]) => {
+    const a = analyze(timetable);
+    const b = analyze(next);
+    setTimetable(next);
+    setApplied({
+      before: timetable, after: next, moves: diffMoves(timetable, next),
+      hard: [a.criticalConflicts.length, b.criticalConflicts.length], soft: [softTotalOf(a), softTotalOf(b)],
+    });
+    setFix(null);
+    setNotice('');
+  };
+
+  const handleAutoResolve = () => {
+    setBusy(true);
+    setNotice('');
+    // Tugma "band" holatini chizib olishi uchun hisobni keyingi navbatga qo'yamiz
+    setTimeout(() => {
+      const result = autoResolveConflicts(
+        timetable, lessons, teachers, groups, rooms, subjects, constraints, scheduleOpts
+      );
+      setBusy(false);
+      if (result.movedCount > 0) apply(result.entries);
+      else setNotice("Avtomatik ko'chirish bilan yaxshilab bo'lmadi. Har bir to'qnashuvdagi \"Tuzatish\" variantlarini ko'ring yoki yopiq vaqtlarni tekshiring.");
+    }, 30);
+  };
+
+  const showFixes = (conflict: CriticalConflictItem) => {
+    if (fix?.id === conflict.id) { setFix(null); return; }
+    const result = suggestFixes({
+      conflict,
+      timetable,
+      analyze,
+      groupOfLesson: (lessonId) => lessonOf(lessonId)?.groupId,
+      pairCount: scheduleOpts.pairCount,
+      closedDays,
+    });
+    setFix({ id: conflict.id, source: timetable, result });
+  };
+
+  const openSoft = (c: SoftConflictItem) => {
+    if (c.groupId) { openInEditor(c.groupId, c.day); return; }
+    // O'qituvchi oynasi: shu kuni u dars beradigan birinchi guruhni ochamiz
+    const teacherId = c.id.slice(3, c.id.lastIndexOf('|'));
+    const entry = timetable
+      .filter((e) => e.day === c.day && lessonOf(e.lessonId)?.teacherIds.includes(teacherId))
+      .sort((x, y) => x.slot - y.slot)[0];
+    if (entry) openInEditor(lessonOf(entry.lessonId)?.groupId, entry.day, entry.slot);
+  };
+
+  const conflictGroups = (c: CriticalConflictItem) => [
+    ...new Set(
+      c.entryIds
+        .map((id) => lessonOf(timetable.find((e) => e.id === id)?.lessonId || '')?.groupId)
+        .filter((g): g is string => Boolean(g))
+    ),
+  ];
 
   const openInEditor = (groupId: string | undefined, day: number | undefined, slot?: number) => {
     const params = new URLSearchParams();
@@ -163,10 +224,11 @@ export function ConflictsPage() {
               <button
                 type="button"
                 onClick={handleAutoResolve}
-                className="flex items-center gap-2 px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl transition-colors font-semibold text-sm shadow-sm"
+                disabled={busy}
+                className="disabled:opacity-60 flex items-center gap-2 px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl transition-colors font-semibold text-sm shadow-sm"
               >
                 <Wrench className="w-4 h-4" />
-                <span>Avtomatik tuzatish</span>
+                <span>{busy ? 'Hisoblanmoqda…' : 'Avtomatik tuzatish'}</span>
               </button>
             )}
             <button
@@ -175,50 +237,33 @@ export function ConflictsPage() {
               className="flex items-center gap-2 px-4 py-2.5 bg-card border border-border hover:bg-muted text-foreground rounded-xl transition-colors font-medium text-sm"
             >
               <Sparkles className="w-4 h-4 text-brand-600" />
-              <span>AI qayta tuzish</span>
+              <span>Jadvalni qayta yaratish</span>
             </button>
           </div>
         )}
       </div>
 
-      {/* Honest auto-resolve report */}
-      {resolveSummary && (
-        <div
-          className={`flex items-start gap-3 p-4 rounded-xl border text-sm ${
-            resolveSummary.movedCount > 0
-              ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800 text-green-800 dark:text-green-200'
-              : 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200'
-          }`}
-        >
-          {resolveSummary.movedCount > 0 ? (
-            <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5 text-green-600 dark:text-green-400" />
-          ) : (
-            <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-          )}
-          <div className="flex-1">
-            {resolveSummary.movedCount > 0 ? (
-              <p className="font-medium">
-                <strong>{resolveSummary.movedCount}</strong> ta dars ko&apos;chirildi. Kritik xatolar:{' '}
-                <strong>{resolveSummary.beforeHard} → {resolveSummary.afterHard}</strong>, yumshoq
-                noqulayliklar: <strong>{resolveSummary.beforeSoft} → {resolveSummary.afterSoft}</strong>,
-                sifat: <strong>{resolveSummary.beforeScore}% → {resolveSummary.afterScore}%</strong>.
-              </p>
-            ) : (
-              <p className="font-medium">
-                Avtomatik ko&apos;chirish orqali qo&apos;shimcha yaxshilanish topilmadi (kritik:{' '}
-                <strong>{resolveSummary.afterHard}</strong>, yumshoq:{' '}
-                <strong>{resolveSummary.afterSoft}</strong>). Yopiq kun/paralar yoki o&apos;qituvchi
-                bandligini tekshiring, yoki &quot;AI qayta tuzish&quot; ni ishlating.
-              </p>
+      {notice && (
+        <div className="p-4 rounded-xl border border-amber-300 text-sm text-amber-700 dark:text-amber-300">{notice}</div>
+      )}
+
+      {applied && (
+        <div className="p-4 rounded-xl border border-green-300 dark:border-green-800 text-sm space-y-2">
+          <div className="flex items-center gap-2 font-semibold">
+            <CheckCircle2 className="w-5 h-5 text-green-600" />
+            <span className="flex-1">
+              {applied.moves.length} ta dars ko&apos;chirildi. Kritik: {applied.hard[0]} → {applied.hard[1]}, noqulaylik: {applied.soft[0]} → {applied.soft[1]} para
+            </span>
+            {timetable === applied.after && (
+              <button type="button" className="underline" onClick={() => { setTimetable(applied.before); setApplied(null); }}>
+                Bekor qilish
+              </button>
             )}
+            <button type="button" className="text-xs opacity-70" onClick={() => setApplied(null)}>Yopish</button>
           </div>
-          <button
-            type="button"
-            onClick={() => setResolveSummary(null)}
-            className="text-xs font-semibold opacity-70 hover:opacity-100"
-          >
-            Yopish
-          </button>
+          <ul className="text-xs space-y-0.5 max-h-32 overflow-y-auto">
+            {applied.moves.map((m) => <li key={m.entryId}>{moveText(m)}</li>)}
+          </ul>
         </div>
       )}
 
@@ -350,30 +395,43 @@ export function ConflictsPage() {
                 </h4>
                 <div className="grid gap-2.5">
                   {criticalConflicts.map((c) => (
-                    <div
-                      key={c.id}
-                      className="p-3.5 border border-red-200 dark:border-red-900/50 rounded-xl bg-red-50/40 dark:bg-red-900/10 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-bold text-sm text-red-700 dark:text-red-400">{c.type}</p>
-                        <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">{c.description}</p>
+                    <div key={c.id} className="p-3.5 border border-red-200 dark:border-red-900/50 rounded-xl bg-red-50/40 dark:bg-red-900/10 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="font-bold text-sm text-red-700 dark:text-red-400">{c.type}</p>
+                          <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">{c.description}</p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button type="button" onClick={() => showFixes(c)} className="px-2.5 py-1.5 text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white rounded-lg flex items-center gap-1">
+                            <Wrench className="w-3 h-3" /> Tuzatish
+                          </button>
+                          {conflictGroups(c).map((gid) => (
+                            <button key={gid} type="button" onClick={() => openInEditor(gid, c.day, c.slot)} className="px-2.5 py-1.5 text-xs font-semibold border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 rounded-lg flex items-center gap-1">
+                              {groupName(gid)} <ArrowRight className="w-3 h-3" />
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={handleAutoResolve}
-                          className="px-2.5 py-1.5 text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white rounded-lg transition-colors flex items-center gap-1"
-                        >
-                          <Wrench className="w-3 h-3" /> Tuzatish
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openInEditor(c.groupId, c.day, c.slot)}
-                          className="px-3 py-1.5 text-xs font-semibold bg-white dark:bg-slate-800 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors flex items-center gap-1"
-                        >
-                          Muharrirda <ArrowRight className="w-3 h-3" />
-                        </button>
-                      </div>
+                      {fix?.id === c.id && fix.source === timetable && (
+                        <div className="border-t pt-2 space-y-1.5">
+                          {fix.result.options.map((o: FixOption, i: number) => (
+                            <div key={i} className="flex items-center justify-between gap-3 text-xs">
+                              <div>
+                                {o.moves.map((m) => <p key={m.entryId} className="font-medium">{moveText(m)}</p>)}
+                                <p className="text-muted-foreground">Keyin: kritik {o.hard}, noqulaylik {o.soft} para, sifat {o.score}%</p>
+                              </div>
+                              <button type="button" onClick={() => apply(o.entries)} className="shrink-0 px-2.5 py-1 font-semibold border rounded-lg hover:bg-muted">
+                                Qo&apos;llash
+                              </button>
+                            </div>
+                          ))}
+                          {fix.result.options.length === 0 && (
+                            <p className="text-xs">
+                              Bitta ko&apos;chirish yoki almashtirish bilan yechib bo&apos;lmaydi. Yaroqsiz variantlar: o&apos;qituvchi band: {fix.result.blocked.teacher}, guruhda dars bor: {fix.result.blocked.group}, yopiq vaqt: {fix.result.blocked.closed}. &quot;Avtomatik tuzatish&quot; yoki muharrirni sinang.
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -383,7 +441,7 @@ export function ConflictsPage() {
             {softConflicts.length > 0 && (
               <div className="space-y-2.5">
                 <h4 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-amber-600 dark:text-amber-300">
-                  <AlertTriangle className="w-4 h-4" /> Yumshoq noqulayliklar ({softConflicts.length})
+                  <AlertTriangle className="w-4 h-4" /> Yumshoq noqulayliklar ({softConflicts.length} ta holat, {softTotal} para)
                 </h4>
                 <div className="grid gap-2">
                   {softConflicts.slice(0, 40).map((c) => (
@@ -395,10 +453,10 @@ export function ConflictsPage() {
                         <p className="font-semibold text-xs text-amber-700 dark:text-amber-400">{c.type}</p>
                         <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{c.description}</p>
                       </div>
-                      {c.groupId && (
+                      {(c.groupId || c.kind === 'teacher_gap') && (
                         <button
                           type="button"
-                          onClick={() => openInEditor(c.groupId, c.day)}
+                          onClick={() => openSoft(c)}
                           className="shrink-0 px-2.5 py-1 text-[11px] font-medium border border-border rounded-lg hover:bg-muted transition-colors"
                         >
                           Ko&apos;rish

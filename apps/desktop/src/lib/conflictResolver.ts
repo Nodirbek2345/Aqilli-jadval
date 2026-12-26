@@ -551,7 +551,7 @@ export function analyzeTimetableConflicts(
   const qualityScore =
     criticalConflicts.length === 0
       ? Math.round(100 * Math.exp(-softTotal / 25))
-      : Math.round(Math.min(75, 100 * hardFactor * Math.exp(-softTotal / 40)));
+      : Math.round(Math.min(75, 100 * hardFactor * Math.exp(-softTotal / 25)));
 
   return {
     criticalConflicts,
